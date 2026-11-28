@@ -1,0 +1,7 @@
+[Unit]
+Description=Proxy to bnu-raspberrypi canteiro-hls RTSP :8555 (mosaico-tv for mia HA camera.canteiro)
+Requires=canteiro-rtsp-proxy.socket
+After=network-online.target
+
+[Service]
+ExecStart=/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min 100.91.64.62:8555

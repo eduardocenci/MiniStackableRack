@@ -23,6 +23,7 @@ rack LAN:
 |---|---|---|---|
 | `frigate-birdseye-proxy.socket` | `192.168.2.20:8554` | `bnu-frigate:8554` (RTSP) | mia HA `camera.frigate_birdseye` (generic camera, `rtsp://192.168.2.20:8554/birdseye`) |
 | `frigate-birdseye-hls-proxy.socket` | `192.168.2.20:1984` | `bnu-frigate:1984` (go2rtc API/HLS) | LAN clients fetching HLS/MP4 directly |
+| `canteiro-rtsp-proxy.socket` | `192.168.2.20:8555` | `bnu-raspberrypi:8555` (`canteiro-hls`, mediamtx RTSP, TCP) | mia HA `camera.canteiro` (generic camera, `rtsp://192.168.2.20:8555/mosaico-tv`) → HomeKit → the Apple TV — since 2026-11-28 |
 | `canteiro-tv-proxy.socket` | `192.168.2.20:8888` | `bnu-raspberrypi:8888` (`canteiro-hls`, mediamtx HLS) | the entertainment-room TV playing the ARA canteiro mosaic (`script.canteiro_na_tv`, below) — since 2026-11-28 |
 
 Deploy: copy the `.socket`/`.service` pairs to `/etc/systemd/system/`,
@@ -34,7 +35,7 @@ units bind `192.168.2.20` before `vmbr0` has the address at boot and stay
 `failed (Result: resources)` — `Cannot assign requested address` — until
 someone restarts them: both birdseye sockets were dead from the reboot of
 2026-11-26 to 2026-11-28, so the birdseye cast was down too. Check after a
-reboot: `python scripts/devtool.py run mia-proxmox "systemctl is-active canteiro-tv-proxy.socket frigate-birdseye-proxy.socket frigate-birdseye-hls-proxy.socket"`.
+reboot: `python scripts/devtool.py run mia-proxmox "systemctl is-active canteiro-rtsp-proxy.socket canteiro-tv-proxy.socket frigate-birdseye-proxy.socket frigate-birdseye-hls-proxy.socket"`.
 
 ## Casting Frigate to the entertainment-room TV
 
@@ -49,8 +50,60 @@ bnu Frigate birdseye (restream, continuous) ─tailnet─▶ mia-proxmox :8554 f
   ─▶ mia HA generic camera ─HLS :8123─▶ Samsung QN90F cast receiver (192.168.2.81)
 ```
 
-## Casting the ARA canteiro (obra) camera to the entertainment-room TV
+## ARA canteiro (obra) camera on the Apple TV — HomeKit camera (THE path, decisão Eduardo 2026-11-28)
 
+Eduardo wants the canteiro on the **Apple TV**, not on the Samsung's own Cast
+receiver. HA cannot push video to an Apple TV (AirPlay `play_url`, re-tested
+2026-11-28 with the canteiro HLS: `/play` accepted, `/playback-info` → 500,
+nothing on screen — pyatv 0.18.0, tvOS 26.6, same as 2026-08-26). What works
+natively is a **HomeKit camera**: the Apple TV shows the cameras of the Apple
+Home it belongs to.
+
+```
+canteiro-hls on bnu-raspberrypi :8555 path mosaico-tv (RTSP, H.264 1920×1080 15 fps, no audio)
+  ─tailnet─▶ mia-proxmox canteiro-rtsp-proxy :8555
+  ─▶ mia HA camera.canteiro (generic camera "Canteiro ARA")
+  ─▶ mia HA HomeKit accessory "Canteiro ARA (HomeKit)" (accessory mode, port 21064, video_codec copy)
+  ─HomeKit (SRTP on the rack LAN)─▶ Apple TV "Entertainment Room" / iPhone Home app
+```
+
+- **Both HA pieces live only in HA storage** (config entries created through
+  the config-flow API on 2026-11-28, no YAML): generic camera entry
+  `01M8HSXC2VTNWY32W646BC8N7W` (`stream_source rtsp://192.168.2.20:8555/mosaico-tv`,
+  `rtsp_transport tcp`) and HomeKit entry `01M8HSYW3X62CMXYW9XQ8C6BVW`
+  (`mode: accessory`, `include_entities: [camera.canteiro]`,
+  `entity_config.camera.canteiro.video_codec: copy` — the source is already
+  H.264, so HA does not transcode).
+- **Pairing (once, from an iPhone):** HA → Notifications → *HomeKit Pairing*
+  shows the QR and the 8-digit code; Home app → `+` → Add Accessory → scan →
+  "Add anyway" (uncertified) → put it in the same Home the Apple TV belongs
+  to. The code is also re-shown by reloading the entry
+  (`devtool.py ha mia POST /api/config/config_entries/entry/01M8HSYW3X62CMXYW9XQ8C6BVW/reload`)
+  while it is unpaired.
+- **Watching on the Apple TV:** hold the TV button → Control Center → Home
+  (house icon) → cameras → *Canteiro ARA*; or Siri: "show the Canteiro
+  camera". It opens picture-in-picture and can go full screen. HA cannot
+  force it onto the screen — it is opened from the remote, Siri or the Home
+  app.
+- The stream is pulled only while someone is watching (HA starts ffmpeg per
+  HomeKit session; the forward exits after 5 min idle). No load on ara's
+  Starlink: it reads the copy that already exists at bnu.
+- Verified 2026-11-28: RTSP `DESCRIBE` through the forward → 200 (H264
+  `profile-level-id=644428`); `GET /api/camera_proxy/camera.canteiro` returns
+  the mosaic (236 kB JPEG); HomeKit port `192.168.2.21:21064` open, entry
+  `loaded`, pairing notification present. **Not verified: the picture on the
+  Apple TV** (needs the pairing above).
+- Check: `python scripts/devtool.py ha mia GET /api/states/camera.canteiro`.
+- ⚠ Found in passing: `camera.frigate_birdseye` still has
+  `stream_source rtsp://192.168.0.21:8554/birdseye` — an address from before
+  the 2026-09-04 IP cutover, so the birdseye camera (and its cast) cannot
+  work until that entry points at `rtsp://192.168.2.20:8554/birdseye`. Not
+  changed here.
+
+## Casting the ARA canteiro (obra) camera to the TV's own Cast receiver (alternative)
+
+Built first on 2026-11-28, before Eduardo chose the Apple TV; kept because it
+is the only path HA can start and stop by itself.
 **mia HA `script.canteiro_na_tv`** ("Canteiro na TV", since 2026-11-28) casts
 the canteiro mosaic `[fixed lens | PT lens]` + data band — the same picture
 the bnu and bg TVs show — to `media_player.qn90f9745`;

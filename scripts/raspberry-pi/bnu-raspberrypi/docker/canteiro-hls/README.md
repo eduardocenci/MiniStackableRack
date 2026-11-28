@@ -47,6 +47,10 @@ canteiro-mosaico (LXC 105, 10.1.1.160) ──publishes rtsp://10.1.1.123:8555/mo
   (`http://192.168.2.20:8888/…`, mia HA `script.canteiro_na_tv` —
   [`../../../../proxmox/mia-proxmox/README.md`](../../../../proxmox/mia-proxmox/README.md)).
   Both read the muxer that is already hot: no extra pull from ara.
+- **RTSP reader of `:8555/mosaico-tv` from mia** (since 2026-11-28): mia HA `camera.canteiro`,
+  through mia-proxmox `canteiro-rtsp-proxy.socket` — the HomeKit camera the mia Apple TV shows
+  (câmera do canteiro / obra na Apple TV). It arrives from the tailnet (`100.86.13.113`), TCP, only
+  while someone is watching.
 - The watchdog's auto-heal watches the `mosaico` playlist (see
   [`../../canteiro-watchdog/`](../../canteiro-watchdog/)). No `mosaico`
   playlist with the two lens playlists healthy = look at the composer:
