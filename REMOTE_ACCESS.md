@@ -284,7 +284,11 @@ or `?src=canteiro-fixa` = one lens alone) and
 `http://10.1.1.123:8888/mosaico-tv/index.m3u8?cookieCheck=1` (bnu TV cast, HLS — the
 same mosaic at 1920x540, path `mosaico-tv`: the Neo QLED's Cast receiver refuses
 the 2560 px wide one and rebuffers on the progressive `stream.mp4?src=canteiro_mosaico_tv`,
-which bg still uses;
+which bg still uses; **mia casts the same HLS** through `mia-proxmox` `canteiro-tv-proxy.socket` —
+`http://192.168.2.20:8888/mosaico-tv/index.m3u8?cookieCheck=1`, mia HA `script.canteiro_na_tv` /
+`script.canteiro_na_tv_parar`, since 2026-11-28 — and, for the **Apple TV**, mia HA `camera.canteiro`
+(`rtsp://192.168.2.20:8555/mosaico-tv` through `canteiro-rtsp-proxy.socket`) exposed as the HomeKit
+accessory "Canteiro ARA (HomeKit)"; see `scripts/proxmox/mia-proxmox/README.md`;
 `/api/frame.jpeg?src=canteiro_mosaico` for a still — the HEVC
 `src=canteiro` frame endpoint was answering HTTP 500). Details:
 `scripts/proxmox/frigate/bnu-frigate/README.md`.
@@ -556,7 +560,10 @@ them at night.
   pairing mandatory; paired with mia HA — credential lives in HA
   `core.config_entries`, pyatv protocol key `3`); Samsung QN90F 75"
   `192.168.2.81` (**has a Google Cast receiver**, HA
-  `media_player.qn90f9745` — casting to it wakes the TV from standby); Sonos
+  `media_player.qn90f9745`; cast targets: `script.cast_frigate_birdseye` and, since 2026-11-28,
+  `script.canteiro_na_tv` = the ARA canteiro mosaic. When the TV is off it is OFF the network and the
+  entity is `unavailable` — casting does not wake it; on 2026-11-28 it was powered on yet absent from
+  UniFi since 2026-09-02, i.e. its Wi-Fi needs rejoining to `Cenci`); Sonos
   Arc Ultra `.212` + Era 100 `.236` (AirPlay, no pairing needed, audio only).
 - **Venstar Explorer Mini T2000 thermostat** `192.168.2.70` (hostname
   `THERMOSTAT`, MAC `1c:63:49:6d:a3:69`, TI Wi-Fi module; DHCP — reserve it on
@@ -680,7 +687,15 @@ them at night.
   HLS). HA's `apple_tv` integration uses the same library AND hard-routes any
   `media-source://` id down the RAOP *audio* path (`media_type = MUSIC` in
   `async_play_media`), so **video to the Apple TV is currently impossible**;
-  cast video to the QN90F receiver instead (`script.cast_frigate_birdseye`).
+  cast video to the QN90F receiver instead (`script.cast_frigate_birdseye`). Re-tested 2026-11-28
+  (pyatv 0.18.0, tvOS 26.6, canteiro HLS): same 500. **To show a camera on the Apple TV use HomeKit** —
+  mia HA runs a HomeKit accessory per camera (`camera.canteiro` = the ARA canteiro mosaic, entry
+  "Canteiro ARA (HomeKit)", port 21064, since 2026-11-28); the Apple TV shows it in Control Center →
+  Home. Config entries are created/edited through `devtool.py ha mia POST /api/config/config_entries/flow`
+  (`generic`, `homekit`) and `/options/flow`; entity renames and the pairing notification need the
+  websocket (`config/entity_registry/update`, `persistent_notification/get`) — REST has no endpoint.
+  ⚠ mia-proxmox could not resolve `pypi.org` on 2026-11-28 (`Temporary failure in name resolution`),
+  so `pip install -U pyatv` in `/opt/pyatv-venv` was not possible from the host.
 
 - **Bambu Lab P2S 3D printer at mia** (2026-09-05): `192.168.2.72` (UCG
   reservation renamed `bambu-x1c` → **`bambu-p2s`**, MAC `60:32:3b:9f:fc:f8`, SSID

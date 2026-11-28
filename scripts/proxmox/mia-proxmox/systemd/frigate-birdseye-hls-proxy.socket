@@ -1,0 +1,9 @@
+[Unit]
+Description=Rack-LAN :1984 -> bnu-frigate HLS (mia HA cannot originate to the tailnet)
+
+[Socket]
+ListenStream=192.168.2.20:1984
+FreeBind=true
+
+[Install]
+WantedBy=sockets.target
