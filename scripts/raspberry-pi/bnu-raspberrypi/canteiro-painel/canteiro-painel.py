@@ -508,6 +508,7 @@ def src_venc() -> dict:
     hoje = dt.datetime.now(TZ).date()
     lo, hi = hoje - dt.timedelta(days=VENC_ATRAS), hoje + dt.timedelta(days=VENC_DIAS)
     cid, forn, tit, antigos_n, antigos_total = "", "", [], 0, 0.0
+    antigos: list[dict] = []
     for r in rows[2:]:
         r = r + [""] * (FC["obs"] + 1 - len(r))
         if r[FC["id"]].strip():
@@ -538,6 +539,10 @@ def src_venc() -> dict:
         if venc < lo:
             antigos_n += 1
             antigos_total += valor
+            num = r[FC["numero"]].strip().lstrip("0")
+            antigos.append({"venc": venc.isoformat(), "quem": _vendor(forn), "valor": round(valor, 2),
+                            "o_que": parcela if tax else ("NF " + num if num else "parcela " + parcela if parcela else "parcela"),
+                            "agendado": pago.lower().startswith("agend")})
             continue
         if venc > hi:
             continue
@@ -555,7 +560,8 @@ def src_venc() -> dict:
         tit.append({"venc": venc.isoformat(), "quem": _vendor(forn), "contrato": cid, "o_que": o_que,
                     "valor": round(valor, 2), "agendado": ag, "pagar": pagar, "desc": desc, "obs": nota})
     tit.sort(key=lambda t: (t["venc"], -t["valor"]))
-    return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2)}
+    antigos.sort(key=lambda a: a["venc"], reverse=True)          # the most recent of the old ones first
+    return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2), "antigos": antigos}
 
 
 ALERTA_RE = re.compile(r"^(?:\U0001F69A|\U0001F6A7)\s*\*?Caminh[ãa]o\s*(?:de\s+)?(.*?)\s*no canteiro\*?\s*—\s*(\d{1,2}:\d{2})(.*)")
@@ -844,8 +850,15 @@ def render() -> Image.Image:
         def orient(t: dict, late: bool, draw: bool) -> int:
             """Guidance under a title FALLING DUE with no payment scheduled (pedido Eduardo
             24/11/2026): pay or not, and what the title is about, in up to 3 lines. Returns its height."""
-            if late or t["agendado"]:
+            if late:
                 return 0
+            if t["agendado"]:
+                # tall panel (1920x720, 28/11/2026): a scheduled title also says what it is about, one grey line
+                if H < 700 or not t.get("desc"):
+                    return 0
+                if draw:
+                    dr.text((xa, y), fit(dr, t["desc"], f_bs, int(xb - xa)), font=f_bs, fill=DIM)
+                return 27
             lab, col = PILL[t.get("pagar", "")]
             pw = int(dr.textlength(lab, font=f_pl)) + 14
             txt = t.get("desc") or ("" if t.get("pagar") else "ainda sem conferência do /atualiza")
@@ -965,6 +978,23 @@ def render() -> Image.Image:
                                      f_bs, int(xb - xa)), font=f_bs, fill=(RED if late else AMBER) if sa else DIM)
                 y += 26
             y += 4
+        # The room the tall panel leaves (28/11/2026): the open titles OLDER than the window, one
+        # line each, most recent first - until then only the count and the sum at the bottom.
+        velhos = d.get("antigos") or []
+        if velhos and y + 27 + 26 <= ye:
+            dr.text((xa, y), "MAIS ANTIGOS SEM BAIXA", font=f_s, fill=DIM)
+            y += 27
+            for i, a in enumerate(velhos):
+                if y + 26 > ye:
+                    break
+                ad = dt.date.fromisoformat(a["venc"])
+                v = "R$ " + brl(a["valor"]) if a["valor"] else "—"
+                vw = dr.textlength(v, font=f_bs)
+                dr.text((xb - vw, y), v, font=f_bs, fill=FG)
+                dr.text((xa, y), f"{ad:%d/%m}", font=f_bs, fill=GREEN if a["agendado"] else RED)
+                dr.text((xa + 62, y), fit(dr, f"{a['quem']} · {a['o_que']}", f_bs, int(xb - xa - 62 - vw - 12)),
+                        font=f_bs, fill=DIM)
+                y += 26
 
     # 3 — suppliers on site (pedido Eduardo 23/11/2026): ONE row per happening. A truck of today
     # that matches an item the Diário expected becomes a single row under PRESENTE HOJE (it used
@@ -1082,7 +1112,9 @@ def render() -> Image.Image:
         secs = [("PREVISTO", falta, False, f"diário de {WD_PT[dd.weekday()]} {dd:%d/%m}"),
                 ("CONCLUÍDO RECENTEMENTE", feitos, True, "")]
         maxl = 4   # as many lines of text per item as the card has room for
-        while maxl > 1 and sum(27 + (sum(bloco(e, d, maxl, False) for e in li) if li else 30) + 6
+        # (the concluded list is cut with "+ N" anyway: only its first item counts here, so the
+        #  EXPECTED items are not squeezed to one line to make room for old news - 28/11/2026)
+        while maxl > 1 and sum(27 + (sum(bloco(e, d, maxl, False) for e in (li[:1] if d else li)) if li else 30) + 6
                                for _, li, d, _n in secs if li or not d) > ye - y:
             maxl -= 1
         for titulo, lista, done, nota in secs:
@@ -1119,6 +1151,7 @@ def render() -> Image.Image:
         # was NOT executed; an unstruck one was. The Diário's marks only fill what he left out.
         real = [dict(r, item=r["t"]) for r in (pl.get("real") or [])]
         usados: set[int] = set()
+        pmax = 2 if y + 58 * len(itens) + 60 <= ye else 1     # two lines per item when all of them fit
         for it in itens:
             if y + 30 > ye:
                 break
@@ -1139,8 +1172,14 @@ def render() -> Image.Image:
             sw = dr.textlength(st, font=f_bs) if st else 0
             if st:
                 dr.text((xb - sw, y + 3), st, font=f_bs, fill=c)
-            dr.text((xa + 24, y), fit(dr, it, f_b, int(xb - xa - 24 - sw - (14 if st else 0))), font=f_b, fill=FG)
-            y += 30
+            pw = int(xb - xa - 24 - sw - (14 if st else 0))
+            lns = wrap(dr, it, f_b, pw)
+            if len(lns) > pmax:
+                lns = lns[:pmax - 1] + [fit(dr, " ".join(lns[pmax - 1:]), f_b, pw)]
+            for ln in lns:
+                dr.text((xa + 24, y), ln, font=f_b, fill=FG)
+                y += 28
+            y += 2
         # What was done beyond the plan is listed in full, under its own heading - it comes before
         # next week's plan, which only gets the room that is left (pedido Eduardo 15/11/2026).
         extras = [r for r in real if id(r) not in usados and not r["x"]]
