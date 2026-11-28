@@ -1,6 +1,6 @@
 # canteiro-timelapse — camera-side jobs of the ARA canteiro: timelapse
-# captures (sunrise/sunset/trabalho, both lenses, no camera movement since
-# 2026-11-14), daily Drive upload.
+# captures (sunrise/sunset/trabalho, both lenses + the fixed lens of camera 2
+# since 2026-11-28, no camera movement since 2026-11-14), daily Drive upload.
 #
 # Authoritative copy: scripts/raspberry-pi/ara-raspberrypi/docker/canteiro-timelapse/
 # Live build context:  ara-raspberrypi2:~/canteiro-timelapse/ (this folder plus

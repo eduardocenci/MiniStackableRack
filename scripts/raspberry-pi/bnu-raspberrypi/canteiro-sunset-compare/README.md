@@ -3,17 +3,27 @@
 **Todo dia às 20:10 America/Sao_Paulo** o container `canteiro-sunset-compare`
 no bnu-raspberrypi (supercronic — ver
 [`../docker/canteiro-jobs/`](../docker/canteiro-jobs/); systemd timer até
-2026-08-29) decide o que emitir. Cada produto é uma **grade 2×2** — o
-MOSAICO das duas lentes, antes e depois (decisão Eduardo 14/11/2026: a
-câmera não é mais movida; lente fixa à esquerda, olhando a rua, lente PT à
-direita, parada na posição de repouso — juntas, "quase 180°"). As fotos são
+2026-08-29) decide o que emitir. Cada produto é uma **grade 2×3** — o
+MOSAICO das três lentes, antes e depois (decisão Eduardo 14/11/2026: a
+câmera não é mais movida; lente fixa à esquerda, olhando a rua, lente PT ao
+centro, parada na posição de repouso — juntas, "quase 180°"; desde
+28/11/2026 a lente fixa da 2ª câmera, olhando a obra, à direita — a ordem
+do mosaico do `/live`). As fotos são
 as do pôr do sol do timelapse do ara Pi (upload às 20:00 — ver
 [`../../ara-raspberrypi/timelapse/`](../../ara-raspberrypi/timelapse/)):
 
 ```
-linha 1 = baseline   [ lentefixa | posicao1 ]
-linha 2 = hoje       [ lentefixa | posicao1 ]      1200 px/célula → 2400×1350
+linha 1 = baseline   [ lentefixa | posicao1 | lentefixa2 ]
+linha 2 = hoje       [ lentefixa | posicao1 | lentefixa2 ]   1200 px/célula → 3600×1350
 ```
+
+**A `lentefixa2` é opcional** (`OPTIONAL`): sem foto dela num dia — baseline
+anterior a 28/11/2026 (`OPT_SINCE`, nem procura no Drive) ou câmera 2 fora
+do ar — a célula sai escura com "lente fixa 2 / sem foto em DD/MM" e a grade
+é emitida do mesmo jeito; quando é a baseline que antecede a instalação, a
+legenda ganha uma linha dizendo isso. Sem foto dela nas DUAS linhas a coluna
+some e a grade volta a 2×2. Só `lentefixa`/`posicao1` seguram a grade
+(⚠️ "faltando no Drive") ou fazem a linha de cima recuar.
 
 Montada em PIL, sem alinhamento por software (sem excursões da câmera não
 há tremor a corrigir). Quando a baseline é anterior a 14/11/2026, a legenda

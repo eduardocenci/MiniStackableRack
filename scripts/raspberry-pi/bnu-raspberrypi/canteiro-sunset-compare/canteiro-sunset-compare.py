@@ -4,13 +4,21 @@
 Todo dia às 20:10 America/Sao_Paulo (container canteiro-sunset-compare no
 bnu-raspberrypi, supercronic com TZ=America/Sao_Paulo — ver
 docker/canteiro-jobs/; o "dia" é calculado aqui com ZoneInfo, nunca com a
-hora local) o script decide o que emitir — cada produto é uma grade 2×2,
-o MOSAICO das duas lentes antes e depois (decisão Eduardo 14/11/2026: a
+hora local) o script decide o que emitir — cada produto é uma grade 2×3,
+o MOSAICO das três lentes antes e depois (decisão Eduardo 14/11/2026: a
 câmera PT não se move mais; lente fixa à esquerda, olhando a rua, lente PT
-à direita, parada na posição de repouso — juntas, "quase 180°"):
+ao centro, parada na posição de repouso — juntas, "quase 180°"; desde
+28/11/2026 a lente fixa da 2ª câmera, olhando a obra, à direita — a mesma
+ordem do mosaico do /live):
 
-    linha 1 = baseline   [ lentefixa | posicao1 ]
-    linha 2 = hoje       [ lentefixa | posicao1 ]      1200 px/célula → 2400×1350
+    linha 1 = baseline   [ lentefixa | posicao1 | lentefixa2 ]
+    linha 2 = hoje       [ lentefixa | posicao1 | lentefixa2 ]   1200 px/célula → 3600×1350
+
+A lentefixa2 é OPCIONAL: sem foto dela num dia (baseline anterior a
+28/11/2026, câmera 2 fora do ar) a célula sai escura com o aviso escrito e a
+grade é emitida do mesmo jeito; sem foto dela nas DUAS linhas a coluna some
+e a grade volta a 2×2. Só lentefixa/posicao1 seguram a grade ou fazem a
+linha de cima recuar.
 
   🌇 Dia de Trabalho (seg–sex)    baseline = ontem; segunda usa SEXTA
   🏗️ Semana de Trabalho (sexta)   baseline = sexta anterior; legenda mostra
@@ -66,7 +74,10 @@ WAHA_SESSION = os.environ.get("WAHA_SESSION", "default")
 GROUP_JID    = os.environ["GROUP_JID"]
 TEST_JID     = os.environ.get("TEST_JID", GROUP_JID)
 REMOTE       = os.environ.get("RCLONE_REMOTE", "ceuazul:Timelapse")
-POSITIONS    = ["lentefixa", "posicao1"]   # colunas do mosaico: lente fixa (esq., rua) | lente PT (dir.)
+POSITIONS    = ["lentefixa", "posicao1"]   # colunas obrigatorias: lente fixa (esq., rua) | lente PT
+OPTIONAL     = ["lentefixa2"]              # coluna opcional (dir.): lente fixa da camera 2, a obra
+OPT_LABEL    = {"lentefixa2": "lente fixa 2"}
+OPT_SINCE    = {"lentefixa2": date(2026, 11, 28)}   # 1a foto no Drive; antes disso nem procura
 MOSAIC_SINCE = date(2026, 11, 14)          # lentes reposicionadas; antes disso o enquadramento era outro
 LUM_FOLDER   = "Luminancia125"   # janela escolhida por luminancia (ara: timelapse-capture luminancia)
 # Sem Luminancia125 naquele dia (a selecao nao rodou — sequencia morta por
@@ -115,13 +126,20 @@ def rclone_fetch(pos, day, dest_dir, retries=1, window=LUM_FOLDER):
     return None
 
 
-def montage_grid(cells, days, out):
-    """Grade 2x2 em PIL: `cells` = linha1(lentefixa, posicao1) + linha2(idem);
-    `days` = (dia de cima, dia de baixo) para a etiqueta DD/MM de cada célula."""
+def montage_grid(cells, days, out, cols=None):
+    """Grade 2xN em PIL: `cells` = linha1 + linha2, cada uma na ordem de `cols`
+    (padrão POSITIONS + OPTIONAL); `days` = (dia de cima, dia de baixo) para a
+    etiqueta DD/MM de cada célula. Célula None (lente opcional sem foto) =
+    quadro escuro com o aviso; coluna sem foto nas duas linhas é retirada."""
     from PIL import Image, ImageDraw, ImageFont
-    n = len(POSITIONS)
-    ims = [Image.open(c).convert("RGB") for c in cells]
-    W, H = ims[0].size
+    cols = list(cols or POSITIONS + OPTIONAL)
+    n = len(cols)
+    keep = [c for c in range(n) if cells[c] or cells[n + c]]
+    cells = [cells[r * n + c] for r in range(2) for c in keep]
+    cols = [cols[c] for c in keep]
+    n = len(cols)
+    ims = [Image.open(c).convert("RGB") if c else None for c in cells]
+    W, H = next(im for im in ims if im).size
     tw = CELL_W
     th = round(CELL_W * H / W)
     canvas = Image.new("RGB", (tw * n, th * 2), (18, 18, 18))
@@ -130,10 +148,25 @@ def montage_grid(cells, days, out):
         font = ImageFont.load_default(size=34)
     except Exception:
         font = ImageFont.load_default()
+    try:
+        font_vazio = ImageFont.load_default(size=44)
+    except Exception:
+        font_vazio = font
     for idx, im in enumerate(ims):
         r, c = divmod(idx, n)
-        canvas.paste(im.resize((tw, th)), (c * tw, r * th))
         tag = days[r].strftime("%d/%m")
+        if im is None:
+            pos = cols[c]
+            since = OPT_SINCE.get(pos)
+            txt = f"{OPT_LABEL.get(pos, pos)}\nsem foto em {tag}"
+            if since and days[r] < since:
+                txt += f"\n(no ar desde {since:%d/%m})"
+            dr.rectangle([c * tw + 3, r * th + 3, (c + 1) * tw - 4, (r + 1) * th - 4],
+                         outline=(70, 70, 70), width=2)
+            dr.multiline_text((c * tw + tw // 2, r * th + th // 2), txt, fill=(170, 170, 170),
+                              font=font_vazio, anchor="mm", align="center", spacing=14)
+            continue
+        canvas.paste(im.resize((tw, th)), (c * tw, r * th))
         tx, ty = c * tw + tw - 104, r * th + 12     # canto superior direito: o carimbo
         dr.rectangle([tx - 6, ty - 4, tx + 92, ty + 38], fill=(0, 0, 0))   # da câmera fica embaixo
         dr.text((tx, ty), tag, fill=(255, 220, 0), font=font)
@@ -185,11 +218,18 @@ def month_caption_range(today):
 
 
 def fetch_day(day, tmp, retries):
-    """2 celulas (lentefixa, posicao1) de um dia: Luminancia125, senao a primeira janela
-    do por do sol que existir. Devolve (cells, faltam, fallback)."""
+    """Celulas de um dia na ordem POSITIONS + OPTIONAL: Luminancia125, senao a
+    primeira janela do por do sol que existir. Lente opcional sem foto = None
+    na lista (nao entra em `faltam`). Devolve (cells, faltam, fallback)."""
     cells, faltam, fallback = [], [], []
-    for pos in POSITIONS:
-        f = rclone_fetch(pos, day, tmp, retries)
+    for pos in POSITIONS + OPTIONAL:
+        opt = pos in OPTIONAL
+        if opt and day < OPT_SINCE.get(pos, day):
+            cells.append(None)
+            continue
+        # as obrigatorias ja esperaram o upload das 20:00 (o rclone move sobe
+        # tudo de uma vez): a opcional nao repete a espera
+        f = rclone_fetch(pos, day, tmp, 1 if opt else retries)
         if not f:
             for w in FALLBACK_WINS:
                 f = rclone_fetch(pos, day, tmp, 1, window=w)
@@ -198,16 +238,20 @@ def fetch_day(day, tmp, retries):
                     break
         if f:
             cells.append(f)
+        elif opt:
+            cells.append(None)
+            print(f"{pos} {day:%d/%m}: sem foto no Drive (lente opcional, celula vazia)")
         else:
             faltam.append(f"{pos} {day:%d/%m}")
     return cells, faltam, fallback
 
 
 def make_grid_cells(day_top, day_bottom, tmp, retries_bottom):
-    """4 celulas na ordem linha1(lentefixa,posicao1)+linha2(idem). Fonte Luminancia125;
+    """Celulas na ordem linha1(POSITIONS + OPTIONAL)+linha2(idem); None = lente
+    opcional sem foto. Fonte Luminancia125;
     sem ela naquele dia, cai para a primeira janela do por do sol que existir
     (listado em `fallback`). Linha de cima incompleta: recua ate
-    BASELINE_BACK_DAYS por um dia com as duas fotos. Devolve
+    BASELINE_BACK_DAYS por um dia com as duas fotos obrigatorias. Devolve
     (cells, faltam, fallback, dia_de_cima_usado)."""
     top_used, top_cells, top_fb, first_faltam = None, [], [], []
     d = day_top
@@ -289,6 +333,14 @@ def main():
             if day_top < MOSAIC_SINCE <= today:
                 caption += (f"\n_linha de cima ({day_top:%d/%m}): enquadramento antigo — "
                             f"as lentes foram reposicionadas em {MOSAIC_SINCE:%d/%m}_")
+            ncol = len(POSITIONS + OPTIONAL)
+            for i, pos in enumerate(POSITIONS + OPTIONAL):
+                since = OPT_SINCE.get(pos)
+                if (pos in OPTIONAL and cells[i] is None and cells[ncol + i]
+                        and since and day_top < since):
+                    caption += (f"\n_{OPT_LABEL.get(pos, pos)} (à direita): no ar desde "
+                                f"{since:%d/%m} — sem foto em {day_top:%d/%m}_")
+            n_cols = sum(1 for i in range(ncol) if cells[i] or cells[ncol + i])
             out = os.path.join(tmp, f"{nome}.jpg")
             try:
                 ok = montage_grid(cells, (day_top, today), out)
@@ -313,7 +365,7 @@ def main():
                       + r.stderr.decode(errors="replace")[-200:], file=sys.stderr)
             st = send_image(chat, out, prefix + caption)
             print(f"{nome}: {day_top:%d/%m} vs {today:%d/%m} "
-                  f"(mosaico 2x2) enviada, HTTP {st} -> {chat}")
+                  f"(mosaico 2x{n_cols}) enviada, HTTP {st} -> {chat}")
     return rc
 
 
