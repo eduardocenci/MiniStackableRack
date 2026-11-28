@@ -91,8 +91,8 @@ canteiro-hls on bnu-raspberrypi :8555 path mosaico-tv (RTSP, H.264 1920×1080 15
 - Verified 2026-11-28: RTSP `DESCRIBE` through the forward → 200 (H264
   `profile-level-id=644428`); `GET /api/camera_proxy/camera.canteiro` returns
   the mosaic (236 kB JPEG); HomeKit port `192.168.2.21:21064` open, entry
-  `loaded`, pairing notification present. **Not verified: the picture on the
-  Apple TV** (needs the pairing above).
+  `loaded`. **Paired from the iPhone and seen playing on the Apple TV the
+  same day (Eduardo, 2026-11-28).**
 - Check: `python scripts/devtool.py ha mia GET /api/states/camera.canteiro`.
 - ⚠ Found in passing: `camera.frigate_birdseye` still has
   `stream_source rtsp://192.168.0.21:8554/birdseye` — an address from before
