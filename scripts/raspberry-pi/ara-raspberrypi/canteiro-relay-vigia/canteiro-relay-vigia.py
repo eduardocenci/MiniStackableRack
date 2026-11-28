@@ -196,12 +196,55 @@ def parse_wifi(raw, ip):
     return None
 
 
+DISH_EVERY_S = float(E("DISH_EVERY_S", "60"))
+DISH_OUT_MIN_S = float(E("DISH_OUT_MIN_S", "5"))   # shorter = a satellite hand-over, not an outage
+DISH_CMD = E("DISH_CMD", "docker exec starlink-names grpcurl -plaintext -max-time 5 -d "
+                         "'{\"%s\":{}}' 192.168.100.1:9200 SpaceX.API.Device.Device/Handle")
+GPS_UNIX = 315964800 - 18                     # GPS epoch -> unix (18 leap seconds since 2017)
+
+
+def parse_dish(status_raw, history_raw):
+    """The antenna's own view of the internet (2026-11-28, the ENERGIA E INTERNET card of the
+    canteiro panel): the last minute of its 1 Hz ring (loss, latency, throughput), its uptime,
+    obstruction, alerts and the outages it still remembers (>= DISH_OUT_MIN_S, unix start)."""
+    s = (json.loads(status_raw).get("dishGetStatus") or {})
+    h = (json.loads(history_raw).get("dishGetHistory") or {})
+    n = len(h.get("popPingDropRate") or [])
+    cur = int(h.get("current") or 0)
+    idx = [(cur - 1 - i) % n for i in range(min(60, n, cur))] if n else []
+
+    def last(key):
+        a = h.get(key) or []
+        return [float(a[i]) for i in idx if i < len(a)]
+    drop, lat = last("popPingDropRate"), [x for x in last("popPingLatencyMs") if x > 0]
+    up, down = last("uplinkThroughputBps"), last("downlinkThroughputBps")
+    quedas = []
+    for o in h.get("outages") or []:
+        dur = int(o.get("durationNs") or 0) / 1e9
+        if dur >= DISH_OUT_MIN_S:
+            quedas.append({"inicio": int(int(o.get("startTimestampNs") or 0) / 1e9 + GPS_UNIX),
+                           "s": round(dur, 1), "causa": o.get("cause") or "?"})
+    mean = lambda a: sum(a) / len(a) if a else None
+    r = lambda v, k=3: None if v is None else round(v, k)
+    return {"uptime_s": int((s.get("deviceState") or {}).get("uptimeS") or 0) or None,
+            "perda": r(mean(drop)), "perda_max": r(max(drop) if drop else None),
+            "s_sem_link": sum(1 for x in drop if x >= 0.99),        # whole seconds lost in the minute
+            "lat_ms": r(mean(lat), 1), "up_Mbps": r(mean(up) and mean(up) / 1e6, 2),
+            "down_Mbps": r(mean(down) and mean(down) / 1e6, 2),
+            "obstrucao": r((s.get("obstructionStats") or {}).get("fractionObstructed")),
+            "alertas": sorted(k for k, v in (s.get("alerts") or {}).items() if v is True),
+            "quedas": quedas}
+
+
 class Link:
     """Ping and Wi-Fi readings of the camera, taken in its own thread (they can block)."""
 
     def __init__(self):
         self.ping = {}            # {"cam": {...}, "gw": {...}, "ts": epoch}
         self.wifi = None          # {..., "ts": epoch}
+        self.dish = None          # parse_dish() + "ts"; None = the antenna did not answer
+        self.dish_seen = set()    # outage starts already written as events
+        self.dish_said = None
         self.events = collections.deque()
         self.said = None
 
@@ -219,11 +262,49 @@ class Link:
             raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[:120] or "exit %d" % r.returncode)
         return parse_wifi(r.stdout.decode("utf-8", "replace"), CAM_IP)
 
+    def dish_once(self):
+        raw = []
+        for call in ("get_status", "get_history"):
+            r = subprocess.run(shlex.split(DISH_CMD % call), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+            if r.returncode:
+                raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[:120] or "exit %d" % r.returncode)
+            raw.append(r.stdout.decode("utf-8", "replace"))
+        return parse_dish(*raw)
+
+    def dish_step(self, t):
+        try:
+            d = self.dish_once()
+        except Exception as e:
+            msg = "%s: %s" % (e.__class__.__name__, e)
+            if msg != self.dish_said:
+                self.dish_said = msg
+                print("canteiro-relay-vigia: antenna readings unavailable (%s)" % msg[:160], flush=True)
+            self.dish = None
+            return
+        if self.dish_said:
+            print("canteiro-relay-vigia: antenna readings back", flush=True)
+            self.dish_said = None
+        old = self.dish
+        first = not self.dish_seen and old is None
+        for q in d["quedas"]:
+            if q["inicio"] not in self.dish_seen:
+                self.dish_seen.add(q["inicio"])
+                if not first:                 # the ones it already remembered at start are not news
+                    self.events.append(("antena_queda", dict(q)))
+        if old and old.get("uptime_s") and d.get("uptime_s") and d["uptime_s"] < old["uptime_s"]:
+            self.events.append(("antena_reiniciou", {"uptime_s": d["uptime_s"], "estava_s": old["uptime_s"]}))
+        d["ts"] = int(t)
+        self.dish = d
+
     def loop(self):
         next_wifi = 0.0
+        next_dish = 0.0
         while True:
             t = time.time()
             self.ping = {"cam": self.ping_once(CAM_IP), "gw": self.ping_once(GW_IP), "ts": int(t)}
+            if DISH_CMD and t >= next_dish:
+                next_dish = t + DISH_EVERY_S
+                self.dish_step(t)
             if WIFI_CMD and t >= next_wifi:
                 next_wifi = t + WIFI_EVERY_S
                 try:
@@ -248,7 +329,7 @@ class Link:
             time.sleep(max(1.0, PING_EVERY_S - (time.time() - t)))
 
     def now(self):
-        return {"ping": self.ping or None, "wifi": self.wifi}
+        return {"ping": self.ping or None, "wifi": self.wifi, "antena": self.dish}
 
 
 def http(method, url, body=None):
@@ -330,7 +411,7 @@ def main():
                 it = items.get(name) or {}
                 ready = bool(it.get("ready"))
                 if ready_was[name] is not None and ready != ready_was[name]:
-                    record(name, "fonte_voltou" if ready else "fonte_caiu", link.now(), quiet=("ping", "wifi"))
+                    record(name, "fonte_voltou" if ready else "fonte_caiu", link.now(), quiet=("ping", "wifi", "antena"))
                 ready_was[name] = ready
                 events = p.tick(now, ready, it.get("bytesReceived"))
                 snap[name] = None if p.rate is None else round(p.rate, 1)
@@ -339,7 +420,7 @@ def main():
                     if kind == "parou":
                         data = dict(data, antes={"passo_s": TICK_S, "fim": int(now), "taxas": dict(
                             (n, [s[1].get(n) for s in trace] + [snap.get(n)]) for n in FLOORS)}, **link.now())
-                        record(name, kind, data, quiet=("antes", "ping", "wifi"))
+                        record(name, kind, data, quiet=("antes", "ping", "wifi", "antena"))
                     elif kind == "reabrir":
                         if MODE == "live":
                             try:
@@ -350,7 +431,7 @@ def main():
                         else:
                             record(name, "reabriria", data)
                     else:
-                        record(name, kind, dict(data, **link.now()), quiet=("ping", "wifi"))
+                        record(name, kind, dict(data, **link.now()), quiet=("ping", "wifi", "antena"))
             trace.append((now, snap))
             try:
                 tmp = os.path.join(RUN, "estado.json.tmp")
@@ -360,7 +441,8 @@ def main():
                              "kB_s": None if p.rate is None else round(p.rate, 1), "piso_kB_s": p.floor,
                              "parado_desde": p.stall and int(p.stall["t0"]),
                              "reaberturas_1h": len([k for k in p.kicks if now - k < 3600])})
-                        for n, p in paths.items()), "ping": link.ping or None, "wifi": link.wifi}, f)
+                        for n, p in paths.items()), "ping": link.ping or None, "wifi": link.wifi,
+                        "antena": link.dish}, f)
                 os.replace(tmp, os.path.join(RUN, "estado.json"))
             except OSError:
                 pass
