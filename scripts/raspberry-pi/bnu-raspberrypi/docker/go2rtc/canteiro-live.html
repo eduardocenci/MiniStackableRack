@@ -261,6 +261,26 @@
   v.addEventListener('error', scheduleRetry);
   v.addEventListener('stalled', markDown);
   v.addEventListener('waiting', markDown);
+  // ---- Página nova no servidor -> recarrega sozinha (28/11/2026) ----------------------
+  // tailscale serve manda só Last-Modified: o navegador guarda a página por horas e uma aba
+  // aberta nunca via um layout novo (3 lentes sobre CSS/miniaturas de 2). A cada 2 min compara
+  // o Last-Modified do servidor com o desta cópia; mudou = recarrega sem cache.
+  {
+    let mine = null;
+    const check = () => fetch(location.pathname, { method: 'HEAD', cache: 'no-store' })
+      .then(r => r.ok ? r.headers.get('last-modified') : null)
+      .then(lm => {
+        if (!lm) return;
+        if (mine === null) {
+          mine = lm;
+          const here = Date.parse(document.lastModified), there = Date.parse(lm);
+          if (there - here > 60000) location.reload();     // esta cópia veio do cache e já é velha
+        } else if (lm !== mine) location.reload();
+      }).catch(() => {});
+    check();
+    setInterval(() => { if (!document.hidden) check(); }, 120000);
+  }
+
   // ---- Uma lente ampliada ---------------------------------------------------------
   if (PATH === 'mosaico') {
     const zb = document.getElementById('zoom');

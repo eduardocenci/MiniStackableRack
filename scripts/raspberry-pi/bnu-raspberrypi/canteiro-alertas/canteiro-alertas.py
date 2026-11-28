@@ -201,7 +201,10 @@ def _lentes(spec: str, padrao: int) -> dict[str, int]:
 CAMERAS = _lentes(E("FRIGATE_CAMERAS", FRIGATE_CAMERA), CFG.min_dur_s)
 if FRIGATE_CAMERA not in CAMERAS:
     CAMERAS = {FRIGATE_CAMERA: CFG.min_dur_s, **CAMERAS}
-ROTULO_LENTE = {"canteiro": "lente PT", "canteiro_fixa": "lente fixa"}
+ROTULO_LENTE = {"canteiro": "lente PT", "canteiro_fixa": "lente fixa",
+                "canteiro2_pt": "lente PT 2"}     # 2ª iM9 (28/11/2026): PT no acesso atrás do barracão
+# marca das mensagens em MODE=shadow: cada gêmeo de sombra tem a sua (SmokeTests recebe os dois)
+SOMBRA_MARCA = E("SOMBRA_MARCA", "SOMBRA")
 
 
 def lente(camera: str | None) -> str:
@@ -266,7 +269,7 @@ def deliver(m, jpg: bytes | None) -> str:
     if m.destino == "teste" or MODE == "shadow":
         chat = TEST_JID
         alvo = "Casa Céu Azul" if interno else "grupo da obra"
-        text = m.texto if m.destino == "teste" else f"👁️ *SOMBRA* (iria ao {alvo})\n{m.texto}"
+        text = m.texto if m.destino == "teste" else f"👁️ *{SOMBRA_MARCA}* (iria ao {alvo})\n{m.texto}"
     else:
         chat, text = (INTERNO_JID if interno else GROUP_JID), m.texto
     if not chat:
