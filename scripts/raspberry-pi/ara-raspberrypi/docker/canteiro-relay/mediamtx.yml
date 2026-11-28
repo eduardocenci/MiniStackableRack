@@ -12,8 +12,10 @@
 # Camera: Intelbras iM9+ Full Color (Mibo) "iM9 M Full Color-9411" at
 #         192.168.1.56 on the ara house LAN. RTSP is factory-enabled on :554
 #         (Digest auth): user admin, password = the camera's "chave de acesso"
-#         (printed on the sticker on the camera base; the factory key keeps
-#         working for RTSP even if the app key is later changed).
+#         (the key set in the Mibo app. 2026-11-28, 2nd camera: the sticker
+#         "security code" was refused with 401 and the app-set key worked; after ~10
+#         refused logins the camera answers 403 for a while - test a new key with ONE
+#         connection, never a loop).
 # Consumers: canteiro-hls (mediamtx) on bnu-raspberrypi pulls each main ONCE
 #            over the tailnet (`canteiro`, and `canteiro-alt` as its path
 #            `canteiro-fixa`) and hands them to go2rtc there -> bnu Frigate
@@ -60,6 +62,22 @@ paths:
     source: rtsp://admin:__ARA_CANTEIRO_CAM_KEY__@192.168.1.56:554/cam/realmonitor?channel=2&subtype=0
     rtspTransport: tcp
     sourceOnDemand: yes     # fixed lens; held open 24/7 by bnu canteiro-hls (`canteiro-fixa`)
+  canteiro2:
+    source: rtsp://admin:__ARA_CANTEIRO_CAM2_KEY__@192.168.1.106:554/cam/realmonitor?channel=1&subtype=0
+    rtspTransport: tcp
+    sourceOnDemand: yes     # 2nd iM9 (192.168.1.106, since 2026-11-28): PT lens main HEVC - bnu Frigate `canteiro2_pt` record (vehicles behind the site shed)
+  canteiro2-sub:
+    source: rtsp://admin:__ARA_CANTEIRO_CAM2_KEY__@192.168.1.106:554/cam/realmonitor?channel=1&subtype=1
+    rtspTransport: tcp
+    sourceOnDemand: yes     # 2nd iM9 PT lens substream - bnu Frigate `canteiro2_pt` detect
+  canteiro2-alt:
+    source: rtsp://admin:__ARA_CANTEIRO_CAM2_KEY__@192.168.1.106:554/cam/realmonitor?channel=2&subtype=0
+    rtspTransport: tcp
+    sourceOnDemand: yes     # 2nd iM9 fixed lens main HEVC - mosaic 3rd tile + bnu Frigate `canteiro2_fixa` record
+  canteiro2-alt-sub:
+    source: rtsp://admin:__ARA_CANTEIRO_CAM2_KEY__@192.168.1.106:554/cam/realmonitor?channel=2&subtype=1
+    rtspTransport: tcp
+    sourceOnDemand: yes     # 2nd iM9 fixed lens substream - bnu Frigate `canteiro2_fixa` detect + mosaic fallback
   canteiro-sub:
     source: rtsp://admin:__ARA_CANTEIRO_CAM_KEY__@192.168.1.56:554/cam/realmonitor?channel=1&subtype=1
     rtspTransport: tcp

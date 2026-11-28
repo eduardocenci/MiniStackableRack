@@ -44,6 +44,12 @@ go2rtc: #
     # measured attempt, see scripts/proxmox/frigate/bnu-frigate/README.md)
     canteiro_fixa_sub: rtsp://10.1.1.123:8554/canteiro_fixa_sub
     canteiro_fixa: rtsp://10.1.1.123:8554/canteiro_fixa
+    # 2nd iM9 of the canteiro (since 2026-11-28; relay paths canteiro2* on ara -> go2rtc on bnu-raspberrypi):
+    # PT lens parked on the access behind the site shed (vehicles) and FIXED lens on the obra.
+    canteiro2_pt: rtsp://10.1.1.123:8554/canteiro2_pt
+    canteiro2_pt_sub: rtsp://10.1.1.123:8554/canteiro2_pt_sub
+    canteiro2_fixa: rtsp://10.1.1.123:8554/canteiro2_fixa
+    canteiro2_fixa_sub: rtsp://10.1.1.123:8554/canteiro2_fixa_sub
   # http://10.1.1.160:1984/stream.html?src=frente_campainha&src=frente_garagem&src=frente_overview&src=frente_pedestres&src=frente_principal&src=fundos_overview&src=lateral_direita&src=lateral_esquerda&mode=webrtc,mse,hls,mjpeg
 
 ffmpeg:
@@ -99,6 +105,12 @@ cameras:
         - path: rtsp://localhost:8554/frente_principal
           roles:
             - detect
+    detect:
+      # pinned 2026-11-28: with no size Frigate probes the stream at start, and a restart that
+      # probes a different size than the previous run reuses the stale /dev/shm frame buffers
+      # -> "Unable to read frames" forever (seen after adding the canteiro2 cameras).
+      width: 960
+      height: 576
     lpr:
       enabled: false
     review:
@@ -568,6 +580,90 @@ cameras:
     review:
       genai:
         enabled: false       # per-event Ollama descriptions stay on the PT lens (same scene)
+    motion:
+      improve_contrast: true
+  canteiro2_pt:
+    enabled: true
+    friendly_name: Canteiro ARA 2 — lente PT (acesso)
+    # SECOND iM9 of the canteiro (192.168.1.106 at ara, since 2026-11-28), PT lens (channel 1). Parked
+    # (returns after 2 min idle) on the gravel access BEHIND the temporary wooden site shed: vehicles
+    # arriving/leaving there are out of both lenses of the first camera. Record = HEVC main
+    # (2304x1296, the frames canteiro-alertas types trucks on); detect = 640x480 H264 substream.
+    # Consumers: canteiro-alertas (shadow first - home-ara decision 0010, adendo 28/11/2026).
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro2_pt
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/canteiro2_pt_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      width: 640
+      height: 480
+      fps: 5               # passing vehicles, same reasoning as canteiro_fixa
+      min_initialized: 2
+    objects:
+      track:
+        - person
+        - car
+        - bus
+        - motorcycle
+      filters:
+        car:
+          min_score: 0.5
+          threshold: 0.7
+          min_area: 800
+    live:
+      streams:
+        PT 2: canteiro2_pt_sub
+    review:
+      genai:
+        enabled: false
+    motion:
+      improve_contrast: true
+  canteiro2_fixa:
+    enabled: true
+    friendly_name: Canteiro ARA 2 — lente fixa (obra)
+    # SECOND iM9, FIXED lens (channel 2): the whole structure - the third tile of the live mosaic
+    # (right of the first camera's PT lens) and the better lens for the progress timelapse.
+    # Record = HEVC main; detect = 640x480 H264 substream at the global 2 fps.
+    # Workers are in this view all day, so event recording is near-continuous in working hours:
+    # 5 days of retention (the other canteiro lenses keep the global 10) until real usage is measured.
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro2_fixa
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/canteiro2_fixa_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      width: 640
+      height: 480
+    objects:
+      track:
+        - person
+        - car
+        - bus
+        - motorcycle
+    record:
+      alerts:
+        retain:
+          days: 5
+      detections:
+        retain:
+          days: 5
+    live:
+      streams:
+        Fixa 2: canteiro2_fixa_sub
+    review:
+      genai:
+        enabled: false
     motion:
       improve_contrast: true
 objects:

@@ -57,8 +57,9 @@ credential mirror (listed in `REMOTE_ACCESS.md` §5).
 
 ## Troubleshooting
 
-- `401` in the journal → wrong/missing chave de acesso (factory sticker key,
-  not the app-changed one; reset the camera if the sticker key was rotated).
+- `401` in the journal → wrong/missing chave de acesso. It is the key set in the
+  Mibo app (`.env` `ARA_CANTEIRO_CAM_KEY` / `ARA_CANTEIRO_CAM2_KEY`), not the sticker
+  "security code" (2026-11-28, 2nd camera). Test a key with ONE connection.
 - `403 Forbidden` after 401s → the camera's anti-bruteforce lockout; stop
   retrying with bad credentials (revert the paths to publisher mode) and let
   it cool for some minutes before trying a corrected key.
