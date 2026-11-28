@@ -7,8 +7,8 @@ missing half: a 1920x540 PNG with five blocks, redrawn every minute —
   NA REDE AGORA       who is on the site Wi-Fi (ara netoverview /api/devices; fixed devices apart)
   PORTÃO              last gate passes by tag (condfy.db in the bnu docker LXC, via bnu-proxmox)
                       (these two share the first column, one above the other — Eduardo 15/11/2026)
-  VENCIMENTOS         titles falling due in the next 7 days (the ones with no payment scheduled
-                      first, item by item) + the ones overdue up to 7 days and
+  VENCIMENTOS         titles falling due in the next 7 days - 30 days for the ones with no payment
+                      scheduled, which come first, item by item - + the ones overdue up to 7 days and
                       still open, each "agendado DD/MM" (a scheduling slip was filed) or "sem
                       agendamento" (sheet tab Financeiro, same spreadsheet as the plan). Under a
                       title FALLING DUE with no payment scheduled: PAGAR / NÃO PAGAR / A CONFERIR
@@ -88,7 +88,22 @@ DIARIO_N = int(E("DIARIO_N", "3"))     # diaries read: the newest is "the" Diár
 HOJE_CONF = int(E("HOJE_CONF", "60"))  # below this Claudinho's answer is "provável" and gives no automatic baixa
 FIN_TAB = E("FIN_TAB", "Financeiro")
 VENC_DIAS = int(E("VENC_DIAS", "7"))      # titles due from today to today + N days…
-VENC_ATRAS = int(E("VENC_ATRAS", "7"))    # …plus the ones that fell due in the last N days and are still open
+# A title with NO payment scheduled shows from further away (pedido Eduardo 28/11/2026): Jorge
+# schedules the DDA boletos about three weeks before they fall due (median 22 days in the slips he
+# posted 16-27/11/2026), so inside 7 days nearly every boleto was already scheduled and the
+# pay-or-not guidance came too late. Scheduled titles keep the VENC_DIAS window.
+VENC_DIAS_ABERTO = max(VENC_DIAS, int(E("VENC_DIAS_ABERTO", "30")))
+VENC_ATRAS = int(E("VENC_ATRAS", "7"))
+# Retention guias issued by the accountant (Fator) - rows whose Parcela is ISS/INSS/IRRF/... - stay
+# OUT of the card (pedido Eduardo 28/11/2026): they are paid together, in single guias that gather
+# several debits, with no way to tell here what each payment covered - listed one by one they only
+# looked like open titles. VENC_GUIAS=1 brings them back. Public fees (e.g. the CBMSC fee) are not
+# retention guias and stay.
+VENC_GUIAS = E("VENC_GUIAS", "0") == "1"
+# A title whose payment is already SCHEDULED stays out of the card too (pedido Eduardo 28/11/2026:
+# "they deserve no attention, they were already dealt with") - falling due or overdue waiting for
+# the bank statement. VENC_AGENDADOS=1 brings them back (then VENC_DIAS is their window).
+VENC_AGENDADOS = E("VENC_AGENDADOS", "0") == "1"    # …plus the ones that fell due in the last N days and are still open
 
 # 1920x720 under the three-lens mosaic since 2026-11-28 (PAINEL_H=720 in the compose file): the
 # mosaic row is 1920x360 on a 16:9 screen, the band takes the rest. 540 = the two-lens layout.
@@ -496,7 +511,8 @@ def src_venc() -> dict:
 
     A row is OPEN while Pago (U) does not start with "Sim" ("Sim" is Jorge's, "Sim (IA), date" the
     ingest's). "Agend. (IA), DD/MM/YYYY" there = a scheduling slip was filed: scheduled, not paid.
-    Due date: a retention guia (Parcela = ISS/INSS/IRRF…) or a parcel without NF number carries it
+    Retention guias (Parcela = ISS/INSS/IRRF…) are left out unless VENC_GUIAS=1 - only counted, in
+    "guias_fora_n" / "guias_fora_total". Due date: such a guia or a parcel without NF number carries it
     in the Data column (K); an invoiced row carries the NF date in K and its boleto's due date in
     Observações ("venc. DD/MM/AAAA") — an invoiced row with no such note is skipped rather than
     guessed. Each title also carries the payment guidance of its Observações ("pagar", "desc" -
@@ -507,8 +523,11 @@ def src_venc() -> dict:
     rows = gspread.service_account(filename=GSA_KEYFILE).open_by_key(SHEET_ID).worksheet(FIN_TAB).get_all_values()
     hoje = dt.datetime.now(TZ).date()
     lo, hi = hoje - dt.timedelta(days=VENC_ATRAS), hoje + dt.timedelta(days=VENC_DIAS)
+    hi_aberto = hoje + dt.timedelta(days=VENC_DIAS_ABERTO)
     cid, forn, tit, antigos_n, antigos_total = "", "", [], 0, 0.0
     antigos: list[dict] = []
+    guias_n, guias_total = 0, 0.0
+    agend_n, agend_total = 0, 0.0
     for r in rows[2:]:
         r = r + [""] * (FC["obs"] + 1 - len(r))
         if r[FC["id"]].strip():
@@ -519,7 +538,15 @@ def src_venc() -> dict:
         valor = _money(r[FC["valor_nf"]])
         if valor < 0 or (r[FC["valor_nf"]].strip() and valor == 0):
             continue                      # credit notes and zeroed (cancelled) rows
+        if pago.lower().startswith("agend") and not VENC_AGENDADOS:
+            agend_n += 1
+            agend_total += valor
+            continue                      # already scheduled: not in the card (nor in the old ones), counted in the JSON
         tax = bool(TAX_RE.match(parcela))
+        if tax and not VENC_GUIAS:
+            guias_n += 1
+            guias_total += valor
+            continue                      # Fator's retention guias: not in the card, counted in the JSON
         venc = None
         mk = BR_DATE.match(r[FC["data_nf"]])
         mo = VENC_RE.search(obs)
@@ -544,12 +571,12 @@ def src_venc() -> dict:
                             "o_que": parcela if tax else ("NF " + num if num else "parcela " + parcela if parcela else "parcela"),
                             "agendado": pago.lower().startswith("agend")})
             continue
-        if venc > hi:
-            continue
         ag = ""
         if pago.lower().startswith("agend"):
             ma = re.search(r"(\d{2}/\d{2})/\d{4}", pago)
             ag = ma.group(1) if ma else "sim"
+        if venc > (hi if ag else hi_aberto):
+            continue                      # scheduled: VENC_DIAS ahead; not scheduled: VENC_DIAS_ABERTO
         if tax:
             o_que = parcela
         elif r[FC["numero"]].strip():
@@ -561,7 +588,9 @@ def src_venc() -> dict:
                     "valor": round(valor, 2), "agendado": ag, "pagar": pagar, "desc": desc, "obs": nota})
     tit.sort(key=lambda t: (t["venc"], -t["valor"]))
     antigos.sort(key=lambda a: a["venc"], reverse=True)          # the most recent of the old ones first
-    return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2), "antigos": antigos}
+    return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2), "antigos": antigos,
+            "guias_fora_n": guias_n, "guias_fora_total": round(guias_total, 2),
+            "agendados_fora_n": agend_n, "agendados_fora_total": round(agend_total, 2)}
 
 
 ALERTA_RE = re.compile(r"^(?:\U0001F69A|\U0001F6A7)\s*\*?Caminh[ãa]o\s*(?:de\s+)?(.*?)\s*no canteiro\*?\s*—\s*(\d{1,2}:\d{2})(.*)")
@@ -831,7 +860,11 @@ def render() -> Image.Image:
 
     # 2 — titles falling due
     d = CACHE["venc"]["data"]
-    xa, y, xb, ye = head("venc", "VENCIMENTOS", f"até {WD_PT[(now + dt.timedelta(days=VENC_DIAS)).weekday()]} "
+    # "7 d · sem agend. 30 d": the room beside the title does not hold two dates (28/11/2026)
+    xa, y, xb, ye = head("venc", "VENCIMENTOS",
+                         f"sem agendamento · {VENC_DIAS_ABERTO} d" if not VENC_AGENDADOS else
+                         f"{VENC_DIAS} d · sem agend. {VENC_DIAS_ABERTO} d" if VENC_DIAS_ABERTO > VENC_DIAS else
+                         f"até {WD_PT[(now + dt.timedelta(days=VENC_DIAS)).weekday()]} "
                          f"{now + dt.timedelta(days=VENC_DIAS):%d/%m}", "venc")
     if d:
         hoje = now.date()
@@ -943,8 +976,11 @@ def render() -> Image.Image:
                 break
             maxl[id(alto)] = maxl.get(id(alto), 3) - 1
 
-        fila = ([(0, i) for i, t in enumerate(avencer) if not t["agendado"]]
+        # an open title beyond the VENC_DIAS week (28/11/2026) waits behind the overdue open ones
+        perto = (hoje + dt.timedelta(days=VENC_DIAS)).isoformat()
+        fila = ([(0, i) for i, t in enumerate(avencer) if not t["agendado"] and t["venc"] <= perto]
                 + [(1, i) for i, t in enumerate(vencidos) if not t["agendado"]]
+                + [(0, i) for i, t in enumerate(avencer) if not t["agendado"] and t["venc"] > perto]
                 + [(0, i) for i, t in enumerate(avencer) if t["agendado"]]
                 + [(1, i) for i, t in enumerate(vencidos) if t["agendado"]])
         for si, i in fila:

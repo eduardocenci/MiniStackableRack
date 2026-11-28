@@ -153,6 +153,10 @@ minutes made the canteiro-watchdog auto-heal restart go2rtc + canteiro-hls twice
 until a manual `systemctl restart canteiro-mosaico`. bg still casts
 `stream.mp4?src=canteiro_mosaico_tv` through its go2rtc proxy (no HLS proxy
 there). Backup: `scripts.yaml.bak-20261114c`.
+**mia casts it too (since 2026-11-28):** mia HA `script.canteiro_na_tv` plays the same
+`mosaico-tv` HLS on the Miami TV (`media_player.qn90f9745`) through the `:8888` forward on
+mia-proxmox (`canteiro-tv-proxy.socket`, `http://192.168.2.20:8888/mosaico-tv/index.m3u8?cookieCheck=1`) —
+[`../../../../proxmox/mia-proxmox/README.md`](../../../../proxmox/mia-proxmox/README.md). It reads canteiro-hls, not this go2rtc.
 The other findings below are from the HEVC stream.
 
 **One-click control (browser bookmarks).** Two HA webhook automations on
