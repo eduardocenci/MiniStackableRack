@@ -93,7 +93,13 @@ VENC_DIAS = int(E("VENC_DIAS", "7"))      # titles due from today to today + N d
 # posted 16-27/11/2026), so inside 7 days nearly every boleto was already scheduled and the
 # pay-or-not guidance came too late. Scheduled titles keep the VENC_DIAS window.
 VENC_DIAS_ABERTO = max(VENC_DIAS, int(E("VENC_DIAS_ABERTO", "30")))
-VENC_ATRAS = int(E("VENC_ATRAS", "7"))    # …plus the ones that fell due in the last N days and are still open
+VENC_ATRAS = int(E("VENC_ATRAS", "7"))
+# Retention guias issued by the accountant (Fator) - rows whose Parcela is ISS/INSS/IRRF/... - stay
+# OUT of the card (pedido Eduardo 28/11/2026): they are paid together, in single guias that gather
+# several debits, with no way to tell here what each payment covered - listed one by one they only
+# looked like open titles. VENC_GUIAS=1 brings them back. Public fees (e.g. the CBMSC fee) are not
+# retention guias and stay.
+VENC_GUIAS = E("VENC_GUIAS", "0") == "1"    # …plus the ones that fell due in the last N days and are still open
 
 W, H = 1920, 540
 BG, CARD, LINE = (14, 17, 22), (24, 29, 37), (44, 52, 64)
@@ -499,7 +505,8 @@ def src_venc() -> dict:
 
     A row is OPEN while Pago (U) does not start with "Sim" ("Sim" is Jorge's, "Sim (IA), date" the
     ingest's). "Agend. (IA), DD/MM/YYYY" there = a scheduling slip was filed: scheduled, not paid.
-    Due date: a retention guia (Parcela = ISS/INSS/IRRF…) or a parcel without NF number carries it
+    Retention guias (Parcela = ISS/INSS/IRRF…) are left out unless VENC_GUIAS=1 - only counted, in
+    "guias_fora_n" / "guias_fora_total". Due date: such a guia or a parcel without NF number carries it
     in the Data column (K); an invoiced row carries the NF date in K and its boleto's due date in
     Observações ("venc. DD/MM/AAAA") — an invoiced row with no such note is skipped rather than
     guessed. Each title also carries the payment guidance of its Observações ("pagar", "desc" -
@@ -512,6 +519,7 @@ def src_venc() -> dict:
     lo, hi = hoje - dt.timedelta(days=VENC_ATRAS), hoje + dt.timedelta(days=VENC_DIAS)
     hi_aberto = hoje + dt.timedelta(days=VENC_DIAS_ABERTO)
     cid, forn, tit, antigos_n, antigos_total = "", "", [], 0, 0.0
+    guias_n, guias_total = 0, 0.0
     for r in rows[2:]:
         r = r + [""] * (FC["obs"] + 1 - len(r))
         if r[FC["id"]].strip():
@@ -523,6 +531,10 @@ def src_venc() -> dict:
         if valor < 0 or (r[FC["valor_nf"]].strip() and valor == 0):
             continue                      # credit notes and zeroed (cancelled) rows
         tax = bool(TAX_RE.match(parcela))
+        if tax and not VENC_GUIAS:
+            guias_n += 1
+            guias_total += valor
+            continue                      # Fator's retention guias: not in the card, counted in the JSON
         venc = None
         mk = BR_DATE.match(r[FC["data_nf"]])
         mo = VENC_RE.search(obs)
@@ -559,7 +571,8 @@ def src_venc() -> dict:
         tit.append({"venc": venc.isoformat(), "quem": _vendor(forn), "contrato": cid, "o_que": o_que,
                     "valor": round(valor, 2), "agendado": ag, "pagar": pagar, "desc": desc, "obs": nota})
     tit.sort(key=lambda t: (t["venc"], -t["valor"]))
-    return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2)}
+    return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2),
+            "guias_fora_n": guias_n, "guias_fora_total": round(guias_total, 2)}
 
 
 ALERTA_RE = re.compile(r"^(?:\U0001F69A|\U0001F6A7)\s*\*?Caminh[ãa]o\s*(?:de\s+)?(.*?)\s*no canteiro\*?\s*—\s*(\d{1,2}:\d{2})(.*)")
