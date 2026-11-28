@@ -12,8 +12,8 @@ listens on the LXC).
 | ⚠ Decoy config | `/opt/frigate/config/config.yml` is the dev-checkout 16-line example — **not** the active file (cost a session real time on 2026-08-26) |
 | Services | `frigate.service`, `go2rtc.service` (Frigate's internal go2rtc — its config is generated from `config.yml`'s `go2rtc:` block), `nginx.service` |
 | Logs | `/dev/shm/logs/frigate/current`, `/dev/shm/logs/go2rtc/current` |
-| Memory | **6 GB since 2026-11-16** (`pct set 105 -memory 6144` on bnu-proxmox, live; was 4 GB). At 4 GB the LXC sat on its limit all day with the 512 MB swap full, and the kernel killed the mosaic composer 21 times on 2026-11-16 (15 at the service's own 1.2 GB cap, 6 at the LXC limit) |
-| Media | `/media/frigate` on the LXC root disk — **64 GB since 2026-10-23** (`pct resize 105 rootfs +40G` on bnu-proxmox, online, no restart; was 24 GB and 80 % full). Recordings are event-gated (alerts/detections, 10 days, `mode: all`), no continuous retention — see *Recording & retention* below for what that really keeps |
+| Memory | **8 GB since 2026-11-28** (`pct set 105 -memory 8192`, live — two more cameras and a third mosaic lens). Before: **6 GB since 2026-11-16** (`pct set 105 -memory 6144` on bnu-proxmox, live; was 4 GB). At 4 GB the LXC sat on its limit all day with the 512 MB swap full, and the kernel killed the mosaic composer 21 times on 2026-11-16 (15 at the service's own 1.2 GB cap, 6 at the LXC limit) |
+| Media | `/media/frigate` on the LXC root disk — **104 GB since 2026-11-28** (`pct resize 105 rootfs +40G`, online — recordings of the second canteiro camera). Before: **64 GB since 2026-10-23** (`pct resize 105 rootfs +40G` on bnu-proxmox, online, no restart; was 24 GB and 80 % full). Recordings are event-gated (alerts/detections, 10 days, `mode: all`), no continuous retention — see *Recording & retention* below for what that really keeps |
 | ffmpeg | bundled at `/usr/lib/ffmpeg/7.0/bin` (not in `PATH`) |
 | Detector | CPU tflite `/models/cpu_model.tflite` — its labelmap has **no `truck`** (config warning if tracked; trucks come through as `car`); the OpenVINO CPU plugin fails to load in this LXC. **The truck TYPE on the canteiro (caçamba · munck · poliguindaste com caçamba (para retirar entulho) · carroceria · prancha · betoneira · bomba — V3 on recording frames since 29/10/2026 18:56) is not decided here** — see *Consumers* |
 | Consumers of the `canteiro` events | **`canteiro-alertas`** on bnu-raspberrypi — asks the OpenAI Decisions API about every vehicle event ≥ 10 s and posts one WhatsApp alert per truck to the obra group (runbook globalnet `docs/runbooks/canteiro-alertas.md` — globalnet#57, open; verdicts in `/var/lib/canteiro-alertas/alertas.jsonl`; code `scripts/raspberry-pi/bnu-raspberrypi/canteiro-alertas/` (PR #45 merged 29/10/2026; engine home-ara#210, gallery/V3 PR #52)); `canteiro-diario` (20:15 evidence pack for the Diário de Obra); `canteiro-vigia` (empty-site watch); HA `frigate_whatsapp.py` (raw alerts only while the canteiro LAN is empty). Before answering "what did the camera see / which truck", read these, not only this file |
@@ -444,3 +444,34 @@ python scripts/devtool.py run bnu-proxmox "pct exec 105 -- journalctl -u canteir
 
 **Rollback** = `systemctl disable --now canteiro-clipe` (+ `rm -r /var/lib/canteiro-clipe`);
 the vigia then skips the videos and keeps sending the photos.
+
+## Second canteiro camera and the three-lens mosaic (2026-11-28)
+
+A second iM9 at the canteiro adds two Frigate cameras (config.yml has the reasons inline):
+
+| Camera | Lens | Detect | Record | Notes |
+|---|---|---|---|---|
+| `canteiro2_pt` | PT, parked on the access behind the site shed | substream 640x480, 5 fps | HEVC main 2304x1296 | vehicles; third lens of `canteiro-alertas` in shadow (`canteiro-alertas-sombra2`) |
+| `canteiro2_fixa` | fixed, on the obra | substream 640x480, 2 fps | HEVC main | 5 days of retention until real usage is measured - workers are in view all day |
+
+`canteiro-mosaico.py` now composes **N lenses** (`SRC_FIXA`, `SRC_PT`, `SRC_FIXA2`; an empty URL
+drops a lens and the geometry follows): `mosaico` = 3840x720, `mosaico-tv` = three 640x360 tiles
+over the 1920x720 data band, two detection thumbnails per lens on the TV. The grey guard
+(`canteiro-mosaico-cinza.py`, 320x180 per lens) and `canteiro-clipe.py` (keeps the mosaic's
+shape: 1920x360) follow the number of lenses.
+
+Bench run without touching the production streams (45 s was fine with the LXC at 8 GB):
+
+```bash
+systemd-run --scope -q -p MemoryMax=1500M -p MemorySwapMax=0 nice -n 19 env MOSAICO_HW=0 \
+  RUN_DIR=/tmp/t3/run EVENTS_DIR= OUT_BASE=/tmp/t3/out OUT_FORMAT=mpegts CINZA=/tmp/t3/cinza.py \
+  SRC_FIXA=rtsp://127.0.0.1:8554/canteiro_fixa_sub SRC_PT=rtsp://127.0.0.1:8554/canteiro_sub \
+  SRC_FIXA2=rtsp://127.0.0.1:8554/canteiro2_fixa_sub SRC_FIXA_ALT= SRC_PT_ALT= SRC_FIXA2_ALT= \
+  timeout -s TERM 45 python3 /tmp/t3/m.py
+```
+
+**A camera with no `detect.width/height` can stop after a restart**: Frigate probes the stream
+at start, and when the probe gives another size than the previous run the stale
+`/dev/shm/<camera>_frame*` buffers are reused -> "Unable to read frames from ffmpeg process" for
+ever (frente_principal, 2026-11-28). Cure: pin the size, stop Frigate, delete that camera's
+buffers, start.

@@ -113,3 +113,19 @@ Wi-Fi in the day (a device of that tag online now, tag not announced today):
   renaming a device there is all it takes to make it announce.
 - Sent through WAHA `sendText` (`WAHA_URL`/`WAHA_KEY`/`WAHA_SESSION` from the env file).
 
+## Tall band and the ENERGIA E INTERNET card (2026-11-28)
+
+- `PAINEL_H` (720 in the compose file; default 540): the band under the three-lens mosaic is
+  1920x720. The cards fill the height by themselves; VENCIMENTOS lists the open titles older
+  than its window and PLANO DA SEMANA gives an item a second line when all of them fit.
+- `DET_CAMERAS=canteiro_fixa,canteiro,canteiro2_fixa`: the detection thumbnails follow the three
+  lenses on screen, left to right.
+- **ENERGIA E INTERNET** (foot of the plan column, `EI_H`): the canteiro's nobreak
+  (`ARA_UPS_URL`, ups-monitor on ara-raspberrypi2), the antenna's own view (`ARA_ANT_URL`,
+  canteiro-relay-vigia `:8796`) and Blumenau's view measured here - a TCP connect to
+  `LINK_HOSTS` every `LINK_EVERY_S` (15 s); `LINK_DOWN_N` (2) failures in a row open an outage,
+  kept 35 days in `STATE_DIR/link.json`. `link_causa()` names the cause of each outage: power,
+  satellite, the canteiro's own network, or only the way to Blumenau. `ARA_UPS_URL=""` = no card.
+- Do not run image builds or test renders on bnu-raspberrypi while the picture is in use (they
+  stalled the three lenses of the mosaic on 2026-11-28): test a drawing at a quiet hour with
+  `docker cp` into `canteiro-diario` + `PAINEL_H=720 python3 /tmp/x.py --once /tmp/x.png`.
