@@ -396,6 +396,16 @@ them at night.
 
 ### MIA site specifics (learned 2026-08-26 as PLY; site renamed 2026-08-31)
 
+**mia LXC 102 (docker, stack senior) — memória 4096 MB since 2026-11-28** (was 3072 MB; swap 1024 MB
+unchanged; `pct set 102 --memory 4096`, decisão Eduardo). At 3072 MB the container sat at its
+limit with swap full (`mcp_server.py` ≈ 1,4 GB, `agente.py` ≈ 0,8 GB) and thrashed: host load ≈ 65,
+`dpkg`/`fsync` stalled for minutes, SSH resets. Check with
+`devtool.py run mia-proxmox "cat /sys/fs/cgroup/lxc/102/memory.pressure"` (`full avg10` near 0 = healthy).
+
+**⚠ mia-proxmox Tailscale DNS (`100.100.100.100`) was not answering on 2026-11-28** — `apt-get` and any
+name lookup on the host time out. Not fixed. Workaround used: resolve via the router
+(`dig +short <name> @192.168.2.1`) and `curl --resolve`.
+
 - **mia is the former ply** (rack migrated Plymouth → Miami, renamed 2026-08-31).
   The `<site>-*` tailnet names at this site are **admin-console name pins**, not
   OS hostnames (OS hostnames are generic: `desktop`, `raspberrypi`,
