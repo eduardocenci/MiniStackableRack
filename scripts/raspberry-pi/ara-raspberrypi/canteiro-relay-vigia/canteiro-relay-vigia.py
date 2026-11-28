@@ -363,6 +363,93 @@ def record(name, kind, data, quiet=()):
     append("eventos", row)
 
 
+HTTP_PORT = int(E("HTTP_PORT", "8796") or 0)    # read-only JSON for the canteiro panel; 0 = off
+
+
+def tail_lines(kind, since):
+    """The lines of <kind>-YYYY-MM.jsonl newer than `since` (epoch) - read from the files' ends."""
+    out = []
+    for when in (since, time.time()):
+        path = os.path.join(VAR, "%s-%s.jsonl" % (kind, time.strftime("%Y-%m", time.localtime(when))))
+        if out and path == out[0]:
+            continue
+        out.insert(0, path)
+    rows = []
+    for path in dict.fromkeys(out[::-1]):
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, 2)
+                size = f.tell()
+                f.seek(max(0, size - int((time.time() - since) / 60 + 30) * 1400))
+                data = f.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        for ln in data.split("\n")[1 if len(data) < size else 0:]:
+            if ln.startswith("{"):
+                try:
+                    rows.append(json.loads(ln))
+                except ValueError:
+                    pass
+    return rows
+
+
+def antena_json(hours):
+    """Per minute what the antenna said, and its outage / restart events, for the last `hours`."""
+    since = time.time() - hours * 3600
+    mins = []
+    for r in tail_lines("amostras", since):
+        a = r.get("antena")
+        try:
+            ts = int(time.mktime(time.strptime(r["ts"], "%Y-%m-%dT%H:%M")))
+        except (KeyError, ValueError):
+            continue
+        if ts >= since - 60:
+            mins.append({"ts": ts, "ok": a is not None, "perda": a and a.get("perda"),
+                         "s_sem_link": a and a.get("s_sem_link"), "lat_ms": a and a.get("lat_ms"),
+                         "uptime_s": a and a.get("uptime_s")})
+    evs = []
+    for r in tail_lines("eventos", since):
+        if r.get("ev") in ("antena_queda", "antena_reiniciou"):
+            evs.append({k: r.get(k) for k in ("ts", "ev", "inicio", "s", "causa", "uptime_s", "estava_s")})
+    return {"ts": int(time.time()), "minutos": mins, "eventos": evs}
+
+
+def serve(link):
+    import http.server
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            try:
+                if self.path.startswith("/antena"):
+                    m = re.search(r"hours=(\d+)", self.path)
+                    body = antena_json(min(int(m.group(1)) if m else 24, 24 * 31))
+                    body["agora"] = link.dish
+                elif self.path.startswith("/estado"):
+                    with open(os.path.join(RUN, "estado.json")) as f:
+                        body = json.load(f)
+                else:
+                    self.send_error(404)
+                    return
+                data = json.dumps(body, separators=(",", ":")).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception as e:                       # never let a reader hurt the watchdog
+                try:
+                    self.send_error(500, str(e)[:80])
+                except OSError:
+                    pass
+    try:
+        http.server.ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), H).serve_forever()
+    except OSError as e:
+        print("canteiro-relay-vigia: http :%d off (%s)" % (HTTP_PORT, e), flush=True)
+
+
 def migrate():
     """The single eventos.jsonl of 26-27/11/2026 -> the monthly files."""
     old = os.path.join(VAR, "eventos.jsonl")
@@ -388,6 +475,8 @@ def main():
     trace = collections.deque(maxlen=int(TRACE_S / TICK_S))      # (epoch, {path: kB/s or None})
     link = Link()
     threading.Thread(target=link.loop, daemon=True).start()
+    if HTTP_PORT:
+        threading.Thread(target=serve, args=(link,), daemon=True).start()
     record(None, "inicio", {"floors": FLOORS, "stall_s": STALL_S})
     api_down = False
     cur_min = int(time.time() // 60)
