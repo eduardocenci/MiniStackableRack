@@ -228,3 +228,12 @@ python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-alertas pyth
 
 Replay of a past day through the same engine (on the PC, from the diário packs):
 `cd homes/ara && python -m canteiro.alertas --replay 2026-09-09 [--to smoketests]`.
+
+## Second shadow twin: the PT lens of the second camera (2026-11-28)
+
+`canteiro-alertas-sombra2` (compose file in `../docker/canteiro-jobs/`) = the live container's
+code, env file and rules + `canteiro2_pt=1` in `FRIGATE_CAMERAS`, `MODE=shadow`,
+`SOMBRA_MARCA="SOMBRA PT2"` (so SmokeTests tells the two twins apart), state in
+`/var/lib/canteiro-alertas-sombra2/`. Compare with the live `alertas.jsonl` truck by truck:
+what only this lens saw, and what it would alert twice. Going live (Eduardo's OK) = add the
+lens to `env/canteiro-alertas.env` and remove the service.

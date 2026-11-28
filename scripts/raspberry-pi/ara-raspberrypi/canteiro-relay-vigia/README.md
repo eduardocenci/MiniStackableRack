@@ -156,3 +156,17 @@ table in the bnu-frigate README.)
   camera lost 60 % for some seconds with the router at 0 %, and the camera left the LAN
   altogether three times (15:47, 17:39, 19:26) — with a strong signal (above), so interference
   on 2.4 GHz or the camera's own Wi-Fi stack, not distance.
+
+## The antenna in the record, and the HTTP endpoint (2026-11-28)
+
+Once a minute (`DISH_EVERY_S`) the watchdog also asks the Starlink antenna (`DISH_CMD`, the same
+`docker exec starlink-names grpcurl` used for the Wi-Fi) and writes `antena` into every line of
+`amostras-*.jsonl`: loss and latency of its last 60 s, seconds without link, up/down throughput,
+uptime, obstruction, alerts and the outages it still remembers (`DISH_OUT_MIN_S` = 5 s; shorter
+ones are satellite hand-overs). Events: `antena_queda`, `antena_reiniciou`.
+
+`HTTP_PORT` (8796; 0 = off) serves read-only JSON to the canteiro panel on bnu-raspberrypi:
+`/antena?hours=N` (per minute + events + the reading now) and `/estado` (the state file).
+
+The watchdog still follows only the first camera's four paths (`FLOORS`); the second camera's
+paths (`canteiro2*`, since 2026-11-28) are not watched yet.
