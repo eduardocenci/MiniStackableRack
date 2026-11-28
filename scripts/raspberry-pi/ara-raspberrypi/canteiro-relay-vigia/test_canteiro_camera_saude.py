@@ -66,3 +66,13 @@ def test_substream_still_on_screen_when_the_main_stops_again():
     ])
     f = m["lentes"]["fixa"]
     assert f["sub_entrou"] == 1 and f["sub_reentrou"] == 0 and f["imagem_parada_s"] == 10
+
+
+def test_stall_with_the_substream_still_on_screen_is_covered():
+    """28/11/2026 13:34: second stall 15 s after the first ended - the substream never left."""
+    o = [dict(ts="2026-11-28T13:33:16-0300", path="canteiro-alt", ev="parou"),
+         dict(ts="2026-11-28T13:34:01-0300", path="canteiro-alt", ev="parou")]
+    m = [ev("13:33:08", "principal_parou"), ev("13:33:13", "sub_entrou", espera_s=9.7),
+         ev("13:33:43", "principal_voltou", s=39.9), ev("13:33:51", "principal_parou"),
+         ev("13:35:03", "principal_voltou", s=77.1), ev("13:35:13", "sub_saiu", s=120)]
+    assert s.day_report(DAY, o, [], m)["cobertura"]["fixa"] == {"paradas_na_origem": 2, "cobertas_pelo_sub": 2}

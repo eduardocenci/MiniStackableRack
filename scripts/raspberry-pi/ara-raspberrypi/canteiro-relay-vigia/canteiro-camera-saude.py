@@ -212,7 +212,20 @@ def day_report(day, o_ev, o_am, m_ev):
     for path, lens in LENS.items():
         stalls = [e for e in oe if e["path"] == path and e["ev"] == "parou"]
         sub_at = [ts(e) for e in me if e.get("lente") == lens and e["ev"] == "sub_entrou"]
-        ok = sum(1 for e in stalls if any(abs((t - ts(e)).total_seconds()) <= 45 for t in sub_at))
+        spans, on = [], None                 # stretches with the substream on screen
+        for e in me:
+            if e.get("lente") != lens:
+                continue
+            if e["ev"] == "sub_entrou" and on is None:
+                on = ts(e)
+            elif e["ev"] in ("sub_saiu", "sub_parou") and on is not None:
+                spans.append((on, ts(e)))
+                on = None
+        if on is not None:
+            spans.append((on, datetime.datetime.max))
+        # covered = the substream came within 45 s, or was still on screen from the stall before
+        ok = sum(1 for e in stalls if any(abs((t - ts(e)).total_seconds()) <= 45 for t in sub_at)
+                 or any(a <= ts(e) <= b for a, b in spans))
         cov[lens] = {"paradas_na_origem": len(stalls), "cobertas_pelo_sub": ok}
     rep["cobertura"] = cov
     return rep
