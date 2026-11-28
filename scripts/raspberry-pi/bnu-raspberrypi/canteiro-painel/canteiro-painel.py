@@ -99,7 +99,11 @@ VENC_ATRAS = int(E("VENC_ATRAS", "7"))
 # several debits, with no way to tell here what each payment covered - listed one by one they only
 # looked like open titles. VENC_GUIAS=1 brings them back. Public fees (e.g. the CBMSC fee) are not
 # retention guias and stay.
-VENC_GUIAS = E("VENC_GUIAS", "0") == "1"    # …plus the ones that fell due in the last N days and are still open
+VENC_GUIAS = E("VENC_GUIAS", "0") == "1"
+# A title whose payment is already SCHEDULED stays out of the card too (pedido Eduardo 28/11/2026:
+# "they deserve no attention, they were already dealt with") - falling due or overdue waiting for
+# the bank statement. VENC_AGENDADOS=1 brings them back (then VENC_DIAS is their window).
+VENC_AGENDADOS = E("VENC_AGENDADOS", "0") == "1"    # …plus the ones that fell due in the last N days and are still open
 
 W, H = 1920, 540
 BG, CARD, LINE = (14, 17, 22), (24, 29, 37), (44, 52, 64)
@@ -520,6 +524,7 @@ def src_venc() -> dict:
     hi_aberto = hoje + dt.timedelta(days=VENC_DIAS_ABERTO)
     cid, forn, tit, antigos_n, antigos_total = "", "", [], 0, 0.0
     guias_n, guias_total = 0, 0.0
+    agend_n, agend_total = 0, 0.0
     for r in rows[2:]:
         r = r + [""] * (FC["obs"] + 1 - len(r))
         if r[FC["id"]].strip():
@@ -530,6 +535,10 @@ def src_venc() -> dict:
         valor = _money(r[FC["valor_nf"]])
         if valor < 0 or (r[FC["valor_nf"]].strip() and valor == 0):
             continue                      # credit notes and zeroed (cancelled) rows
+        if pago.lower().startswith("agend") and not VENC_AGENDADOS:
+            agend_n += 1
+            agend_total += valor
+            continue                      # already scheduled: not in the card (nor in the old ones), counted in the JSON
         tax = bool(TAX_RE.match(parcela))
         if tax and not VENC_GUIAS:
             guias_n += 1
@@ -572,7 +581,8 @@ def src_venc() -> dict:
                     "valor": round(valor, 2), "agendado": ag, "pagar": pagar, "desc": desc, "obs": nota})
     tit.sort(key=lambda t: (t["venc"], -t["valor"]))
     return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2),
-            "guias_fora_n": guias_n, "guias_fora_total": round(guias_total, 2)}
+            "guias_fora_n": guias_n, "guias_fora_total": round(guias_total, 2),
+            "agendados_fora_n": agend_n, "agendados_fora_total": round(agend_total, 2)}
 
 
 ALERTA_RE = re.compile(r"^(?:\U0001F69A|\U0001F6A7)\s*\*?Caminh[ãa]o\s*(?:de\s+)?(.*?)\s*no canteiro\*?\s*—\s*(\d{1,2}:\d{2})(.*)")
@@ -844,6 +854,7 @@ def render() -> Image.Image:
     d = CACHE["venc"]["data"]
     # "7 d · sem agend. 30 d": the room beside the title does not hold two dates (28/11/2026)
     xa, y, xb, ye = head("venc", "VENCIMENTOS",
+                         f"sem agendamento · {VENC_DIAS_ABERTO} d" if not VENC_AGENDADOS else
                          f"{VENC_DIAS} d · sem agend. {VENC_DIAS_ABERTO} d" if VENC_DIAS_ABERTO > VENC_DIAS else
                          f"até {WD_PT[(now + dt.timedelta(days=VENC_DIAS)).weekday()]} "
                          f"{now + dt.timedelta(days=VENC_DIAS):%d/%m}", "venc")
