@@ -3,7 +3,7 @@
 # Live copy:          bnu Frigate LXC 105:/etc/systemd/system/canteiro-mosaico.service
 # What/why: see canteiro-mosaico.sh.
 [Unit]
-Description=canteiro-mosaico (fixed lens | PT lens -> H.264 2560x720 -> canteiro-hls on bnu-raspberrypi)
+Description=canteiro-mosaico (fixed lens | PT lens | 2nd camera fixed lens -> H.264 3840x720 -> canteiro-hls on bnu-raspberrypi)
 After=network-online.target go2rtc.service
 Wants=network-online.target
 

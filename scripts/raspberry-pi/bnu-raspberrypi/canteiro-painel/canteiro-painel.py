@@ -90,7 +90,9 @@ FIN_TAB = E("FIN_TAB", "Financeiro")
 VENC_DIAS = int(E("VENC_DIAS", "7"))      # titles due from today to today + N days…
 VENC_ATRAS = int(E("VENC_ATRAS", "7"))    # …plus the ones that fell due in the last N days and are still open
 
-W, H = 1920, 540
+# 1920x720 under the three-lens mosaic since 2026-11-28 (PAINEL_H=720 in the compose file): the
+# mosaic row is 1920x360 on a 16:9 screen, the band takes the rest. 540 = the two-lens layout.
+W, H = 1920, int(E("PAINEL_H", "540"))
 BG, CARD, LINE = (14, 17, 22), (24, 29, 37), (44, 52, 64)
 FG, DIM, AMBER, GREEN, RED, BLUE = (236, 239, 244), (150, 160, 175), (236, 172, 60), (96, 200, 120), (232, 96, 96), (110, 170, 240)
 GF = "/usr/share/fonts/truetype/google/"

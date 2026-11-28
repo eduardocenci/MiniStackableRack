@@ -153,7 +153,7 @@ services:
 
   canteiro-painel:
     # Live data band shown under the canteiro mosaic (pedido Eduardo 15/11/2026): Wi-Fi devices,
-    # gate tags, deliveries, week plan -> PNG 1920x540 on :8557 (clients: localhost = tailscale
+    # gate tags, deliveries, week plan -> PNG 1920x720 on :8557 (clients: localhost = tailscale
     # serve /painel for the /live page; 10.1.1.160 = canteiro-mosaico in the Frigate LXC, which
     # stacks it under the TV output). Reads the same sources as canteiro-diario, hence its env file.
     image: canteiro-jobs:local
@@ -173,6 +173,10 @@ services:
       # live since 2026-11-15 (Eduardo: "ligar sem a Ariane" - the daily crew does not announce).
       REDE_AVISO: live
       REDE_AVISO_FORA: "Eduardo,Jorge,Ênio,Ariane"
+      # three-lens mosaic since 2026-11-28 (layout A): the band is 1920x720 and the last
+      # detections come from the three lenses on screen, left to right.
+      PAINEL_H: "720"
+      DET_CAMERAS: "canteiro_fixa,canteiro,canteiro2_fixa"
       HOME: /tmp
     volumes:
       - /home/eduardocenci/.config/rclone:/config/rclone
