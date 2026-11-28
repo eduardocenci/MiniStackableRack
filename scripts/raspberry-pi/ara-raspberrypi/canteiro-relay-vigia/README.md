@@ -109,7 +109,7 @@ Per day: stalls of each stream at the source (count, audio-only, total / median 
 longest, rate before, by hour), in how many of them every other stream dipped just before
 (a hiccup of the camera's link) and how long before, ping loss at that moment; the camera's
 link over the day (minutes with ping loss, Wi-Fi signal / SNR / PHY rate, re-associations);
-on the mosaic, main holes per lens, how often the substream came in and after how long, and
+on the mosaic, main holes per lens, how often the substream came in and after how long (only the first entry of a hole is a wait; a substream that stopped and came back inside the same hole is counted apart), feeder reopenings outside a hole (the ones every 30 s inside a hole are expected), and
 the seconds the picture actually stood still; and whether every stall at the source had the
 substream on screen. Run from a clone without the repo-root `.env`, point `MSR_ROOT` at a
 checkout that has it (the mosaic's file is read through `devtool.py`).

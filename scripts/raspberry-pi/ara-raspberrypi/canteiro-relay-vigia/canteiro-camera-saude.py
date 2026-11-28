@@ -152,28 +152,60 @@ def day_report(day, o_ev, o_am, m_ev):
     }
     # ---- mosaico
     for lens in ("fixa", "pt"):
-        holes = [e for e in me if e.get("lente") == lens and e["ev"] == "principal_voltou"]
-        subs = [e for e in me if e.get("lente") == lens and e["ev"] == "sub_entrou"]
-        outs = [e for e in me if e.get("lente") == lens and e["ev"] == "sub_saiu"]
+        mine = [e for e in me if e.get("lente") == lens]
+        holes = [e for e in mine if e["ev"] == "principal_voltou"]
+        outs = [e for e in mine if e["ev"] == "sub_saiu"]
         hs = [e["s"] for e in holes]
-        sub_at = [ts(e) for e in subs]
-        held = 0.0
-        for e in holes:                     # picture stood still: until the substream came, or the whole hole
-            end = ts(e)
-            start = end - datetime.timedelta(seconds=e["s"])
-            w = [x for x, t in zip(subs, sub_at) if start <= t <= end + datetime.timedelta(seconds=2)]
-            held += min(e["s"], w[0]["espera_s"]) if w else e["s"]
+        # Walk the lens' events in order. Inside one hole of the main only the FIRST sub_entrou
+        # is "how long until the substream came" (its espera_s counts from the last main frame);
+        # a substream that stopped and came back in the same hole is a re-entry, and the picture
+        # stood still again only between its sub_parou and that re-entry.
+        waits, reentries, held = [], 0, 0.0
+        feeder = {"no_buraco": 0, "fora_de_buraco": 0, "cinza": 0}
+        in_hole, sub_seen, sub_on, stopped_at = False, False, False, None
+        for e in mine:
+            ev = e["ev"]
+            if ev == "principal_parou":
+                in_hole, sub_seen, stopped_at = True, sub_on, None
+            elif ev == "sub_entrou":
+                if in_hole and not sub_seen:
+                    waits.append(e["espera_s"])
+                    held += e["espera_s"]
+                else:
+                    reentries += 1
+                    if stopped_at is not None:
+                        held += max(0.0, (ts(e) - stopped_at).total_seconds())
+                sub_seen, sub_on, stopped_at = True, True, None
+            elif ev == "sub_parou":
+                sub_on, stopped_at = False, ts(e)
+            elif ev == "sub_saiu":
+                sub_on, stopped_at = False, None
+            elif ev == "principal_voltou":
+                if not sub_seen:
+                    held += e["s"]
+                elif stopped_at is not None:
+                    held += max(0.0, (ts(e) - stopped_at).total_seconds())
+                in_hole, sub_seen, stopped_at = False, False, None
+            elif ev == "feeder_reiniciado":
+                if str(e.get("motivo", "")).startswith("cinza"):
+                    feeder["cinza"] += 1
+                elif in_hole:
+                    feeder["no_buraco"] += 1      # the main feeder reopened every 30 s of a hole: expected
+                else:
+                    feeder["fora_de_buraco"] += 1
         rep["mosaico"]["lentes"][lens] = {
             "buracos_principal": len(holes), "ge_30s": sum(1 for x in hs if x >= 30), "s_total": round(sum(hs)),
             "s_max": max(hs) if hs else None,
-            "sub_entrou": len(subs), "sub_espera_s_mediana": med([e["espera_s"] for e in subs]),
-            "sub_espera_s_max": max([e["espera_s"] for e in subs] or [None]),
-            "sub_na_tela_s": sum(e["s"] for e in outs), "sub_parou": sum(1 for e in me if e.get("lente") == lens and e["ev"] == "sub_parou"),
+            "sub_entrou": len(waits), "sub_reentrou": reentries, "sub_espera_s_mediana": med(waits),
+            "sub_espera_s_max": max(waits or [None]),
+            "sub_na_tela_s": sum(e["s"] for e in outs), "sub_parou": sum(1 for e in mine if e["ev"] == "sub_parou"),
             "imagem_parada_s": round(held),
-            "sozinha": sum(1 for e in me if e.get("lente") == lens and e["ev"] == "principal_parou" and e.get("outra_viva")),
+            "sozinha": sum(1 for e in mine if e["ev"] == "principal_parou" and e.get("outra_viva")),
+            "feeder": feeder,
         }
     rep["mosaico"]["encoder_reiniciado"] = sum(1 for e in me if e["ev"] == "encoder_reiniciado")
-    rep["mosaico"]["feeder_reiniciado"] = sum(1 for e in me if e["ev"] == "feeder_reiniciado")
+    rep["mosaico"]["feeder_reiniciado"] = {k: sum(l["feeder"][k] for l in rep["mosaico"]["lentes"].values())
+                                           for k in ("no_buraco", "fora_de_buraco", "cinza")}
     rep["mosaico"]["inicios"] = sum(1 for e in me if e["ev"] == "inicio")
     # ---- join: every stall of a main at the source should have a substream on screen
     cov = {}
@@ -208,11 +240,14 @@ def show(rep):
     print("MOSAICO (o que a imagem fez)")
     for lens, s in m["lentes"].items():
         print("  %-5s buracos do principal %3d (≥30 s: %d; só esta lente: %d) · total %5s s · máx %s · sub entrou %d× "
-              "(espera mediana %s s, máx %s) · sub na tela %s s · IMAGEM PARADA %s s"
+              "(espera mediana %s s, máx %s; voltou a entrar no mesmo buraco %d×) · sub na tela %s s · IMAGEM PARADA %s s"
               % (lens, s["buracos_principal"], s["ge_30s"], s["sozinha"], s["s_total"], s["s_max"], s["sub_entrou"],
-                 s["sub_espera_s_mediana"], s["sub_espera_s_max"], s["sub_na_tela_s"], s["imagem_parada_s"]))
-    print("  encoder reiniciado %d · feeder reiniciado %d · inícios do compositor %d"
-          % (m["encoder_reiniciado"], m["feeder_reiniciado"], m["inicios"]))
+                 s["sub_espera_s_mediana"], s["sub_espera_s_max"], s["sub_reentrou"], s["sub_na_tela_s"],
+                 s["imagem_parada_s"]))
+    f = m["feeder_reiniciado"]
+    print("  encoder reiniciado %d · feeder reaberto fora de buraco %d · por imagem cinza %d "
+          "(+ %d dentro de buraco do principal, a cada 30 s: esperado) · inícios do compositor %d"
+          % (m["encoder_reiniciado"], f["fora_de_buraco"], f["cinza"], f["no_buraco"], m["inicios"]))
     print("COBERTURA  " + " · ".join("%s: %d de %d paradas na origem com sub na tela"
                                      % (k, v["cobertas_pelo_sub"], v["paradas_na_origem"]) for k, v in rep["cobertura"].items()))
 
