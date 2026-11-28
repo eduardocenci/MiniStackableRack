@@ -38,6 +38,7 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,14 @@ PORT = int(E("PAINEL_PORT", "8557"))
 ALLOW = {s.strip() for s in E("PAINEL_ALLOW", "127.0.0.1,10.1.1.160").split(",") if s.strip()}
 STATE_DIR = Path(E("STATE_DIR", "/var/lib/canteiro-painel"))
 ARA_NTO_URL = E("ARA_NTO_URL", "http://ara-raspberrypi2:5000")
+# ENERGIA E INTERNET card (28/11/2026): the canteiro's power station (ups-monitor), the antenna's
+# own view (canteiro-relay-vigia :8796) and, measured HERE, whether Blumenau reaches the canteiro.
+ARA_UPS_URL = E("ARA_UPS_URL", "http://ara-raspberrypi2:8795")   # "" = no card
+ARA_ANT_URL = E("ARA_ANT_URL", "http://ara-raspberrypi2:8796")
+EI_H = int(E("EI_H", "318"))                 # height of the card, at the foot of the plan column
+LINK_HOSTS = [h for h in E("LINK_HOSTS", "ara-raspberrypi2:8554,ara-raspberrypi2:8795").split(",") if h]
+LINK_EVERY_S = int(E("LINK_EVERY_S", "15"))
+LINK_DOWN_N = int(E("LINK_DOWN_N", "2"))     # failed probes in a row = the canteiro is unreachable (30 s)
 FIXED = {s.strip().lower() for s in E(
     "FIXED_DEVICE_NAMES", "Roteador Starlink,Câmera do canteiro (iM9),Câmera do canteiro 2 (iM9),ara-raspberrypi,ara-raspberrypi2").split(",")}
 PROXMOX_HOST = E("PROXMOX_HOST", "bnu-proxmox")
@@ -75,7 +84,8 @@ RCLONE_REMOTE = E("RCLONE_REMOTE", "ceuazul:").rstrip("/")
 DIARIO_DIR = E("DIARIO_DIR", "Diario")
 RENDER_S = int(E("RENDER_S", "60"))
 TTL = {"rede": 60, "tags": int(E("TAGS_S", "60")), "diario": int(E("DIARIO_S", "1800")),
-       "plano": int(E("PLANO_S", "1800")), "venc": int(E("VENC_S", "900")), "hoje": 60}
+       "plano": int(E("PLANO_S", "1800")), "venc": int(E("VENC_S", "900")), "hoje": 60,
+       "ups": 60, "antena": 60}
 LISTENER_URL, LISTENER_TOKEN, OBRA_JID = E("LISTENER_URL").rstrip("/"), E("LISTENER_TOKEN"), E("OBRA_CHAT_JID")
 # Supplier-on-the-network notice (pedido Eduardo 15/11/2026): the first time a TAG shows up on the
 # site Wi-Fi in the day, one WhatsApp message. off = never send; teste = to TEST_JID (Casa
@@ -105,7 +115,9 @@ VENC_GUIAS = E("VENC_GUIAS", "0") == "1"
 # the bank statement. VENC_AGENDADOS=1 brings them back (then VENC_DIAS is their window).
 VENC_AGENDADOS = E("VENC_AGENDADOS", "0") == "1"    # …plus the ones that fell due in the last N days and are still open
 
-W, H = 1920, 540
+# 1920x720 under the three-lens mosaic since 2026-11-28 (PAINEL_H=720 in the compose file): the
+# mosaic row is 1920x360 on a 16:9 screen, the band takes the rest. 540 = the two-lens layout.
+W, H = 1920, int(E("PAINEL_H", "540"))
 BG, CARD, LINE = (14, 17, 22), (24, 29, 37), (44, 52, 64)
 FG, DIM, AMBER, GREEN, RED, BLUE = (236, 239, 244), (150, 160, 175), (236, 172, 60), (96, 200, 120), (232, 96, 96), (110, 170, 240)
 GF = "/usr/share/fonts/truetype/google/"
@@ -523,6 +535,7 @@ def src_venc() -> dict:
     lo, hi = hoje - dt.timedelta(days=VENC_ATRAS), hoje + dt.timedelta(days=VENC_DIAS)
     hi_aberto = hoje + dt.timedelta(days=VENC_DIAS_ABERTO)
     cid, forn, tit, antigos_n, antigos_total = "", "", [], 0, 0.0
+    antigos: list[dict] = []
     guias_n, guias_total = 0, 0.0
     agend_n, agend_total = 0, 0.0
     for r in rows[2:]:
@@ -563,6 +576,10 @@ def src_venc() -> dict:
         if venc < lo:
             antigos_n += 1
             antigos_total += valor
+            num = r[FC["numero"]].strip().lstrip("0")
+            antigos.append({"venc": venc.isoformat(), "quem": _vendor(forn), "valor": round(valor, 2),
+                            "o_que": parcela if tax else ("NF " + num if num else "parcela " + parcela if parcela else "parcela"),
+                            "agendado": pago.lower().startswith("agend")})
             continue
         ag = ""
         if pago.lower().startswith("agend"):
@@ -580,7 +597,8 @@ def src_venc() -> dict:
         tit.append({"venc": venc.isoformat(), "quem": _vendor(forn), "contrato": cid, "o_que": o_que,
                     "valor": round(valor, 2), "agendado": ag, "pagar": pagar, "desc": desc, "obs": nota})
     tit.sort(key=lambda t: (t["venc"], -t["valor"]))
-    return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2),
+    antigos.sort(key=lambda a: a["venc"], reverse=True)          # the most recent of the old ones first
+    return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2), "antigos": antigos,
             "guias_fora_n": guias_n, "guias_fora_total": round(guias_total, 2),
             "agendados_fora_n": agend_n, "agendados_fora_total": round(agend_total, 2)}
 
@@ -655,8 +673,145 @@ def _caminhoes(msgs: list[dict]) -> list[dict]:
     return rows
 
 
+def _get_json(url: str, timeout: float = 15):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def src_ups() -> dict:
+    """The canteiro's power station (ups-monitor on ara-raspberrypi2, EcoFlow RIVER 3 Plus since
+    24/11/2026): state now, its outages and the battery over the last 24 h."""
+    st, stats = _get_json(ARA_UPS_URL + "/api/status"), _get_json(ARA_UPS_URL + "/api/stats")
+    eps = _get_json(ARA_UPS_URL + "/api/events")
+    eps = eps.get("events", eps.get("episodes", [])) if isinstance(eps, dict) else eps
+    rd = st.get("reading") or {}
+    return {"state": st.get("state"), "batt": rd.get("battery_pct"), "runtime_s": rd.get("runtime_s"),
+            "episode": st.get("episode"), "desde": stats.get("monitoring_since"),
+            "janelas": stats.get("windows") or {},
+            "quedas": sorted(eps, key=lambda e: e["start_ts"], reverse=True)[:40]}
+
+
+def src_antena() -> dict:
+    """What the Starlink antenna itself said, minute by minute, in the last 24 h."""
+    return _get_json(ARA_ANT_URL + "/antena?hours=24")
+
+
+# Blumenau's view of the canteiro: a TCP connect every LINK_EVERY_S to services that are always up
+# there (the relay and the ups-monitor). All of them failing LINK_DOWN_N times in a row opens an
+# outage; the first success closes it. Kept 35 days in STATE_DIR/link.json. It measures the whole
+# way (power, antenna, Wi-Fi, Pi, tailnet) - the antenna and the nobreak then say WHY.
+LINK = {"desde": None, "eps": [], "falhas": 0, "ok_ts": 0.0}
+LINK_LOCK = threading.Lock()
+
+
+def _link_file() -> Path:
+    return STATE_DIR / "link.json"
+
+
+def _link_probe() -> bool:
+    for hp in LINK_HOSTS:
+        host, _, port = hp.partition(":")
+        try:
+            socket.create_connection((host, int(port)), timeout=5).close()
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def link_loop() -> None:
+    try:
+        saved = json.loads(_link_file().read_text())
+        LINK["desde"], LINK["eps"] = saved.get("desde"), saved.get("eps") or []
+    except (OSError, ValueError):
+        pass
+    if not LINK["desde"]:
+        LINK["desde"] = time.time()
+    first_fail = 0.0
+    while True:
+        t = time.time()
+        ok = _link_probe()
+        with LINK_LOCK:
+            eps = LINK["eps"]
+            aberto = bool(eps) and eps[-1][1] is None
+            if eps and eps[-1][1] is None and t - eps[-1][2] > 300:
+                eps[-1][1] = eps[-1][2]              # the panel itself was away: close at the last probe
+                aberto = False
+            mudou = False
+            if ok:
+                LINK["falhas"], LINK["ok_ts"] = 0, t
+                if aberto:
+                    eps[-1][1], mudou = t, True
+            else:
+                if not LINK["falhas"]:
+                    first_fail = t
+                LINK["falhas"] += 1
+                if aberto:
+                    eps[-1][2] = t
+                elif LINK["falhas"] >= LINK_DOWN_N:
+                    eps.append([first_fail, None, t])     # [start, end | None, last probe while open]
+                    mudou = True
+            eps[:] = [e for e in eps if (e[1] or t) > t - 35 * 86400]
+            if mudou or int(t) % 300 < LINK_EVERY_S:
+                try:
+                    tmp = _link_file().with_suffix(".tmp")
+                    tmp.write_text(json.dumps({"desde": LINK["desde"], "eps": eps}))
+                    tmp.replace(_link_file())
+                except OSError:
+                    pass
+        time.sleep(max(1.0, LINK_EVERY_S - (time.time() - t)))
+
+
+def link_resumo(agora: float) -> dict:
+    """Outages seen from Blumenau: per window their count and the availability."""
+    with LINK_LOCK:
+        eps = [list(e) for e in LINK["eps"]]
+        desde = LINK["desde"] or agora
+    out = {"eps": eps, "desde": desde, "fora": bool(eps) and eps[-1][1] is None}
+    for k, span in (("24h", 86400), ("7d", 7 * 86400), ("30d", 30 * 86400)):
+        t0 = max(agora - span, desde)
+        fora = sum(max(0.0, min(e[1] or agora, agora) - max(e[0], t0)) for e in eps)
+        n = sum(1 for e in eps if (e[1] or agora) > t0)
+        out[k] = {"n": n, "disp": None if agora - t0 < 600 else 100.0 * (1 - fora / (agora - t0))}
+    return out
+
+
+def link_causa(e: list, ups: dict | None, ant: dict | None) -> str:
+    """Why Blumenau lost the canteiro between e[0] and e[1]: power, the satellite link, the
+    canteiro's own network, or only the way to Blumenau."""
+    a, b = e[0] - 90, (e[1] or time.time()) + 90
+    for q in (ups or {}).get("quedas") or []:
+        if q["start_ts"] < b and (q.get("end_ts") or time.time()) > a:
+            return "energia"
+    mins = [m for m in (ant or {}).get("minutos") or [] if a <= m["ts"] <= b]
+    for ev in (ant or {}).get("eventos") or []:
+        if ev.get("ev") == "antena_reiniciou" and ev.get("ts") and a <= _iso_ts(ev["ts"]) <= b + 600:
+            return "antena reiniciou"
+        if ev.get("ev") == "antena_queda" and ev.get("inicio") and a <= ev["inicio"] <= b:
+            return "sem satélite"
+    if ant is None:
+        return ""
+    if not mins:
+        return "Pi do canteiro fora"
+    if any(not m["ok"] for m in mins):
+        return "antena sem resposta"
+    if any((m.get("s_sem_link") or 0) >= 5 or (m.get("perda") or 0) >= 0.2 for m in mins):
+        return "sem satélite"
+    return "só o caminho até Blumenau"
+
+
+def _iso_ts(s: str) -> float:
+    try:
+        return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except ValueError:
+        return 0.0
+
+
 SOURCES = {"rede": src_rede, "tags": src_tags, "venc": src_venc, "diario": src_diario, "plano": src_plano,
            "hoje": src_hoje}
+if ARA_UPS_URL:
+    SOURCES["ups"] = src_ups
+    SOURCES["antena"] = src_antena
 CACHE: dict[str, dict] = {k: {"data": None, "ok_ts": 0.0, "try_ts": 0.0, "erro": None} for k in SOURCES}
 
 
@@ -720,6 +875,11 @@ def render() -> Image.Image:
              "venc": (x2, top, x2 + w2, bot),
              "entregas": (x3, top, x3 + w3, bot),
              "plano": (x4, top, W - pad, bot)}
+    # tall band (1920x720): the plan column gives its foot to ENERGIA E INTERNET
+    ei_on = "ups" in SOURCES and H >= 700
+    if ei_on:
+        boxes["plano"] = (x4, top, W - pad, bot - EI_H - gap)
+        boxes["ei"] = (x4, bot - EI_H, W - pad, bot)
     for b in boxes.values():
         dr.rounded_rectangle(b, radius=10, fill=CARD, outline=LINE)
 
@@ -875,8 +1035,15 @@ def render() -> Image.Image:
         def orient(t: dict, late: bool, draw: bool) -> int:
             """Guidance under a title FALLING DUE with no payment scheduled (pedido Eduardo
             24/11/2026): pay or not, and what the title is about, in up to 3 lines. Returns its height."""
-            if late or t["agendado"]:
+            if late:
                 return 0
+            if t["agendado"]:
+                # tall panel (1920x720, 28/11/2026): a scheduled title also says what it is about, one grey line
+                if H < 700 or not t.get("desc"):
+                    return 0
+                if draw:
+                    dr.text((xa, y), fit(dr, t["desc"], f_bs, int(xb - xa)), font=f_bs, fill=DIM)
+                return 27
             lab, col = PILL[t.get("pagar", "")]
             pw = int(dr.textlength(lab, font=f_pl)) + 14
             txt = t.get("desc") or ("" if t.get("pagar") else "ainda sem conferência do /atualiza")
@@ -999,6 +1166,23 @@ def render() -> Image.Image:
                                      f_bs, int(xb - xa)), font=f_bs, fill=(RED if late else AMBER) if sa else DIM)
                 y += 26
             y += 4
+        # The room the tall panel leaves (28/11/2026): the open titles OLDER than the window, one
+        # line each, most recent first - until then only the count and the sum at the bottom.
+        velhos = d.get("antigos") or []
+        if velhos and y + 27 + 26 <= ye:
+            dr.text((xa, y), "MAIS ANTIGOS SEM BAIXA", font=f_s, fill=DIM)
+            y += 27
+            for i, a in enumerate(velhos):
+                if y + 26 > ye:
+                    break
+                ad = dt.date.fromisoformat(a["venc"])
+                v = "R$ " + brl(a["valor"]) if a["valor"] else "—"
+                vw = dr.textlength(v, font=f_bs)
+                dr.text((xb - vw, y), v, font=f_bs, fill=FG)
+                dr.text((xa, y), f"{ad:%d/%m}", font=f_bs, fill=GREEN if a["agendado"] else RED)
+                dr.text((xa + 62, y), fit(dr, f"{a['quem']} · {a['o_que']}", f_bs, int(xb - xa - 62 - vw - 12)),
+                        font=f_bs, fill=DIM)
+                y += 26
 
     # 3 — suppliers on site (pedido Eduardo 23/11/2026): ONE row per happening. A truck of today
     # that matches an item the Diário expected becomes a single row under PRESENTE HOJE (it used
@@ -1116,7 +1300,9 @@ def render() -> Image.Image:
         secs = [("PREVISTO", falta, False, f"diário de {WD_PT[dd.weekday()]} {dd:%d/%m}"),
                 ("CONCLUÍDO RECENTEMENTE", feitos, True, "")]
         maxl = 4   # as many lines of text per item as the card has room for
-        while maxl > 1 and sum(27 + (sum(bloco(e, d, maxl, False) for e in li) if li else 30) + 6
+        # (the concluded list is cut with "+ N" anyway: only its first item counts here, so the
+        #  EXPECTED items are not squeezed to one line to make room for old news - 28/11/2026)
+        while maxl > 1 and sum(27 + (sum(bloco(e, d, maxl, False) for e in (li[:1] if d else li)) if li else 30) + 6
                                for _, li, d, _n in secs if li or not d) > ye - y:
             maxl -= 1
         for titulo, lista, done, nota in secs:
@@ -1153,6 +1339,9 @@ def render() -> Image.Image:
         # was NOT executed; an unstruck one was. The Diário's marks only fill what he left out.
         real = [dict(r, item=r["t"]) for r in (pl.get("real") or [])]
         usados: set[int] = set()
+        # two lines per item when all of them fit - counting only the items that need the second
+        _pw = int(xb - xa - 24 - 150)
+        pmax = 2 if y + sum(30 + (28 if len(wrap(dr, i, f_b, _pw)) > 1 else 0) for i in itens) <= ye else 1
         for it in itens:
             if y + 30 > ye:
                 break
@@ -1173,8 +1362,14 @@ def render() -> Image.Image:
             sw = dr.textlength(st, font=f_bs) if st else 0
             if st:
                 dr.text((xb - sw, y + 3), st, font=f_bs, fill=c)
-            dr.text((xa + 24, y), fit(dr, it, f_b, int(xb - xa - 24 - sw - (14 if st else 0))), font=f_b, fill=FG)
-            y += 30
+            pw = int(xb - xa - 24 - sw - (14 if st else 0))
+            lns = wrap(dr, it, f_b, pw)
+            if len(lns) > pmax:
+                lns = lns[:pmax - 1] + [fit(dr, " ".join(lns[pmax - 1:]), f_b, pw)]
+            for ln in lns:
+                dr.text((xa + 24, y), ln, font=f_b, fill=FG)
+                y += 28
+            y += 2
         # What was done beyond the plan is listed in full, under its own heading - it comes before
         # next week's plan, which only gets the room that is left (pedido Eduardo 15/11/2026).
         extras = [r for r in real if id(r) not in usados and not r["x"]]
@@ -1204,6 +1399,136 @@ def render() -> Image.Image:
                     break
                 dr.text((xa, y), fit(dr, "· " + it, f_bs, int(xb - xa)), font=f_bs, fill=DIM)
                 y += 26
+    # 5 — ENERGIA E INTERNET of the canteiro (28/11/2026): the nobreak and the internet in the same
+    # grammar - now · outages in 24 h / 7 d / 30 d - over two aligned 24 h strips, so an internet
+    # outage under a power outage reads as cause and effect; then the outages themselves.
+    if ei_on:
+        u, ant = CACHE["ups"]["data"], CACHE["antena"]["data"]
+        xa, y, xb, ye = head("ei", "ENERGIA E INTERNET", "canteiro", "ups")
+        agora = time.time()
+        lk = link_resumo(agora)
+        f_n2, f_x = font(F_HEAD, 46), font(F_BODY, 15)
+        GREY = (104, 112, 126)
+
+        def faixa(y: int, num: str, cor, l1: str, c1, l2: str, cont: list) -> None:
+            dr.text((xa, y - 6), num, font=f_n2, fill=cor)
+            nw = max(dr.textlength(num, font=f_n2), 96)
+            x = xb
+            for n, lab in zip(cont[::-1], ("30 d", "7 d", "24 h")):
+                nt = "—" if n is None else str(n)
+                bw = max(dr.textlength(nt, font=f_t), dr.textlength(lab, font=f_bs)) + 6
+                dr.text((x - bw / 2 - dr.textlength(nt, font=f_t) / 2, y - 6), nt, font=f_t,
+                        fill=DIM if n is None else RED if n else GREEN)
+                dr.text((x - bw / 2 - dr.textlength(lab, font=f_bs) / 2, y + 27), lab, font=f_bs, fill=DIM)
+                x -= bw + 12
+            tw = int(x - (xa + nw + 12) - 4)
+            dr.text((xa + nw + 12, y), fit(dr, l1, f_b, tw), font=f_b, fill=c1)
+            dr.text((xa + nw + 12, y + 27), fit(dr, l2, f_bs, tw), font=f_bs, fill=DIM)
+
+        # energy
+        if u:
+            batt, st, ep = u.get("batt"), u.get("state"), u.get("episode")
+            bc = DIM if batt is None else GREEN if batt >= 50 else AMBER if batt >= 20 else RED
+            if st == "battery":
+                l1, c1 = f"NA BATERIA desde {hhmm(ep['start_ts']) if ep else '?'}", RED
+            elif st == "returning":
+                l1, c1 = "energia voltando", AMBER
+            elif st == "grid":
+                l1, c1 = "na rede elétrica", FG
+            else:
+                l1, c1 = "nobreak sem comunicação", AMBER
+            rt = u.get("runtime_s")
+            jan = u.get("janelas") or {}
+            faixa(y, "—" if batt is None else f"{batt:.0f}%", bc, l1, c1,
+                  "nobreak · autonomia " + (f"~{int(rt // 60)} min" if rt else "—"),
+                  [(jan.get(k) or {}).get("activations", 0) for k in ("24h", "7d", "30d")])
+        else:
+            faixa(y, "—", DIM, "nobreak sem dados", AMBER, age_txt("ups")[0], [None, None, None])
+        y += 58
+        # internet: availability measured from Blumenau; the antenna says how it is doing
+        disp = lk["7d"]["disp"]
+        dias = (agora - lk["desde"]) / 86400
+        dtxt = "—" if disp is None else ("100%" if disp >= 99.995 else f"{disp:.1f}%".replace(".", ","))
+        dc = DIM if disp is None else GREEN if disp >= 99 else AMBER if disp >= 95 else RED
+        a0 = (ant or {}).get("agora") or {}
+        if lk["fora"]:
+            l1, c1 = f"SEM CONTATO desde {hhmm(lk['eps'][-1][0])}", RED
+        elif ant and not a0:
+            l1, c1 = "antena sem resposta", AMBER
+        else:
+            l1, c1 = "Starlink online", FG
+        l2 = " · ".join(x for x in (
+            f"{min(7, max(1, round(dias)))} d" if dias >= 1 else "desde hoje",
+            f"{a0['lat_ms']:.0f} ms" if a0.get("lat_ms") else "",
+            f"perda {100 * a0['perda']:.1f}%".replace(".", ",") if a0.get("perda") else "",
+            "de Blumenau") if x)
+        faixa(y, dtxt, dc, l1, c1, l2, [lk[k]["n"] for k in ("24h", "7d", "30d")])
+        y += 62
+        # the two strips
+        gx0, gx1 = xa + 70, xb
+        px = lambda ts: gx0 + (gx1 - gx0) * max(0.0, min(1.0, (ts - (agora - 86400)) / 86400))
+
+        def tira(y: int, nome: str, vivo_desde: float | None, trechos: list) -> None:
+            dr.text((xa, y - 3), nome, font=f_x, fill=GREY)
+            dr.rectangle((gx0, y, gx1, y + 12), fill=(38, 44, 54))           # no record
+            if vivo_desde is not None and vivo_desde < agora:
+                dr.rectangle((px(vivo_desde), y, gx1, y + 12), fill=(30, 74, 48))
+            for a, b, cor in trechos:
+                if b > agora - 86400:
+                    dr.rectangle((px(a), y, max(px(b), px(a) + 2), y + 12), fill=cor)
+
+        uq = (u or {}).get("quedas") or []
+        tira(y, "energia", (u or {}).get("desde"),
+             [(q["start_ts"], q.get("end_ts") or agora, RED) for q in uq])
+        y += 17
+        ruins = [(m["ts"], m["ts"] + 60, AMBER) for m in (ant or {}).get("minutos") or []
+                 if m["ok"] and ((m.get("s_sem_link") or 0) >= 5 or (m.get("perda") or 0) >= 0.05)]
+        tira(y, "internet", lk["desde"], ruins + [(e[0], e[1] or agora, RED) for e in lk["eps"]])
+        y += 16
+        for hh in (18, 12, 6):
+            dr.text((px(agora - hh * 3600) - 10, y), f"-{hh}h", font=f_x, fill=GREY)
+        dr.text((gx1 - dr.textlength("agora", font=f_x), y), "agora", font=f_x, fill=GREY)
+        y += 22
+        # the outages, both kinds, most recent first
+        def dur(s: float) -> str:
+            return f"{int(s // 3600)} h {int(s % 3600 // 60):02d}" if s >= 3600 else \
+                f"{int(s // 60)} min" if s >= 60 else f"{int(s)} s"
+        linhas = []
+        for q in uq:
+            fim = q.get("end_ts")
+            mb = q.get("min_batt")
+            linhas.append((q["start_ts"], fim, RED if q.get("low_battery") or not fim else AMBER, "energia",
+                           "nobreak " + ("esgotando" if q.get("low_battery") else "segurou")
+                           + (f" · mín. {mb:.0f}%" if mb is not None else "")))
+        for e in lk["eps"]:
+            linhas.append((e[0], e[1], RED, "internet", link_causa(e, u, ant)))
+        for ev in (ant or {}).get("eventos") or []:      # seen by the antenna only (Blumenau did not notice)
+            if ev.get("ev") == "antena_queda" and ev.get("inicio") and not any(
+                    e[0] - 60 <= ev["inicio"] <= (e[1] or agora) + 60 for e in lk["eps"]):
+                linhas.append((ev["inicio"], ev["inicio"] + (ev.get("s") or 0), AMBER, "internet",
+                               "satélite · " + str(ev.get("causa") or "").replace("_", " ").lower()))
+        linhas.sort(key=lambda r: r[0], reverse=True)
+        if not linhas:
+            d0 = min(x for x in ((u or {}).get("desde"), lk["desde"]) if x)
+            dr.text((xa, y), f"nenhuma queda de energia ou de internet registrada", font=f_bs, fill=DIM)
+            dr.text((xa, y + 25), f"energia desde {dt.datetime.fromtimestamp((u or {}).get('desde') or d0, TZ):%d/%m}"
+                                  f" · internet desde {dt.datetime.fromtimestamp(lk['desde'], TZ):%d/%m %H:%M}",
+                    font=f_bs, fill=GREY)
+        hoje_d = dt.datetime.fromtimestamp(agora, TZ).date()
+        for ini, fim, cor, quem, causa in linhas:
+            if y + 25 > ye + 8:
+                break
+            di = dt.datetime.fromtimestamp(ini, TZ)
+            dia = "" if di.date() == hoje_d else f"{di:%d/%m} "
+            ate = "em curso" if not fim else f"{dt.datetime.fromtimestamp(fim, TZ):%H:%M}"
+            esq = f"{dia}{di:%H:%M}→{ate}  {quem}"
+            dr.ellipse((xa, y + 7, xa + 12, y + 19), fill=cor)
+            dr.text((xa + 20, y), esq, font=f_bs, fill=FG)
+            d = " · ".join(x for x in (dur((fim or agora) - ini), causa) if x)
+            room = int(xb - xa - 34 - dr.textlength(esq, font=f_bs))
+            d = fit(dr, d, f_bs, room)
+            dr.text((xb - dr.textlength(d, font=f_bs), y), d, font=f_bs, fill=DIM)
+            y += 25
     with LOCK:
         ZONAS[:] = zonas
     return im
@@ -1746,6 +2071,8 @@ def main() -> int:
     srv = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=det_loop, daemon=True).start()
+    if "ups" in SOURCES:
+        threading.Thread(target=link_loop, daemon=True).start()
     log(f"canteiro-painel on :{PORT}, clients {sorted(ALLOW)}")
     while True:
         t0 = time.time()

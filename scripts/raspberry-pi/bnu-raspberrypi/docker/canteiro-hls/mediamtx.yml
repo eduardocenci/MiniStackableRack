@@ -103,6 +103,13 @@ paths:
   # watchdog frame) reads 127.0.0.1:8555/mosaico. No alwaysAvailable: both inputs
   # of the composer already carry the offline card, and a publisher that dies is
   # a clean EOF for the readers (they reconnect), not a timestamp jump.
+  # 2nd iM9 of the canteiro (since 2026-11-28) - its FIXED lens, the third tile of the mosaic
+  # (right of the PT lens) and the record feed of bnu Frigate `canteiro2_fixa`.
+  canteiro2-fixa:
+    source: rtsp://ara-raspberrypi2:8554/canteiro2-alt
+    rtspTransport: tcp
+    alwaysAvailable: yes
+    alwaysAvailableFile: /offline.mp4
   # (2026-11-18: the composer no longer stops when its inputs do - it repeats the
   # last frame of a lens that went silent; see canteiro-mosaico.py.)
   mosaico:

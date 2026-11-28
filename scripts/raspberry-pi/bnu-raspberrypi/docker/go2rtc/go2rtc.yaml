@@ -64,6 +64,13 @@ streams:
   # MOSAICO [lente fixa | lente PT], H.264 2560x720 15 fps (2026-11-14) — composed by
   # canteiro-mosaico.service in the bnu Frigate LXC (VAAPI), published to canteiro-hls. THE stream for people:
   #   /api/frame.jpeg?src=canteiro_mosaico                        (watchdog last frame)
+  # 2nd iM9 of the canteiro (192.168.1.106 at ara, since 2026-11-28): PT lens parked looking at the
+  # access behind the site shed = vehicle recognition (bnu Frigate `canteiro2_pt`, record main +
+  # detect sub); fixed lens = the obra, mosaic 3rd tile + Frigate `canteiro2_fixa`.
+  canteiro2_pt: rtsp://ara-raspberrypi2:8554/canteiro2
+  canteiro2_pt_sub: rtsp://ara-raspberrypi2:8554/canteiro2-sub
+  canteiro2_fixa: rtsp://127.0.0.1:8555/canteiro2-fixa
+  canteiro2_fixa_sub: rtsp://ara-raspberrypi2:8554/canteiro2-alt-sub
   canteiro_mosaico: rtsp://127.0.0.1:8555/mosaico
   # The mosaic at 1920x540 (second output of the composer) — THE TV cast since
   # 2026-11-14 evening: the Neo QLED's Cast receiver refuses H.264 2560 px wide

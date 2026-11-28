@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """canteiro-mosaico — composes THE live view of the ARA canteiro and never stops publishing.
 
-    fixed lens (left, street side) | PT lens (right, parked at rest)      -> path `mosaico`     2560x720
-    the same picture at 1920x540 over the canteiro-painel data band        -> path `mosaico-tv`  1920x1080
+    fixed lens (left, street side) | PT lens (parked at rest) | fixed lens of the 2nd camera
+    (right, the obra - since 2026-11-28)                                    -> path `mosaico`     3840x720
+    the same picture at 1920x360 over the canteiro-painel data band 1920x720 -> path `mosaico-tv` 1920x1080
+    (SRC_FIXA2="" = the two-lens picture of 2026-11-14: 2560x720, and 1920x540 over a 1920x540 band)
 
 Authoritative copy: scripts/proxmox/frigate/bnu-frigate/canteiro-mosaico.py
 Live copy:          bnu Frigate LXC 105:/usr/local/bin/canteiro-mosaico.py
@@ -34,9 +36,9 @@ Now the output does not depend on any input being alive:
                                   and publishes to canteiro-hls. It has no network input and no
                                   clock of its own, so nothing can stall or desynchronise it.
 
-The raw frame is 1280x2712 yuv420p: lens L (1280x720), lens R (1280x720), the panel folded
-into 1280x1080 (its left 1280 px over its right 640 px) and the thumbnail block (1280x192, see
-below) one under the other. Same width = the
+The raw frame is 1280 px wide yuv420p: each lens (1280x720), the panel folded (its left 1280 px
+over its right 640 px) and the thumbnail block (see below) one under the other - 1280x3984 with
+three lenses. Same width = the
 planes are simply concatenated (no pixel work in Python, ~73 MB/s through the pipe), and one
 stream = every filter in the encoder sees the same timestamps: there is no second input to
 drift against (the old `-re -f image2` panel input and the setpts wall-clock alignment of the
@@ -125,17 +127,26 @@ E = os.environ.get
 FFMPEG = E("FFMPEG", "/usr/lib/ffmpeg/7.0/bin/ffmpeg")
 HW = E("MOSAICO_HW", "1") != "0"
 DRI = E("MOSAICO_DRI", "/dev/dri/renderD128")
-SRC = [("fixa", E("SRC_FIXA", "rtsp://127.0.0.1:8554/canteiro_fixa")),
-       ("pt", E("SRC_PT", "rtsp://127.0.0.1:8554/canteiro"))]
+# left to right. The third tile is the FIXED lens of the second iM9 (2026-11-28, layout A chosen
+# by Eduardo); an empty URL drops a lens and the geometry follows the number of lenses.
+SRC = [(n, u) for n, u in (("fixa", E("SRC_FIXA", "rtsp://127.0.0.1:8554/canteiro_fixa")),
+                           ("pt", E("SRC_PT", "rtsp://127.0.0.1:8554/canteiro")),
+                           ("fixa2", E("SRC_FIXA2", "rtsp://127.0.0.1:8554/canteiro2_fixa"))) if u]
+N = len(SRC)
 # the same lens' substream (640x480, the same picture squeezed to 4:3): shown, stretched back to
 # 16:9, while the main has no video - see SUBSTREAM FALLBACK in the docstring. "" = off.
 SRC_ALT = {"fixa": E("SRC_FIXA_ALT", "rtsp://127.0.0.1:8554/canteiro_fixa_sub"),
-           "pt": E("SRC_PT_ALT", "rtsp://127.0.0.1:8554/canteiro_sub")}
+           "pt": E("SRC_PT_ALT", "rtsp://127.0.0.1:8554/canteiro_sub"),
+           "fixa2": E("SRC_FIXA2_ALT", "rtsp://127.0.0.1:8554/canteiro2_fixa_sub")}
 ALT_AFTER_S = float(E("ALT_AFTER_S", "8"))    # main without a frame for this long -> substream
 ALT_BACK_S = float(E("ALT_BACK_S", "10"))     # main frames steady for this long -> back to it
 ALT_LINGER_S = float(E("ALT_LINGER_S", "120"))  # keep the substream feeder warm after going back
 EVENTS_DIR = E("EVENTS_DIR", "/var/lib/canteiro-mosaico")     # "" = no event record
 OUT = E("OUT_BASE", "rtsp://10.1.1.123:8555")          # + /mosaico and /mosaico-tv
+# bench runs away from canteiro-hls: OUT_BASE=/some/dir OUT_FORMAT=mpegts writes two .ts files
+OUT_FMT = E("OUT_FORMAT", "rtsp")
+OUT_ARGS = ["-rtsp_transport", "tcp", "-f", "rtsp"] if OUT_FMT == "rtsp" else ["-f", OUT_FMT]
+OUT_EXT = "" if OUT_FMT == "rtsp" else ".ts"
 PAINEL_URL = E("PAINEL_URL", "http://10.1.1.123:8557/painel.png")
 RUN = E("RUN_DIR", "/run/canteiro-painel")
 CINZA = E("CINZA", "/usr/local/bin/canteiro-mosaico-cinza.py")
@@ -150,15 +161,20 @@ FPS = 15
 W, H = 1280, 720
 YS, CS = W * H, W * H // 4
 FRAME = YS + 2 * CS
-PW, PH = 1280, 1080                       # the 1920x540 panel folded: 1280x540 over 640x540(+pad)
+TVW = 1920 // N                            # a lens on the TV output: 960x540 (2 lenses), 640x360 (3)
+TVH = TVW * 9 // 16
+PANEL_H = 1080 - TVH                       # the data band takes the rest of the TV picture: 540 / 720
+PW, PH = 1280, 2 * PANEL_H                 # the 1920-wide panel folded: its left 1280 over its right 640(+pad)
 PYS, PCS = PW * PH, PW * PH // 4
 PFRAME = PYS + 2 * PCS
 TW, TH, TPITCH = 172, 96, 180               # thumbnail, and the step between two of a group
-TGW = 2 * TPITCH + TW                       # a group of three: 532 px
-TBH = 2 * TH                                # block: picture rows over mask rows
+TPER = int(E("THUMBS_PER", "3" if N <= 2 else "2"))   # thumbnails per lens (a 640 px tile fits two)
+TGW = (TPER - 1) * TPITCH + TW              # a group: 532 px (three) / 352 px (two)
+TBANDS = (N + 1) // 2                       # two groups side by side per band of the block
+TBH = 2 * TH * TBANDS                       # block: per band, picture rows over mask rows
 TYS, TCS = W * TBH, W * TBH // 4
 TFRAME = TW * TH * 3 // 2
-TSLOTS = 6                                  # 0-2 left lens (fixa), 3-5 right lens (PT)
+TSLOTS = N * TPER                           # TPER per lens, left lens first
 MINIATURAS_URL = E("MINIATURAS_URL", "http://10.1.1.123:8557/det").rstrip("/")   # "" = off
 MINIATURAS_STALE_S = float(E("MINIATURAS_STALE_S", "300"))
 Q_HIGH = 8        # frames (~0.5 s) the jitter queue may hold before playing ~12 % faster
@@ -259,7 +275,7 @@ class Lens:
         self.main_run = None           # start of the current steady run of main frames
         self.alt_since = 0.0
         self.raw_seen = False          # the start-up "frames again" is not a hole
-        self.other = None              # the other lens (set in main): was it live when this stopped?
+        self.others = []               # the other lenses (set in main): was any live when this stopped?
         self.main_last = None
 
     # ---- feeder side (own thread) -------------------------------------------------------
@@ -429,7 +445,7 @@ class Lens:
             log("lens %s: no frame for %.0f s - holding the last one (%s BRT)"
                 % (self.name, STALE_S, when.strftime("%H:%M:%S")))
             event("principal_parou", lente=self.name, ultimo=when.strftime("%H:%M:%S"),
-                  outra_viva=self.other.live if self.other else None)
+                  outra_viva=any(o.live for o in self.others) if self.others else None)
             if not self.alt_on:
                 self.hold(when)
         elif not self.live and self.raw is None and self.label == " " and now - self.since > 20:
@@ -498,7 +514,7 @@ class Lens:
 
 
 class Panel:
-    """The canteiro-painel band: fetched every 30 s, folded to 1280x1080 raw by a one-shot ffmpeg."""
+    """The canteiro-painel band: fetched every 30 s, folded to 1280 x 2*PANEL_H raw by a one-shot ffmpeg."""
 
     def __init__(self):
         self.png = os.path.join(RUN, "painel.png")
@@ -509,8 +525,9 @@ class Panel:
         try:
             r = subprocess.run(
                 [FFMPEG, "-v", "error", "-nostdin", "-i", self.png, "-filter_complex",
-                 "[0:v]scale=1920:540,format=yuv420p,split=2[a][b];[a]crop=1280:540:0:0[l];"
-                 "[b]crop=640:540:1280:0,pad=1280:540:0:0[r];[l][r]vstack=inputs=2",
+                 "[0:v]scale=1920:%d,format=yuv420p,split=2[a][b];[a]crop=1280:%d:0:0[l];"
+                 "[b]crop=640:%d:1280:0,pad=1280:%d:0:0[r];[l][r]vstack=inputs=2"
+                 % (PANEL_H, PANEL_H, PANEL_H, PANEL_H),
                  "-frames:v", "1", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=30)
         except (OSError, subprocess.TimeoutExpired):
@@ -554,7 +571,12 @@ class Thumbs:
 
     @staticmethod
     def x0(k):
-        return (k % 3) * TPITCH + (0 if k < 3 else W // 2)
+        return (k % TPER) * TPITCH + ((k // TPER) % 2) * (W // 2)
+
+    @staticmethod
+    def y0(k):
+        """First picture row of slot k's band (its mask rows are TH below)."""
+        return (k // TPER // 2) * 2 * TH
 
     def _get(self, path, timeout):
         with urllib.request.urlopen(MINIATURAS_URL + path, timeout=timeout) as r:
@@ -564,7 +586,11 @@ class Thumbs:
         j = json.loads(self._get("/tv.json", 5).decode("utf-8"))
         if (j.get("w"), j.get("h")) != (TW, TH):
             raise ValueError("thumbnail size %sx%s, expected %dx%d" % (j.get("w"), j.get("h"), TW, TH))
-        keys = (list(j.get("slots") or []) + [None] * TSLOTS)[:TSLOTS]
+        got = list(j.get("slots") or [])
+        per = max(1, len(got) // N)                      # the panel lists `per` per lens, we show TPER
+        keys = []
+        for g in range(N):
+            keys += (got[g * per:(g + 1) * per] + [None] * TPER)[:TPER]
         cur = {s[0]: s for s in self.want if s}
         new = []
         for key in keys:
@@ -599,20 +625,20 @@ class Thumbs:
             STOP.wait(15)
 
     def _mask(self, k, on):
-        x, val = self.x0(k), bytes([235 if on else 16]) * TW
-        for r in range(TH, 2 * TH):
+        x, b, val = self.x0(k), self.y0(k), bytes([235 if on else 16]) * TW
+        for r in range(b + TH, b + 2 * TH):
             self.y[r * W + x:r * W + x + TW] = val
 
     def _blit(self, k, data, i):
-        x, o = self.x0(k), i * TFRAME
+        x, b, o = self.x0(k), self.y0(k), i * TFRAME
         mv = memoryview(data)
         y = self.y
         for r in range(TH):
-            y[r * W + x:r * W + x + TW] = mv[o + r * TW:o + (r + 1) * TW]
-        hw, hx, cw = W // 2, x // 2, TW // 2
+            y[(b + r) * W + x:(b + r) * W + x + TW] = mv[o + r * TW:o + (r + 1) * TW]
+        hw, hx, hb, cw = W // 2, x // 2, b // 2, TW // 2
         for plane, base in ((self.u, o + TW * TH), (self.v, o + TW * TH + cw * (TH // 2))):
             for r in range(TH // 2):
-                plane[r * hw + hx:r * hw + hx + cw] = mv[base + r * cw:base + (r + 1) * cw]
+                plane[(hb + r) * hw + hx:(hb + r) * hw + hx + cw] = mv[base + r * cw:base + (r + 1) * cw]
 
     def step(self, t):
         """Bring the block to instant t. True when something changed."""
@@ -657,7 +683,7 @@ class Encoder:
         self.kill_reason = None        # set by the watch thread, acted on by the pump
         self.said_stuck = 0.0
         m = re.match(r"rtsp://([^/:]+)(?::(\d+))?", OUT)
-        self.dst = "%s:%s" % (m.group(1), m.group(2) or "554")
+        self.dst = "%s:%s" % (m.group(1), m.group(2) or "554") if m else None
 
     def cmd(self):
         draw = ""
@@ -665,33 +691,39 @@ class Encoder:
             draw += (",drawtext=fontfile=%s:textfile=%s:reload=1:x=%d:y=36:fontsize=40:"
                      "fontcolor=white:borderw=3:bordercolor=black" % (FONT, l.label_path, i * W + 36))
         up = "format=nv12,hwupload" if HW else "format=yuv420p"
-        t0 = 2 * H + PH                                  # first row of the thumbnail block
-        gx, gy = 960 - TGW - 10, 540 - TH - 10           # a group inside its 960x540 half
-        graph = ("[0:v]split=8[a][b][c][d][e][f][g][h];"
-                 "[a]crop=%d:%d:0:0[l];[b]crop=%d:%d:0:%d[r];" % (W, H, W, H, H)
-                 + "[l][r]hstack=inputs=2" + draw + ",split=2[m1][m2];"
-                 "[m1]" + up + "[v];[m2]scale=1920:540[m];"
-                 "[c]crop=1280:540:0:%d[pl];[d]crop=640:540:0:%d[pr];" % (2 * H, 2 * H + 540)
-                 + "[pl][pr]hstack=inputs=2[p];"
-                 "[e]crop=%d:%d:0:%d[tl];[f]crop=%d:%d:0:%d,format=gray[al];[tl][al]alphamerge[ol];"
-                 % (TGW, TH, t0, TGW, TH, t0 + TH)
-                 + "[g]crop=%d:%d:%d:%d[tr];[h]crop=%d:%d:%d:%d,format=gray[ar];[tr][ar]alphamerge[or];"
-                 % (TGW, TH, W // 2, t0, TGW, TH, W // 2, t0 + TH)
-                 + "[m][ol]overlay=%d:%d[m3];[m3][or]overlay=%d:%d[m4];" % (gx, gy, 960 + gx, gy)
-                 + "[m4][p]vstack=inputs=2," + up + "[t]")
+        t0 = N * H + PH                                  # first row of the thumbnail block
+        gx, gy = TVW - TGW - 10, TVH - TH - 10           # a group inside its lens' tile
+        names = ["s%d" % i for i in range(3 * N + 2)]    # N lenses, 2 panel pieces, N x (picture, mask)
+        graph = "[0:v]split=%d%s;" % (len(names), "".join("[%s]" % s for s in names))
+        for i in range(N):
+            graph += "[s%d]crop=%d:%d:0:%d[l%d];" % (i, W, H, i * H, i)
+        graph += ("".join("[l%d]" % i for i in range(N)) + "hstack=inputs=%d" % N + draw
+                  + ",split=2[m1][m2];[m1]" + up + "[v];[m2]scale=1920:%d[m0];" % TVH)
+        graph += ("[s%d]crop=1280:%d:0:%d[pl];[s%d]crop=640:%d:0:%d[pr];[pl][pr]hstack=inputs=2[p];"
+                  % (N, PANEL_H, N * H, N + 1, PANEL_H, N * H + PANEL_H))
+        for g in range(N):
+            x, y = (g % 2) * (W // 2), t0 + (g // 2) * 2 * TH
+            graph += ("[s%d]crop=%d:%d:%d:%d[t%d];[s%d]crop=%d:%d:%d:%d,format=gray[a%d];"
+                      "[t%d][a%d]alphamerge[o%d];[m%d][o%d]overlay=%d:%d[m%d];"
+                      % (N + 2 + 2 * g, TGW, TH, x, y, g, N + 3 + 2 * g, TGW, TH, x, y + TH, g,
+                         g, g, g, g, g, g * TVW + gx, gy, g + 1))
+        graph += "[m%d][p]vstack=inputs=2," % N + up + "[t]"
+        mbr = N * 1500                                   # kbit/s of `mosaico`: 3M for two lenses
         if HW:
             pre = ["-init_hw_device", "vaapi=va:" + DRI, "-filter_hw_device", "va"]
-            enc = ["-c:v", "h264_vaapi", "-profile:v", "high", "-b:v", "3M", "-maxrate", "4M",
-                   "-g", "30", "-an"]
+            def enc(k):
+                return ["-c:v", "h264_vaapi", "-profile:v", "high", "-b:v", "%dk" % k,
+                        "-maxrate", "%dk" % (k * 4 // 3), "-g", "30", "-an"]
         else:
             pre = []
-            enc = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-                   "-b:v", "3M", "-maxrate", "4M", "-bufsize", "4M", "-g", "30", "-an"]
+            def enc(k):
+                return ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-b:v", "%dk" % k,
+                        "-maxrate", "%dk" % (k * 4 // 3), "-bufsize", "%dk" % (k * 4 // 3), "-g", "30", "-an"]
         c = [FFMPEG, "-hide_banner", "-loglevel", E("ENCODER_LOGLEVEL", "warning"), "-nostdin"] + pre
-        c += ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "%dx%d" % (W, 2 * H + PH + TBH),
+        c += ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "%dx%d" % (W, N * H + PH + TBH),
               "-framerate", str(FPS), "-i", "pipe:0", "-filter_complex", graph]
-        for label, path in (("[v]", "mosaico"), ("[t]", "mosaico-tv")):
-            c += ["-map", label] + enc + ["-rtsp_transport", "tcp", "-f", "rtsp", OUT + "/" + path]
+        for label, path, k in (("[v]", "mosaico", mbr), ("[t]", "mosaico-tv", 3000)):
+            c += ["-map", label] + enc(k) + OUT_ARGS + [OUT + "/" + path + OUT_EXT]
         return c
 
     def drop(self, why, now):
@@ -759,7 +791,7 @@ class Encoder:
 
     def publishers(self):
         p = self.proc
-        if p is None:
+        if p is None or self.dst is None:
             return None
         try:
             out = subprocess.run(["ss", "-Htnp", "state", "established", "dst", self.dst],
@@ -775,20 +807,25 @@ def grey_once(lenses):
     planes = []
     for l in lenses:
         planes.append(l.raw if l.raw is not None else BLANK)
-    tile = b"".join(bytes(planes[i][k]) for k in range(3) for i in range(2))
+    tile = b"".join(bytes(planes[i][k]) for k in range(3) for i in range(N))
     try:
         r = subprocess.run(
             [FFMPEG, "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "yuv420p",
-             "-video_size", "%dx%d" % (W, 2 * H), "-i", "pipe:0", "-filter_complex",
-             "[0:v]split=2[a][b];[a]crop=%d:%d:0:0[l];[b]crop=%d:%d:0:%d[r];"
-             "[l][r]hstack=inputs=2,scale=640:180" % (W, H, W, H, H),
+             "-video_size", "%dx%d" % (W, N * H), "-i", "pipe:0", "-filter_complex",
+             "[0:v]split=%d%s;" % (N, "".join("[s%d]" % i for i in range(N)))
+             + "".join("[s%d]crop=%d:%d:0:%d[l%d];" % (i, W, H, i * H, i) for i in range(N))
+             + "".join("[l%d]" % i for i in range(N)) + "hstack=inputs=%d,scale=%d:180" % (N, 320 * N),
              "-frames:v", "1", "-pix_fmt", "yuv444p", "-f", "rawvideo", "-"],
             input=tile, stdout=subprocess.PIPE, timeout=30)
-        c = subprocess.run([sys.executable, CINZA], input=r.stdout, stdout=subprocess.PIPE, timeout=30)
+        c = subprocess.run([sys.executable, CINZA] + [l.name for l in lenses], input=r.stdout,
+                           stdout=subprocess.PIPE, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    m = re.search(r"fixa=([\d.]+) pt=([\d.]+)", c.stdout.decode("ascii", "replace"))
-    return (float(m.group(1)), float(m.group(2))) if m else None
+    got = dict(re.findall(r"(\w+)=([\d.]+)", c.stdout.decode("ascii", "replace")))
+    try:
+        return tuple(float(got[l.name]) for l in lenses)
+    except KeyError:
+        return None
 
 
 def watch_loop(lenses, enc, panel, stats, thumbs):
@@ -855,7 +892,8 @@ def watch_loop(lenses, enc, panel, stats, thumbs):
 def main():
     os.makedirs(RUN, exist_ok=True)
     lenses = [Lens(n, u) for n, u in SRC]
-    lenses[0].other, lenses[1].other = lenses[1], lenses[0]
+    for l in lenses:
+        l.others = [o for o in lenses if o is not l]
     if EVENTS_DIR:
         try:
             os.makedirs(EVENTS_DIR, exist_ok=True)
@@ -881,8 +919,8 @@ def main():
         threads.append(threading.Thread(target=thumbs.anim_loop, daemon=True))
     for t in threads:
         t.start()
-    log("pump up: %s | %s -> %s/mosaico(-tv), %s" % (SRC[0][1], SRC[1][1], OUT,
-                                                    "vaapi" if HW else "software"))
+    log("pump up: %s -> %s/mosaico(-tv) %dx%d, %s" % (" | ".join(u for _, u in SRC), OUT, N * W, H,
+                                                     "vaapi" if HW else "software"))
     nxt = mono()
     try:
         while not STOP.is_set():
@@ -893,12 +931,9 @@ def main():
             elif now - nxt > 0.5:        # we were held up: do not burst, just carry on from here
                 nxt = now
             nxt += 1.0 / FPS
-            a = lenses[0].tick(now)
-            b = lenses[1].tick(now)
-            p = panel.planes
-            t = thumbs.planes
+            parts = [l.tick(now) for l in lenses] + [panel.planes, thumbs.planes]
             enc.ensure(now)
-            enc.write((a[0], b[0], p[0], t[0], a[1], b[1], p[1], t[1], a[2], b[2], p[2], t[2]), now)
+            enc.write([x[k] for k in range(3) for x in parts], now)
             stats["frames"] += 1
     finally:
         STOP.set()

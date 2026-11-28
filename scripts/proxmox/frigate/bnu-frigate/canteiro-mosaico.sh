@@ -25,7 +25,7 @@ CINZA=${CINZA:-/usr/local/bin/canteiro-mosaico-cinza.py}
 if [ "$1" = "--cinza" ]; then
   seg=$(ls -1 "$CLIPE"/*.ts 2>/dev/null | tail -n 2 | head -n 1)
   [ -n "$seg" ] || { echo "cinza: no verdict (no segment in $CLIPE)"; exit 2; }
-  msg=$("$F" -v error -i "$seg" -frames:v 1 -vf scale=640:180 -pix_fmt yuv444p -f rawvideo - 2>/dev/null | python3 "$CINZA"); rc=$?
+  msg=$("$F" -v error -i "$seg" -frames:v 1 -vf scale=iw/4:180 -pix_fmt yuv444p -f rawvideo - 2>/dev/null | python3 "$CINZA"); rc=$?
   echo "${msg:-cinza: no verdict} (segment $(basename "$seg"), rc=$rc)"
   exit $rc
 fi

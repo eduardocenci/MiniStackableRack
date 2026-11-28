@@ -151,9 +151,37 @@ services:
       - /var/lib/canteiro-alertas-sombra:/var/lib/canteiro-alertas-sombra
     command: ["python3", "/app/canteiro-alertas.py"]
 
+  canteiro-alertas-sombra2:
+    # SECOND shadow twin (Eduardo's OK 28/11/2026): the PT lens of the SECOND iM9 (`canteiro2_pt`,
+    # parked on the access behind the site shed) as a third lens of the truck alerts. Same code,
+    # env file, questions and rules as the LIVE container - the only difference is the extra
+    # lens, so its alertas.jsonl against the live one shows what that lens adds (trucks only it
+    # sees) and costs (duplicates of a truck the other lenses already alerted). Everything goes
+    # to Casa SmokeTests marked "SOMBRA PT2"; nothing to the obra group. Going live = add
+    # canteiro2_pt to FRIGATE_CAMERAS in env/canteiro-alertas.env and remove this service.
+    image: canteiro-jobs:local
+    container_name: canteiro-alertas-sombra2
+    network_mode: host
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    env_file: env/canteiro-alertas.env
+    environment:
+      TZ: America/Sao_Paulo
+      PYTHONUNBUFFERED: "1"
+      STATE_DIR: /var/lib/canteiro-alertas-sombra2
+      MODE: shadow
+      SOMBRA_MARCA: "SOMBRA PT2"
+      FRIGATE_CAMERAS: "canteiro=10,canteiro_fixa=1,canteiro2_pt=1"
+      APRENDER_VEICULOS: "0"
+      DESCONHECIDOS: "0"
+    volumes:
+      - /var/lib/canteiro-alertas-sombra2:/var/lib/canteiro-alertas-sombra2
+    command: ["python3", "/app/canteiro-alertas.py"]
+
   canteiro-painel:
     # Live data band shown under the canteiro mosaic (pedido Eduardo 15/11/2026): Wi-Fi devices,
-    # gate tags, deliveries, week plan -> PNG 1920x540 on :8557 (clients: localhost = tailscale
+    # gate tags, deliveries, week plan -> PNG 1920x720 on :8557 (clients: localhost = tailscale
     # serve /painel for the /live page; 10.1.1.160 = canteiro-mosaico in the Frigate LXC, which
     # stacks it under the TV output). Reads the same sources as canteiro-diario, hence its env file.
     image: canteiro-jobs:local
@@ -173,6 +201,10 @@ services:
       # live since 2026-11-15 (Eduardo: "ligar sem a Ariane" - the daily crew does not announce).
       REDE_AVISO: live
       REDE_AVISO_FORA: "Eduardo,Jorge,Ênio,Ariane"
+      # three-lens mosaic since 2026-11-28 (layout A): the band is 1920x720 and the last
+      # detections come from the three lenses on screen, left to right.
+      PAINEL_H: "720"
+      DET_CAMERAS: "canteiro_fixa,canteiro,canteiro2_fixa"
       HOME: /tmp
     volumes:
       - /home/eduardocenci/.config/rclone:/config/rclone
