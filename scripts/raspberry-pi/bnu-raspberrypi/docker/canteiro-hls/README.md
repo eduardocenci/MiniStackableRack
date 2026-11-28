@@ -41,6 +41,12 @@ canteiro-mosaico (LXC 105, 10.1.1.160) ──publishes rtsp://10.1.1.123:8555/mo
 - HLS: `/hls/mosaico/index.m3u8?cookieCheck=1` (what `/live` plays),
   `/hls/canteiro/…` and `/hls/canteiro-fixa/…` (one lens alone —
   `/live?src=canteiro` / `/live?src=canteiro-fixa`).
+- **TV consumers of `:8888/mosaico-tv/index.m3u8?cookieCheck=1`** (Canteiro na TV): the bnu TV
+  directly on the LAN (`http://10.1.1.123:8888/…`, bnu HA `script.canteiro_na_tv`) and, since
+  2026-11-28, the mia TV over the tailnet through mia-proxmox `canteiro-tv-proxy.socket`
+  (`http://192.168.2.20:8888/…`, mia HA `script.canteiro_na_tv` —
+  [`../../../../proxmox/mia-proxmox/README.md`](../../../../proxmox/mia-proxmox/README.md)).
+  Both read the muxer that is already hot: no extra pull from ara.
 - The watchdog's auto-heal watches the `mosaico` playlist (see
   [`../../canteiro-watchdog/`](../../canteiro-watchdog/)). No `mosaico`
   playlist with the two lens playlists healthy = look at the composer:

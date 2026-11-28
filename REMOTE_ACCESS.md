@@ -284,7 +284,9 @@ or `?src=canteiro-fixa` = one lens alone) and
 `http://10.1.1.123:8888/mosaico-tv/index.m3u8?cookieCheck=1` (bnu TV cast, HLS — the
 same mosaic at 1920x540, path `mosaico-tv`: the Neo QLED's Cast receiver refuses
 the 2560 px wide one and rebuffers on the progressive `stream.mp4?src=canteiro_mosaico_tv`,
-which bg still uses;
+which bg still uses; **mia casts the same HLS** through `mia-proxmox` `canteiro-tv-proxy.socket` —
+`http://192.168.2.20:8888/mosaico-tv/index.m3u8?cookieCheck=1`, mia HA `script.canteiro_na_tv` /
+`script.canteiro_na_tv_parar`, since 2026-11-28; see `scripts/proxmox/mia-proxmox/README.md`;
 `/api/frame.jpeg?src=canteiro_mosaico` for a still — the HEVC
 `src=canteiro` frame endpoint was answering HTTP 500). Details:
 `scripts/proxmox/frigate/bnu-frigate/README.md`.
@@ -556,7 +558,10 @@ them at night.
   pairing mandatory; paired with mia HA — credential lives in HA
   `core.config_entries`, pyatv protocol key `3`); Samsung QN90F 75"
   `192.168.2.81` (**has a Google Cast receiver**, HA
-  `media_player.qn90f9745` — casting to it wakes the TV from standby); Sonos
+  `media_player.qn90f9745`; cast targets: `script.cast_frigate_birdseye` and, since 2026-11-28,
+  `script.canteiro_na_tv` = the ARA canteiro mosaic. When the TV is off it is OFF the network and the
+  entity is `unavailable` — casting does not wake it; on 2026-11-28 it was powered on yet absent from
+  UniFi since 2026-09-02, i.e. its Wi-Fi needs rejoining to `Cenci`); Sonos
   Arc Ultra `.212` + Era 100 `.236` (AirPlay, no pairing needed, audio only).
 - **Venstar Explorer Mini T2000 thermostat** `192.168.2.70` (hostname
   `THERMOSTAT`, MAC `1c:63:49:6d:a3:69`, TI Wi-Fi module; DHCP — reserve it on

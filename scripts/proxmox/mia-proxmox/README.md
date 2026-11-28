@@ -23,22 +23,74 @@ rack LAN:
 |---|---|---|---|
 | `frigate-birdseye-proxy.socket` | `192.168.2.20:8554` | `bnu-frigate:8554` (RTSP) | mia HA `camera.frigate_birdseye` (generic camera, `rtsp://192.168.2.20:8554/birdseye`) |
 | `frigate-birdseye-hls-proxy.socket` | `192.168.2.20:1984` | `bnu-frigate:1984` (go2rtc API/HLS) | LAN clients fetching HLS/MP4 directly |
+| `canteiro-tv-proxy.socket` | `192.168.2.20:8888` | `bnu-raspberrypi:8888` (`canteiro-hls`, mediamtx HLS) | the entertainment-room TV playing the ARA canteiro mosaic (`script.canteiro_na_tv`, below) — since 2026-11-28 |
 
-Deploy: copy both `.socket`/`.service` pairs to `/etc/systemd/system/`,
+Deploy: copy the `.socket`/`.service` pairs to `/etc/systemd/system/`,
 `systemctl daemon-reload && systemctl enable --now '*.socket'`. The proxy
 process exits after 5 min idle; the socket re-spawns it on demand.
+
+**Every socket carries `FreeBind=true`** (since 2026-11-28). Without it the
+units bind `192.168.2.20` before `vmbr0` has the address at boot and stay
+`failed (Result: resources)` — `Cannot assign requested address` — until
+someone restarts them: both birdseye sockets were dead from the reboot of
+2026-11-26 to 2026-11-28, so the birdseye cast was down too. Check after a
+reboot: `python scripts/devtool.py run mia-proxmox "systemctl is-active canteiro-tv-proxy.socket frigate-birdseye-proxy.socket frigate-birdseye-hls-proxy.socket"`.
 
 ## Casting Frigate to the entertainment-room TV
 
 The working path is **mia HA `script.cast_frigate_birdseye`** — it runs
 `camera.play_stream` (`camera.frigate_birdseye` → `media_player.qn90f9745`,
-the Samsung QN90F's built-in Google Cast receiver). Casting wakes the TV from
-standby; stop by turning the TV off. Full chain:
+the Samsung QN90F's built-in Google Cast receiver). The TV must be on and on
+Wi-Fi (off = off the network, see the canteiro section below); stop by
+turning the TV off. Full chain:
 
 ```
 bnu Frigate birdseye (restream, continuous) ─tailnet─▶ mia-proxmox :8554 forward
   ─▶ mia HA generic camera ─HLS :8123─▶ Samsung QN90F cast receiver (192.168.2.81)
 ```
+
+## Casting the ARA canteiro (obra) camera to the entertainment-room TV
+
+**mia HA `script.canteiro_na_tv`** ("Canteiro na TV", since 2026-11-28) casts
+the canteiro mosaic `[fixed lens | PT lens]` + data band — the same picture
+the bnu and bg TVs show — to `media_player.qn90f9745`;
+`script.canteiro_na_tv_parar` closes the Cast app (the TV stays on). Both
+live in the package
+[`../homeassistant/mia-homeassistant/packages/canteiro_na_tv.yaml`](../homeassistant/mia-homeassistant/packages/canteiro_na_tv.yaml)
+(deployed at `/config/packages/`). Chain:
+
+```
+ara canteiro-relay ─tailnet (one Starlink copy per lens)─▶ bnu: canteiro-hls + canteiro-mosaico
+  ─▶ canteiro-hls on bnu-raspberrypi :8888 path mosaico-tv (H.264 1920×1080, ~3 Mbps, HLS fMP4)
+  ─tailnet─▶ mia-proxmox canteiro-tv-proxy :8888 ─rack LAN─▶ Samsung QN90F cast receiver (192.168.2.81)
+```
+
+- URL cast: `http://192.168.2.20:8888/mosaico-tv/index.m3u8?cookieCheck=1`
+  (`application/x-mpegURL`, `stream_type: LIVE`, `hlsVideoSegmentFormat: fmp4`)
+  — identical to bnu's, through this host's forward. Why HLS and why
+  `mosaico-tv`: [`../../raspberry-pi/bnu-raspberrypi/docker/go2rtc/README.md`](../../raspberry-pi/bnu-raspberrypi/docker/go2rtc/README.md).
+- A mia viewer adds **no** load on ara's Starlink — the TV reads the copy
+  that already exists at bnu (~3 Mbps of bnu upload while it plays).
+- Run it: HA → Scripts → *Canteiro na TV*, or
+  `python scripts/devtool.py ha mia POST /api/services/script/turn_on '{"entity_id":"script.canteiro_na_tv"}'`.
+- Test the forward without the TV:
+  `python scripts/devtool.py run mia-raspberrypi "curl -s 'http://192.168.2.20:8888/mosaico-tv/index.m3u8?cookieCheck=1'"`
+  (verified 2026-11-28: playlist 200, a 4 s segment of 1.5 MB in 1.1 s).
+- ⚠ **Not yet seen on the TV (2026-11-28).** The QN90F was not on the network:
+  UniFi last saw its Wi-Fi MAC `80:0d:3f:8c:2f:1c` on 2026-09-02 (before the
+  09-04 IP cutover), nothing answers on `192.168.2.81`, no `:8009` Cast port
+  on the whole /24, and `media_player.qn90f9745` is `unavailable` — while the
+  HS300 outlet "TV 75" drew 250 W, i.e. the set was on, just offline. Put the
+  TV back on Wi-Fi `Cenci` (Settings → Connection → Network); the first cast
+  may show Samsung's one-time *Allow* prompt (bg needed it: the receiver
+  answers `USER_PENDING_AUTHORIZATION` until accepted). The same applies to
+  `script.cast_frigate_birdseye`. When the TV is off it leaves the network —
+  casting does not wake it.
+- No auto-resume automation here (bnu has
+  `automation.canteiro_na_tv_retomar_apos_travar` for a TV left on 24 h);
+  rerun the script if the picture stalls after a `canteiro-hls` restart.
+
+## The AirPlay attempt (`cast-birdseye.sh`)
 
 `cast-birdseye.sh` (deployed at `/usr/local/bin/cast-birdseye`) is the
 **AirPlay attempt at the Apple TV — currently non-functional**: pyatv 0.18
