@@ -116,8 +116,8 @@ def day_report(day, o_ev, o_am, m_ev):
     rep = {"dia": d, "origem": {"streams": {}}, "mosaico": {"lentes": {}}}
     # ---- origem
     for path in sorted(set(e["path"] for e in oe if e.get("path")) | set(LENS)):
-        stalls = [e for e in oe if e["path"] == path and e["ev"] == "parou"]
-        backs = [e for e in oe if e["path"] == path and e["ev"] == "voltou"]
+        stalls = [e for e in oe if e.get("path") == path and e["ev"] == "parou"]
+        backs = [e for e in oe if e.get("path") == path and e["ev"] == "voltou"]
         durs = [e["s"] for e in backs]
         hic = [hiccup_before(e) for e in stalls if e.get("antes")]
         hours = {}
@@ -135,7 +135,7 @@ def day_report(day, o_ev, o_am, m_ev):
             "por_hora": dict(sorted(hours.items())),
             "kB_s_medio": round(statistics.mean(rates), 1) if rates else None,
             "minutos_sem_fonte": sum(1 for m in mins if m.get("pronto") is not None and m["pronto"] < 1),
-            "fonte_caiu": sum(1 for e in oe if e["path"] == path and e["ev"] == "fonte_caiu"),
+            "fonte_caiu": sum(1 for e in oe if e.get("path") == path and e["ev"] == "fonte_caiu"),
         }
     pings = [((a.get("ping") or {}).get("cam") or {}) for a in oa]
     wifi = [a["wifi"] for a in oa if a.get("wifi")]
@@ -210,7 +210,7 @@ def day_report(day, o_ev, o_am, m_ev):
     # ---- join: every stall of a main at the source should have a substream on screen
     cov = {}
     for path, lens in LENS.items():
-        stalls = [e for e in oe if e["path"] == path and e["ev"] == "parou"]
+        stalls = [e for e in oe if e.get("path") == path and e["ev"] == "parou"]
         sub_at = [ts(e) for e in me if e.get("lente") == lens and e["ev"] == "sub_entrou"]
         spans, on = [], None                 # stretches with the substream on screen
         for e in me:

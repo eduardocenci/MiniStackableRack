@@ -76,3 +76,10 @@ def test_stall_with_the_substream_still_on_screen_is_covered():
          ev("13:33:43", "principal_voltou", s=39.9), ev("13:33:51", "principal_parou"),
          ev("13:35:03", "principal_voltou", s=77.1), ev("13:35:13", "sub_saiu", s=120)]
     assert s.day_report(DAY, o, [], m)["cobertura"]["fixa"] == {"paradas_na_origem": 2, "cobertas_pelo_sub": 2}
+
+
+def test_a_note_line_without_path_does_not_break_the_report():
+    """28/11/2026: a hand-written `nota` line (firmware version) has no `path` key."""
+    o = [dict(ts="2026-11-28T15:56:46-0300", ev="nota", texto="firmware"),
+         dict(ts="2026-11-28T16:42:27-0300", path="canteiro-alt", ev="parou")]
+    assert s.day_report(DAY, o, [], [])["cobertura"]["fixa"]["paradas_na_origem"] == 1
