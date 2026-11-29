@@ -7,7 +7,7 @@ missing half: a 1920x540 PNG with five blocks, redrawn every minute —
   NA REDE AGORA       who is on the site Wi-Fi (ara netoverview /api/devices; fixed devices apart)
   PORTÃO              last gate passes by tag (condfy.db in the bnu docker LXC, via bnu-proxmox)
                       (these two share the first column, one above the other — Eduardo 15/11/2026)
-  VENCIMENTOS         titles falling due in the next 7 days - 30 days for the ones with no payment
+  VENCIMENTOS         titles falling due in the next 7 days - 60 days for the ones with no payment
                       scheduled, which come first, item by item - + the ones overdue up to 7 days and
                       still open, each "agendado DD/MM" (a scheduling slip was filed) or "sem
                       agendamento" (sheet tab Financeiro, same spreadsheet as the plan). Under a
@@ -102,7 +102,12 @@ VENC_DIAS = int(E("VENC_DIAS", "7"))      # titles due from today to today + N d
 # schedules the DDA boletos about three weeks before they fall due (median 22 days in the slips he
 # posted 16-27/11/2026), so inside 7 days nearly every boleto was already scheduled and the
 # pay-or-not guidance came too late. Scheduled titles keep the VENC_DIAS window.
-VENC_DIAS_ABERTO = max(VENC_DIAS, int(E("VENC_DIAS_ABERTO", "30")))
+# The window ahead for them is 60 days (pedido Eduardo 28/11/2026, same day: 30 days first, then no
+# limit - which filled the card with the monthly parcels of the whole next year - then 60).
+# VENC_DIAS_ABERTO=0 = no limit.
+VENC_DIAS_ABERTO = int(E("VENC_DIAS_ABERTO", "60"))
+if VENC_DIAS_ABERTO:
+    VENC_DIAS_ABERTO = max(VENC_DIAS, VENC_DIAS_ABERTO)
 VENC_ATRAS = int(E("VENC_ATRAS", "7"))
 # Retention guias issued by the accountant (Fator) - rows whose Parcela is ISS/INSS/IRRF/... - stay
 # OUT of the card (pedido Eduardo 28/11/2026): they are paid together, in single guias that gather
@@ -533,7 +538,7 @@ def src_venc() -> dict:
     rows = gspread.service_account(filename=GSA_KEYFILE).open_by_key(SHEET_ID).worksheet(FIN_TAB).get_all_values()
     hoje = dt.datetime.now(TZ).date()
     lo, hi = hoje - dt.timedelta(days=VENC_ATRAS), hoje + dt.timedelta(days=VENC_DIAS)
-    hi_aberto = hoje + dt.timedelta(days=VENC_DIAS_ABERTO)
+    hi_aberto = hoje + dt.timedelta(days=VENC_DIAS_ABERTO) if VENC_DIAS_ABERTO else dt.date.max
     cid, forn, tit, antigos_n, antigos_total = "", "", [], 0, 0.0
     antigos: list[dict] = []
     guias_n, guias_total = 0, 0.0
@@ -586,7 +591,7 @@ def src_venc() -> dict:
             ma = re.search(r"(\d{2}/\d{2})/\d{4}", pago)
             ag = ma.group(1) if ma else "sim"
         if venc > (hi if ag else hi_aberto):
-            continue                      # scheduled: VENC_DIAS ahead; not scheduled: VENC_DIAS_ABERTO
+            continue                      # scheduled: VENC_DIAS ahead; not scheduled: VENC_DIAS_ABERTO (0 = no limit)
         if tax:
             o_que = parcela
         elif r[FC["numero"]].strip():
@@ -1014,7 +1019,9 @@ def render() -> Image.Image:
     d = CACHE["venc"]["data"]
     # "7 d · sem agend. 30 d": the room beside the title does not hold two dates (28/11/2026)
     xa, y, xb, ye = head("venc", "VENCIMENTOS",
+                         "sem agendamento · todos" if not VENC_AGENDADOS and not VENC_DIAS_ABERTO else
                          f"sem agendamento · {VENC_DIAS_ABERTO} d" if not VENC_AGENDADOS else
+                         f"{VENC_DIAS} d · sem agend. todos" if not VENC_DIAS_ABERTO else
                          f"{VENC_DIAS} d · sem agend. {VENC_DIAS_ABERTO} d" if VENC_DIAS_ABERTO > VENC_DIAS else
                          f"até {WD_PT[(now + dt.timedelta(days=VENC_DIAS)).weekday()]} "
                          f"{now + dt.timedelta(days=VENC_DIAS):%d/%m}", "venc")
