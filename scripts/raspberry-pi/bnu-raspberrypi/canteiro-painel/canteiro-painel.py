@@ -7,7 +7,7 @@ missing half: a 1920x540 PNG with five blocks, redrawn every minute —
   NA REDE AGORA       who is on the site Wi-Fi (ara netoverview /api/devices; fixed devices apart)
   PORTÃO              last gate passes by tag (condfy.db in the bnu docker LXC, via bnu-proxmox)
                       (these two share the first column, one above the other — Eduardo 15/11/2026)
-  VENCIMENTOS         titles falling due in the next 7 days - no limit ahead for the ones with no payment
+  VENCIMENTOS         titles falling due in the next 7 days - 60 days for the ones with no payment
                       scheduled, which come first, item by item - + the ones overdue up to 7 days and
                       still open, each "agendado DD/MM" (a scheduling slip was filed) or "sem
                       agendamento" (sheet tab Financeiro, same spreadsheet as the plan). Under a
@@ -102,10 +102,10 @@ VENC_DIAS = int(E("VENC_DIAS", "7"))      # titles due from today to today + N d
 # schedules the DDA boletos about three weeks before they fall due (median 22 days in the slips he
 # posted 16-27/11/2026), so inside 7 days nearly every boleto was already scheduled and the
 # pay-or-not guidance came too late. Scheduled titles keep the VENC_DIAS window.
-# Since 28/11/2026 (pedido Eduardo, same day) there is NO limit ahead for them: every title with no
-# payment scheduled shows, however far its due date. VENC_DIAS_ABERTO=N (> 0) brings a limit of N
-# days back; 0 = no limit.
-VENC_DIAS_ABERTO = int(E("VENC_DIAS_ABERTO", "0"))
+# The window ahead for them is 60 days (pedido Eduardo 28/11/2026, same day: 30 days first, then no
+# limit - which filled the card with the monthly parcels of the whole next year - then 60).
+# VENC_DIAS_ABERTO=0 = no limit.
+VENC_DIAS_ABERTO = int(E("VENC_DIAS_ABERTO", "60"))
 if VENC_DIAS_ABERTO:
     VENC_DIAS_ABERTO = max(VENC_DIAS, VENC_DIAS_ABERTO)
 VENC_ATRAS = int(E("VENC_ATRAS", "7"))
@@ -591,7 +591,7 @@ def src_venc() -> dict:
             ma = re.search(r"(\d{2}/\d{2})/\d{4}", pago)
             ag = ma.group(1) if ma else "sim"
         if venc > (hi if ag else hi_aberto):
-            continue                      # scheduled: VENC_DIAS ahead; not scheduled: no limit (or VENC_DIAS_ABERTO)
+            continue                      # scheduled: VENC_DIAS ahead; not scheduled: VENC_DIAS_ABERTO (0 = no limit)
         if tax:
             o_que = parcela
         elif r[FC["numero"]].strip():
