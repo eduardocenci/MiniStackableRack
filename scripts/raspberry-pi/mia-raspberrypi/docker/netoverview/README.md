@@ -22,7 +22,7 @@ the fleet standard; only the site prefix differs (ara `192.168.1`, bg
 | `.2–.9` | Network gear | `.2` USW Flex 2.5G, `.3` USW Ultra, `.4` U7 Pro |
 | `.10–.19` | Rack | `.10` Pi, `.11` GL KVM, `.12` SLZB-06 Zigbee, `.15` NAS, `.16` NAS VM |
 | `.20–.29` | Proxmox | `.20` host, `.21` HA VM, `.22` win11 VM, `.23+` LXCs |
-| `.30–.39` | Computers | `.30` desktop wired, `.31` desktop Wi-Fi, `.32` MacBook, `.33` Surface |
+| `.30–.39` | Computers | `.30` desktop wired, `.31` desktop Wi-Fi, `.32` MacBook (`cenci-macbook`), `.33` Surface, `.34` `ply-c-003pa-laptop`, `.35` MacBook Air (`cenci-macbook-air`, `64:c0:45:89:c1:06`, 2026-11-29) |
 | `.40–.49` | Cellphones | `.40` iPhone 17 Pro Max, `.44` Kindle (others need MAC randomization off first) |
 | `.50–.59` | IoT power | `.50` HS300 rack, `.51` HS300 #2, `.52` Tapo P316M |
 | `.60–.69` | IoT lights | `.60/.61` WLED, `.62` Atomi, `.63` DanceLight |
