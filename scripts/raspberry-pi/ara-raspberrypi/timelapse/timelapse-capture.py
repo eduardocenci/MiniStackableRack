@@ -13,6 +13,12 @@ library of the shed's pillar). Eduardo re-aimed the two lenses so that,
 side by side, they cover "almost 180°":
 
   canteiro-alt  = fixed lens (channel 2) — looks LEFT, to the street
+  canteiro2-alt = fixed lens of the SECOND iM9 (installed 28/11/2026) —
+                  looks at the works; third frame of the mosaic, on the
+                  right. Captured since 28/11/2026 (pedido Eduardo: "vai ser
+                  melhor para timelapse do progresso da obra"). OPTIONAL: a
+                  failed grab of this lens is logged and alerted, but never
+                  holds back or fails the two lenses of camera 1.
   canteiro      = PT lens    (channel 1) — parked at its rest position,
                   looking RIGHT. Auto-tracking is still the firmware's: it
                   follows a person/vehicle and returns to the rest position
@@ -33,10 +39,15 @@ Drive/outbox layout:
                                           folder keeps its name: until
                                           13/11/2026 it held the PT lens at
                                           the old guard framing)
+  lentefixa2/<janela>/...                 fixed lens of camera 2 (the works) —
+                                          same windows, same file stamp,
+                                          since 28/11/2026
   trabalho/YYYY-MM/...                    presence log (PT lens), every
                                           15 min 07:00-18:00
   trabalho-fixa/YYYY-MM/...               same instants, fixed lens (street/
                                           entrance) — since 14/11/2026
+  trabalho-fixa2/YYYY-MM/...              same instants, fixed lens of camera 2
+                                          (the works) — since 28/11/2026
   <pos>/Luminancia125/YYYY-MM-DD_HHMM.jpg copy of the sunset window whose
                                           posicao1 luminance is closest to
                                           125 (chosen at the end of `sunset`;
@@ -49,17 +60,18 @@ and por-do-sol-menos-20min / -menos-10min / por-do-sol / -mais-10min /
 -mais-20min.
 
 Subcommands
-  trabalho   one frame of each lens -> outbox/trabalho/YYYY-MM/ (PT) and
-             outbox/trabalho-fixa/YYYY-MM/ (fixed)
+  trabalho   one frame of each lens -> outbox/trabalho/YYYY-MM/ (PT),
+             outbox/trabalho-fixa/YYYY-MM/ (fixed) and
+             outbox/trabalho-fixa2/YYYY-MM/ (fixed, camera 2)
   sunset     today's sunset windows T-20 T-10 T T+10 T+20 (NOAA, coords of
              the Céu Azul aerodrome 26°33'41"S 48°41'46"W, UTC-3 fixed);
-             per window: lentefixa + posicao1, shot together. The 16:40
+             per window: lentefixa + posicao1 + lentefixa2, shot together. The 16:40
              start covers the earliest T-20 (17:09, June). Ends with
              `luminancia`.
   luminancia [--day YYYY-MM-DD] [--root DIR]
              picks, among today's sunset windows, the one whose posicao1
              frame has mean luminance closest to 125 and copies that window's
-             frame of both lenses into <pos>/Luminancia125/ (same file
+             frame of every lens into <pos>/Luminancia125/ (same file
              name) — on the local outbox, so the 20:00 upload carries it.
   luminancia --backfill YYYY-MM-DD YYYY-MM-DD
              same, retroactively and directly on the Drive (server-side
@@ -140,6 +152,12 @@ SUNSET_CRON_MIN = 16 * 60 + 40       # 40 16 * * *
 SEQ_TAIL_MIN = 5                     # T+20 + grabs (com retries) + luminancia
 RELAY_PT = "rtsp://127.0.0.1:8554/canteiro"
 RELAY_FIXA = "rtsp://127.0.0.1:8554/canteiro-alt"
+# Lente fixa da 2a iM9 (192.168.1.106, relay desde 28/11/2026), olhando a obra.
+# Sempre fotografada POR ULTIMO e com menos tentativas: uma queda da camera 2
+# nao pode atrasar nem derrubar as fotos da camera 1 (as grades de bnu e o
+# criterio da Luminancia125 dependem so de lentefixa/posicao1).
+RELAY_FIXA2 = "rtsp://127.0.0.1:8554/canteiro2-alt"
+FIXA2_TRIES = 3
 
 # Tentativas por foto. A câmera some da LAN por ~40 s várias vezes ao dia
 # (relay: "dial tcp 192.168.1.56:554: no route to host"; 3 quedas em
@@ -181,7 +199,7 @@ SUNRISE_WINDOWS = [
 # T-10 ou T); em T fixo variava de 100 a 128.
 LUM_TARGET = 125.0
 LUM_FOLDER = "Luminancia125"
-LUM_POSITIONS = ["lentefixa", "posicao1"]   # as duas metades do mosaico
+LUM_POSITIONS = ["lentefixa", "posicao1", "lentefixa2"]   # os quadros do mosaico
 LUM_BORDER_PX = 100
 
 
@@ -396,8 +414,10 @@ def cmd_trabalho():
     # as duas lentes, mesmo carimbo (pedido Eduardo 14/11/2026): a PT em repouso segue em
     # trabalho/ (consumidores antigos intactos), a fixa (rua/entrada) vai em trabalho-fixa/
     ok = True
-    for url, pasta in ((RELAY_PT, "trabalho"), (RELAY_FIXA, "trabalho-fixa")):
-        if not grab(url, f"{pasta}/{now.strftime('%Y-%m')}/{stamp}.jpg"):
+    for url, pasta, tries in ((RELAY_PT, "trabalho", GRAB_TRIES),
+                              (RELAY_FIXA, "trabalho-fixa", GRAB_TRIES),
+                              (RELAY_FIXA2, "trabalho-fixa2", FIXA2_TRIES)):
+        if not grab(url, f"{pasta}/{now.strftime('%Y-%m')}/{stamp}.jpg", tries):
             fail(f"{pasta} {stamp}: grab falhou")
             ok = False
     return 0 if ok else 1
@@ -464,9 +484,11 @@ def run_windows(T, windows, label, resume=False):
             failures += 1
             continue
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
-        # as duas metades do mosaico, mesmo carimbo de arquivo
-        for url, pos in ((RELAY_FIXA, "lentefixa"), (RELAY_PT, "posicao1")):
-            if not grab(url, f"{pos}/{folder}/{stamp}.jpg"):
+        # os quadros do mosaico, mesmo carimbo de arquivo
+        for url, pos, tries in ((RELAY_FIXA, "lentefixa", GRAB_TRIES),
+                                (RELAY_PT, "posicao1", GRAB_TRIES),
+                                (RELAY_FIXA2, "lentefixa2", FIXA2_TRIES)):
+            if not grab(url, f"{pos}/{folder}/{stamp}.jpg", tries):
                 fail(f"{pos} {folder}: grab falhou")
                 failures += 1
     return 0 if failures == 0 else 1

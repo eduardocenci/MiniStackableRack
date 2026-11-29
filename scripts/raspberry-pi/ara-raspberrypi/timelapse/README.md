@@ -4,8 +4,9 @@ Fotografa a obra todos os dias a partir do relay mediamtx local (sem
 credenciais da câmera) e sobe tudo às 20:00 para o Drive. Duplo propósito,
 decidido por Eduardo em 26/08/2026:
 
-1. **Timelapse** — 1 foto/dia por janela solar, das **duas lentes juntas**
-   (o mosaico `[lentefixa | posicao1]`).
+1. **Timelapse** — 1 foto/dia por janela solar, das **três lentes juntas**
+   (o mosaico `[lentefixa | posicao1 | lentefixa2]`; a `lentefixa2` — lente
+   fixa da 2ª câmera, olhando a obra — desde 28/11/2026).
 2. **Ground-truth para IA** — progresso da obra ("o que mudou entre X e Y?")
    e registro de presença de trabalhadores. A câmera grava data/hora no
    próprio frame.
@@ -19,6 +20,19 @@ Eduardo reposicionou as duas lentes da iM9 para que, lado a lado, cubram
 |---|---|---|---|
 | fixa (canal 2) | `rtsp://127.0.0.1:8554/canteiro-alt` | `lentefixa/` | ESQUERDA — a rua |
 | PT (canal 1) | `rtsp://127.0.0.1:8554/canteiro` | `posicao1/` | DIREITA — parada na posição de repouso |
+| fixa da **2ª câmera** (canal 2) | `rtsp://127.0.0.1:8554/canteiro2-alt` | `lentefixa2/` | A OBRA — 3º quadro do mosaico, à direita |
+
+**2ª câmera (28/11/2026, pedido Eduardo: "vai ser melhor para timelapse do
+progresso da obra").** A lente fixa da segunda iM9 entra nas mesmas janelas
+solares e nos mesmos instantes de `trabalho`, com o mesmo carimbo no nome do
+arquivo. É fotografada **por último e com menos tentativas** (`FIXA2_TRIES`
+= 3): uma queda da câmera 2 gera o alerta de sempre, mas não atrasa nem
+derruba as fotos da câmera 1. O critério da `Luminancia125` continua sendo a
+`posicao1`. A lente PT da 2ª câmera (`canteiro2`, acesso de veículos) não
+entra no timelapse. Em produção desde 28/11/2026 ~20:30 BRT (backup:
+`~/canteiro-timelapse/timelapse-capture.bak-20261128`); o primeiro quadro em
+`lentefixa2/Luminancia125/` (`2026-11-28_1812.jpg`) foi tirado da gravação
+do Frigate daquele dia, não deste script.
 
 O script **não envia nenhum comando PTZ**. O auto-tracking continua sendo do
 firmware: a lente PT segue uma pessoa/veículo e volta à posição de repouso
@@ -42,9 +56,12 @@ CeuAzul/Timelapse/
 ├── posicao1/<janela>/        lente PT em repouso, metade DIREITA (a pasta
 │                             mantém o nome: até 13/11/2026 guardava a lente
 │                             PT no enquadramento antigo da guarda)
+├── lentefixa2/<janela>/      lente fixa da 2ª câmera (a obra), mesmas
+│                             janelas e mesmo carimbo — desde 28/11/2026
 ├── <pos>/Luminancia125/      cópia da janela do pôr do sol com a luz certa
-│                             (ver abaixo) — só lentefixa e posicao1
+│                             (ver abaixo) — lentefixa, posicao1 e lentefixa2
 ├── trabalho-fixa/YYYY-MM/    lente fixa (rua/entrada), mesmos instantes de trabalho/ — desde 14/11/2026
+├── trabalho-fixa2/YYYY-MM/   lente fixa da 2ª câmera (a obra), mesmos instantes — desde 28/11/2026
 ├── trabalho/YYYY-MM/         lente PT, 07:00–18:00 a cada 15 min —
 │                             presença (25 min até 26/08/2026)
 └── posicao2/ posicao3/ ref/  SÓ HISTÓRICO (27/08–13/11/2026), ver o fim
@@ -55,8 +72,8 @@ CeuAzul/Timelapse/
          | por-do-sol-mais-10min | por-do-sol-mais-20min
 ```
 
-Em cada janela as duas lentes são fotografadas em seguida, com o mesmo
-carimbo no nome do arquivo; a falha do grab de qualquer uma das duas é falha
+Em cada janela as três lentes são fotografadas em seguida, com o mesmo
+carimbo no nome do arquivo; a falha do grab de qualquer uma delas é falha
 da execução (alerta). Nascer e pôr do sol são calculados por dia (NOAA,
 embutido no script) para as coordenadas do aeródromo Céu Azul — 26°33'41"S
 48°41'46"W, UTC−3 fixo. `trabalho/` contém imagens de trabalhadores: manter
@@ -76,7 +93,7 @@ Dia/Semana/Mês de Trabalho tremiam de brilho entre dias. Pedido Eduardo
 - No fim de `sunset`, `luminancia` mede a luminância média Rec.601 (quadro
   inteiro menos 100 px de borda) da **posicao1** de cada janela do pôr do
   sol e escolhe a de L mais perto de **125**; copia a foto dessa janela das
-  duas lentes (`lentefixa` + `posicao1`) para `<pos>/Luminancia125/`, mesmo
+  três lentes (`lentefixa` + `posicao1` + `lentefixa2`) para `<pos>/Luminancia125/`, mesmo
   nome de arquivo, ainda no outbox — o upload das 20:00 leva junto. As
   janelas originais ficam intactas. (Até 13/11/2026 copiava também
   posicao2/posicao3.)
@@ -105,9 +122,9 @@ com `TZ=America/Sao_Paulo`; até 2026-08-29 eram 4 systemd timers):
 
 | Entrada do crontab | Agenda | Faz |
 |---|---|---|
-| `timelapse-capture sunrise` | 05:00 (cobre o nascer mais cedo do ano, ~05:15 dez) | dorme até cada janela; lentefixa + posicao1 ×3 |
-| `timelapse-capture trabalho` | 07:00–18:00, a cada 15 min (45×/dia) | 1 frame de cada lente → `outbox/trabalho-fixa/` (fixa) e `outbox/trabalho/` |
-| `timelapse-capture sunset` | 16:40 (cobre o T−20 mais cedo do ano, 17:09 jun) | dorme até cada janela; lentefixa + posicao1 ×5; termina com `luminancia` |
+| `timelapse-capture sunrise` | 05:00 (cobre o nascer mais cedo do ano, ~05:15 dez) | dorme até cada janela; lentefixa + posicao1 + lentefixa2 ×3 |
+| `timelapse-capture trabalho` | 07:00–18:00, a cada 15 min (45×/dia) | 1 frame de cada lente → `outbox/trabalho-fixa/` (fixa), `outbox/trabalho/` (PT) e `outbox/trabalho-fixa2/` (fixa da 2ª câmera) |
+| `timelapse-capture sunset` | 16:40 (cobre o T−20 mais cedo do ano, 17:09 jun) | dorme até cada janela; lentefixa + posicao1 + lentefixa2 ×5; termina com `luminancia` |
 | `rclone move …` | 20:00 diário **+ na partida do container** | `rclone move outbox → ceuazul:Timelapse` |
 
 O upload na partida do container (entrypoint) substitui o `Persistent=true`
@@ -130,8 +147,8 @@ numpy + Pillow continuam na imagem: a `luminancia` precisa deles.
 
 Consumidor downstream: o container diário das 20:10 no bnu-raspberrypi
 ([`../../bnu-raspberrypi/canteiro-sunset-compare/`](../../bnu-raspberrypi/canteiro-sunset-compare/))
-monta as grades 2×2 do pôr do sol (linha 1 = baseline, linha 2 = hoje;
-colunas `lentefixa | posicao1`; Dia seg–sex, Semana às sextas, Mês no
+monta as grades 2×3 do pôr do sol (linha 1 = baseline, linha 2 = hoje;
+colunas `lentefixa | posicao1 | lentefixa2`, a terceira opcional; Dia seg–sex, Semana às sextas, Mês no
 dia 25) no WhatsApp e arquiva em `DiaDeTrabalho/`, `SemanaDeTrabalho/` e
 `MesDeTrabalho/` no topo do Timelapse — mudanças na estrutura do Drive
 precisam acompanhar lá (e no `canteiro-diario`, que usa
@@ -161,7 +178,7 @@ Correção no [`entrypoint.sh`](../docker/canteiro-timelapse/entrypoint.sh):
 na partida, `timelapse-capture inprogress` diz se uma sequência estaria
 rodando agora (do minuto do cron — 05:00 / 16:40 — até a última janela +
 folga). Se sim, o upload-on-start **deixa os quadros solares de hoje no
-outbox** (`--exclude /posicao*/*/<hoje>_*.jpg`, idem `lentefixa`) e relança
+outbox** (`--exclude /posicao*/*/<hoje>_*.jpg`, idem `lentefixa*`) e relança
 `timelapse-capture <seq> --resume` em segundo plano (`( … & )`, duplo fork
 para o tini colher o processo). A retomada pula as janelas cuja `posicao1`
 de hoje já está no outbox ("já capturada antes do reinício"), registra como
@@ -212,8 +229,8 @@ Pedido Eduardo 04/09/2026: **qualquer execução do script que termine com
 rc ≠ 0 vira uma mensagem no grupo Casa SmokeTests** — nada falha em silêncio.
 
 - `fail(msg)` registra cada razão (stderr + lista `FAILURES`): janela
-  perdida (>5 min de atraso), grab falhou (`lentefixa`, `posicao1` ou
-  `trabalho`), cópia da `luminancia` falhou, exceção não tratada.
+  perdida (>5 min de atraso), grab falhou (`lentefixa`, `posicao1`, `lentefixa2` ou
+  `trabalho*`), cópia da `luminancia` falhou, exceção não tratada.
   `_run_with_alert()` embrulha o `main()`: com rc ≠ 0 manda `⚠️ *timelapse
   ARA* — <cmd> terminou com rc=N` + até 8 razões (best-effort: falha no
   envio só loga, nunca derruba a execução).
