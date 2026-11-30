@@ -23,6 +23,14 @@ what the cameras show, who was there, what came in, what the group said.
                  daily + weekly (2 pages, both printed in MIA), the completo gets it as last page
 ```
 
+**Second iM9 in the pack (pedido Eduardo 30/11/2026):** the fixed lens of the 2nd camera, which
+looks at the building, comes in as `frames_fixa2/` + `frames_fixa2_sheet.jpg` (from
+`Timelapse/trabalho-fixa2/`, every 15 min) and `sunset_fixa2.jpg`; the detections of its PT lens
+(`canteiro2_pt`, the gravel access behind the shed) come in as `events_pt2.json`,
+`hist15_pt2.json`, `sheets_pt2/hour_HH.jpg`, `vehicles_sheet_pt2.jpg` (every car event, not just
+≥20 s) and `people_sheet_pt2.jpg`, with the snapshots in the same `snaps.zip`. More lenses:
+`FRIGATE_EXTRA=camera:suffix,…`; empty = the main lens only.
+
 Weekdays only (`1-5` in every crontab). A weekday holiday still produces a page;
 the routine marks it "sem atividade" and `publish` skips WhatsApp/print when the
 day has no person events.

@@ -29,8 +29,15 @@ Pack layout (Drive CeuAzul/Diario/<D>/pack/, all files public "anyone with the l
   vehicles_sheet.jpg / people_sheet.jpg   quick-scan sheets (car events ≥20 s / person close-ups)
   frames/<D>_HHMM.jpg (1152×648) + frames_sheet.jpg   timelapse frames of the day (PT lens)
   frames_fixa/<D>_HHMM.jpg + frames_fixa_sheet.jpg    same instants, fixed lens (street/entrance)
-  montage.jpg        Timelapse/DiaDeTrabalho/<D>.jpg (ontem × hoje, mosaico 2×2 das duas lentes) when present
-  sunset_fixa.jpg / sunset_pt.jpg     the two halves of the sunset mosaic (fixed lens | PT lens)
+  frames_fixa2/<D>_HHMM.jpg + frames_fixa2_sheet.jpg  same instants, fixed lens of the 2nd iM9 (looks at
+                     the building — the best view of progress; Timelapse/trabalho-fixa2/ since 28/11/2026)
+  montage.jpg        Timelapse/DiaDeTrabalho/<D>.jpg (ontem × hoje; 2×3 [fixa | PT | fixa 2] since 28/11/2026) when present
+  sunset_fixa.jpg / sunset_pt.jpg / sunset_fixa2.jpg  the sunset frames of the three lenses
+  events_pt2.json, hist15_pt2.json, sheets_pt2/hour_HH.jpg, vehicles_sheet_pt2.jpg, people_sheet_pt2.jpg
+                     the same Frigate evidence for each FRIGATE_EXTRA lens — by default the PT lens of the
+                     2nd iM9 (`canteiro2_pt`, parked on the gravel access behind the shed; pedido Eduardo
+                     30/11/2026). Its snapshots go into the same snaps.zip (event ids are unique).
+                     vehicles_sheet_pt2.jpg keeps EVERY car event (the access sees few, often short).
 
 Env (env/canteiro-diario.env — see canteiro-diario.env.example). Failures (rc≠0) are
 posted to ALERT_JID (Casa SmokeTests) — regra Eduardo 04/09/2026.
@@ -71,6 +78,10 @@ TEST_JID = E("TEST_JID", GROUP_JID)
 ALERT_JID = E("ALERT_JID", TEST_JID)
 FRIGATE_URL = E("FRIGATE_URL", "http://bnu-frigate:5000")
 FRIGATE_CAMERA = E("FRIGATE_CAMERA", "canteiro")
+# extra lenses in the pack, "camera:suffix,…" — files get the suffix (events_pt2.json, sheets_pt2/…);
+# empty = only FRIGATE_CAMERA (pedido Eduardo 30/11/2026: detections of the 2nd iM9's PT lens)
+FRIGATE_EXTRA = [tuple(x.split(":", 1)) for x in E("FRIGATE_EXTRA", "canteiro2_pt:pt2").replace(" ", "").split(",")
+                 if ":" in x]
 ARA_NTO_URL = E("ARA_NTO_URL", "http://ara-raspberrypi2:5000")
 LISTENER_URL = E("LISTENER_URL", "")
 LISTENER_TOKEN = E("LISTENER_TOKEN", "")
@@ -193,20 +204,25 @@ def contact_sheet(items: list[tuple[str, Path | bytes, bool]], out: Path, cols: 
 
 
 # ---------------------------------------------------------------- stage 1: collect
-def collect_frigate(d: dt.date, pack: Path) -> dict:
+def collect_frigate(d: dt.date, pack: Path, camera: str = "", sfx: str = "") -> dict:
+    """Frigate evidence of one lens. The main lens (FRIGATE_CAMERA) writes events.json, hist15.json,
+    sheets/, vehicles_sheet.jpg, people_sheet.jpg; an extra lens writes the same names with `_<sfx>`.
+    Snapshots of every lens land in pack/snaps/ — zip_snaps() packs them once at the end."""
+    camera = camera or FRIGATE_CAMERA
+    tag = f"_{sfx}" if sfx else ""
     a, b = day_bounds(d)
-    ev = http_json(f"{FRIGATE_URL}/api/events?camera={FRIGATE_CAMERA}&after={a}&before={b}&limit=5000", 120)
+    ev = http_json(f"{FRIGATE_URL}/api/events?camera={camera}&after={a}&before={b}&limit=5000", 120)
     ev.sort(key=lambda e: e["start_time"])
     slim = []
     for e in ev:
         st = dt.datetime.fromtimestamp(e["start_time"], TZ)
         en = dt.datetime.fromtimestamp(e["end_time"], TZ) if e.get("end_time") else None
-        slim.append({"id": e["id"], "start": st.strftime("%H:%M:%S"), "end": en.strftime("%H:%M:%S") if en else None,
+        slim.append({"id": e["id"], "camera": camera, "start": st.strftime("%H:%M:%S"), "end": en.strftime("%H:%M:%S") if en else None,
                      "dur_s": round((e["end_time"] or e["start_time"]) - e["start_time"]),
                      "label": e["label"], "score": round(float(e.get("data", {}).get("top_score") or e.get("top_score") or 0), 2),
                      "box": [round(v, 3) for v in (e.get("data", {}).get("box") or [])],
                      "sub_label": e.get("sub_label")})
-    (pack / "events.json").write_text(json.dumps(slim, ensure_ascii=False, indent=0), encoding="utf-8")
+    (pack / f"events{tag}.json").write_text(json.dumps(slim, ensure_ascii=False, indent=0), encoding="utf-8")
     # 15-min histogram
     bins: dict[int, dict] = collections.defaultdict(lambda: {"person": 0, "car": 0, "other": 0})
     for e in ev:
@@ -214,7 +230,7 @@ def collect_frigate(d: dt.date, pack: Path) -> dict:
         k = st.hour * 60 + (st.minute // 15) * 15
         bins[k][e["label"] if e["label"] in ("person", "car") else "other"] += 1
     hist = [{"t": f"{k // 60:02d}:{k % 60:02d}", "min": k, **v} for k, v in sorted(bins.items())]
-    (pack / "hist15.json").write_text(json.dumps(hist), encoding="utf-8")
+    (pack / f"hist15{tag}.json").write_text(json.dumps(hist), encoding="utf-8")
     # snapshots
     snaps = pack / "snaps"
     snaps.mkdir(parents=True, exist_ok=True)
@@ -229,7 +245,7 @@ def collect_frigate(d: dt.date, pack: Path) -> dict:
             return False
     with cf.ThreadPoolExecutor(6) as ex:
         ok = sum(ex.map(get, ev))
-    log(f"frigate: {len(ev)} events, {ok} snapshots")
+    log(f"frigate {camera}: {len(ev)} events, {ok} snapshots")
     # hourly contact sheets
     byhour: dict[int, list] = collections.defaultdict(list)
     for e in ev:
@@ -240,27 +256,36 @@ def collect_frigate(d: dt.date, pack: Path) -> dict:
             st = dt.datetime.fromtimestamp(e["start_time"], TZ)
             dur = (e["end_time"] or e["start_time"]) - e["start_time"]
             items.append((f"{st:%H:%M:%S} {e['label'][:3]} {dur:.0f}s", snaps / f"{e['id']}.jpg", e["label"] == "car"))
-        contact_sheet(items, pack / "sheets" / f"hour_{hr:02d}.jpg")
-    # vehicles (car events >= 20 s) and people close-ups (tall boxes)
-    veh = [e for e in ev if e["label"] == "car" and ((e["end_time"] or e["start_time"]) - e["start_time"]) >= 20]
+        contact_sheet(items, pack / f"sheets{tag}" / f"hour_{hr:02d}.jpg")
+    # vehicles (car events >= 20 s on the main lens; every car event on an extra lens — the access
+    # behind the shed sees few vehicles, often passing in less than 20 s) and people close-ups (tall boxes)
+    veh_min = 0 if sfx else 20
+    veh = [e for e in ev if e["label"] == "car" and ((e["end_time"] or e["start_time"]) - e["start_time"]) >= veh_min]
     if veh:
         contact_sheet([(f"{dt.datetime.fromtimestamp(e['start_time'], TZ):%H:%M:%S} car {(e['end_time'] or e['start_time']) - e['start_time']:.0f}s",
-                        snaps / f"{e['id']}.jpg", True) for e in veh], pack / "vehicles_sheet.jpg", cols=4, tw=400, th=300)
+                        snaps / f"{e['id']}.jpg", True) for e in veh], pack / f"vehicles_sheet{tag}.jpg", cols=4, tw=400, th=300)
     ppl = [e for e in ev if e["label"] == "person" and (e.get("data", {}).get("box") or [0, 0, 0, 0])[3] >= 0.45]
     if ppl:
         contact_sheet([(f"{dt.datetime.fromtimestamp(e['start_time'], TZ):%H:%M:%S} per", snaps / f"{e['id']}.jpg", False)
-                       for e in ppl[:96]], pack / "people_sheet.jpg", cols=6, tw=320, th=240)
-    # one object instead of ~500: Drive creates files one API call at a time (~0.4 files/s observed)
-    import zipfile  # noqa: WPS433
-    with zipfile.ZipFile(pack / "snaps.zip", "w", zipfile.ZIP_STORED) as zf:
-        for p in sorted(snaps.glob("*.jpg")):
-            zf.write(p, f"snaps/{p.name}")
-    shutil.rmtree(snaps, ignore_errors=True)
+                       for e in ppl[:96]], pack / f"people_sheet{tag}.jpg", cols=6, tw=320, th=240)
     persons = [e for e in ev if e["label"] == "person"]
     return {"events": len(ev), "person_events": len(persons), "car_events": sum(e["label"] == "car" for e in ev),
             "first_person": dt.datetime.fromtimestamp(persons[0]["start_time"], TZ).strftime("%H:%M") if persons else None,
             "last_person": dt.datetime.fromtimestamp(persons[-1]["start_time"], TZ).strftime("%H:%M") if persons else None,
-            "snapshots": ok, "vehicle_events_20s": len(veh)}
+            "snapshots": ok, ("vehicle_events" if sfx else "vehicle_events_20s"): len(veh)}
+
+
+def zip_snaps(pack: Path) -> dict:
+    """One object instead of ~500 (now every lens in the pack): Drive creates files one API call at a
+    time (~0.4 files/s observed). snaps/<event_id>.jpg inside — publish extracts the ones diario.json cites."""
+    import zipfile  # noqa: WPS433
+    snaps = pack / "snaps"
+    fs = sorted(snaps.glob("*.jpg")) if snaps.exists() else []
+    with zipfile.ZipFile(pack / "snaps.zip", "w", zipfile.ZIP_STORED) as zf:
+        for p in fs:
+            zf.write(p, f"snaps/{p.name}")
+    shutil.rmtree(snaps, ignore_errors=True)
+    return {"snaps_zip": len(fs)}
 
 
 def presence_window(f: dt.datetime, t: dt.datetime) -> list[dict]:
@@ -470,18 +495,23 @@ def collect_timelapse(d: dt.date, pack: Path, tmp: Path) -> dict:
         items.append((f.name[11:13] + ":" + f.name[13:15], f, False))
     if items:
         contact_sheet(items, pack / "frames_sheet.jpg", cols=5, tw=480, th=270, quality=82)
-    # fixed lens (street/entrance), same instants — trabalho-fixa/ since 14/11/2026
-    srcf = tmp / "tlf"; srcf.mkdir(parents=True, exist_ok=True)
-    run(["rclone", "copy", rc_remote(TIMELAPSE_DIR, "trabalho-fixa", f"{d:%Y-%m}"), str(srcf),
-         "--include", f"{d.isoformat()}_*.jpg", "--transfers", "8"], timeout=900)
-    frames_fixa = sorted(srcf.glob(f"{d.isoformat()}_*.jpg"))
-    if frames_fixa:
-        outf = pack / "frames_fixa"; outf.mkdir(parents=True, exist_ok=True)
+    # the fixed lenses, same instants: trabalho-fixa/ (1st iM9, street/entrance) since 14/11/2026 and
+    # trabalho-fixa2/ (2nd iM9, looking at the building) since 28/11/2026 — either may be missing
+    counts = {}
+    for pasta, nome in (("trabalho-fixa", "frames_fixa"), ("trabalho-fixa2", "frames_fixa2")):
+        srcf = tmp / f"tl_{nome}"; srcf.mkdir(parents=True, exist_ok=True)
+        run(["rclone", "copy", rc_remote(TIMELAPSE_DIR, pasta, f"{d:%Y-%m}"), str(srcf),
+             "--include", f"{d.isoformat()}_*.jpg", "--transfers", "8"], timeout=900)
+        fs = sorted(srcf.glob(f"{d.isoformat()}_*.jpg"))
+        counts[nome] = len(fs)
+        if not fs:
+            continue
+        outf = pack / nome; outf.mkdir(parents=True, exist_ok=True)
         itemsf = []
-        for f in frames_fixa:
+        for f in fs:
             Image.open(f).convert("RGB").resize((1152, 648)).save(outf / f.name, quality=80)
             itemsf.append((f.name[11:13] + ":" + f.name[13:15], f, False))
-        contact_sheet(itemsf, pack / "frames_fixa_sheet.jpg", cols=5, tw=480, th=270, quality=82)
+        contact_sheet(itemsf, pack / f"{nome}_sheet.jpg", cols=5, tw=480, th=270, quality=82)
     # montage (posted to the group at ~20:12) and, as its fallback, the two halves of the
     # sunset mosaic: fixed lens (left, street) + PT lens at rest (right) — 14/11/2026;
     # until then the fallback was the PT lens at posicao2/posicao3 (no longer shot)
@@ -489,13 +519,13 @@ def collect_timelapse(d: dt.date, pack: Path, tmp: Path) -> dict:
     r = run(["rclone", "copyto", rc_remote(TIMELAPSE_DIR, "DiaDeTrabalho", f"{d.isoformat()}.jpg"), str(tmp / "montage.jpg")], timeout=300)
     if r.returncode == 0 and (tmp / "montage.jpg").exists():
         shutil.copy(tmp / "montage.jpg", pack / "montage.jpg"); got_montage = True
-    for pos, nome in (("lentefixa", "fixa"), ("posicao1", "pt")):
+    for pos, nome in (("lentefixa", "fixa"), ("posicao1", "pt"), ("lentefixa2", "fixa2")):
         dst = tmp / f"sun_{pos}"; dst.mkdir(exist_ok=True)
         r = run(["rclone", "copy", rc_remote(TIMELAPSE_DIR, pos, "por-do-sol"), str(dst), "--include", f"{d.isoformat()}_*.jpg"], timeout=300)
         fs = sorted(dst.glob("*.jpg"))
         if fs:
             Image.open(fs[0]).convert("RGB").resize((1600, 900)).save(pack / f"sunset_{nome}.jpg", quality=82)
-    return {"frames": len(frames), "frames_fixa": len(frames_fixa), "montage": got_montage}
+    return {"frames": len(frames), **counts, "montage": got_montage}
 
 
 def drive_publish_pack(d: dt.date, pack: Path, tmp: Path) -> dict:
@@ -531,9 +561,12 @@ def cmd_collect(d: dt.date, force: bool) -> int:
     pack = tmp / "pack"; pack.mkdir()
     manifest = {"date": d.isoformat(), "weekday": ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"][d.weekday()] + "-feira" if d.weekday() < 5 else ["sábado", "domingo"][d.weekday() - 5],
                 "generated_at": dt.datetime.now(TZ).isoformat(timespec="seconds"), "host": socket.gethostname(), "sources": {}}
-    for name, fn in (("frigate", lambda: collect_frigate(d, pack)), ("presence", lambda: collect_presence(d, pack)),
-                     ("tags", lambda: collect_tags(d, pack)), ("plan", lambda: collect_plan(d, pack)),
-                     ("whatsapp", lambda: collect_whatsapp(d, pack)), ("timelapse", lambda: collect_timelapse(d, pack, tmp))):
+    passos = [("frigate", lambda: collect_frigate(d, pack))]
+    passos += [(f"frigate_{sfx}", (lambda c=cam, s=sfx: collect_frigate(d, pack, c, s))) for cam, sfx in FRIGATE_EXTRA]
+    passos += [("snaps", lambda: zip_snaps(pack)), ("presence", lambda: collect_presence(d, pack)),
+               ("tags", lambda: collect_tags(d, pack)), ("plan", lambda: collect_plan(d, pack)),
+               ("whatsapp", lambda: collect_whatsapp(d, pack)), ("timelapse", lambda: collect_timelapse(d, pack, tmp))]
+    for name, fn in passos:
         try:
             manifest["sources"][name] = fn(); log(f"{name}: {manifest['sources'][name]}")
         except Exception as ex:  # noqa: BLE001
