@@ -56,6 +56,18 @@ no motion-only video (`motion.days: 0`); **alerts** (review labels `person`,
 bus, motorcycle, bicycle) kept **10 days**, `mode: all` (every segment of the
 event window, motion or not), 5 s before / 10 s after. Snapshots 10 days.
 
+**Exception — `canteiro2_pt` (2nd iM9, PT lens on the access, since 2026-11-30)**: keeps
+every segment **with motion** for 1 day (`record.motion.days: 1`) on top of the 10-day
+events, and runs `motion.lightning_threshold: 1.0`. Why: a truck close to that lens fills
+the frame; with the default 0.8 Frigate reads > 80 % of the frame in motion as
+lightning/IR/PTZ, drops every motion box and recalibrates — blind until motion falls under
+5 %. On 30/11/2026 a truck parked there at 15:13 went `stationary` (review closed, recording
+stopped 15:14:18), started moving at 15:15:08 and its departure was never detected nor
+recorded (next segment 15:29:57). Replaying Frigate's own `ImprovedMotionDetector` over the
+clip still on disk (640×480, 5 fps): blind 207/460 frames at 0.8 — exactly while the truck
+moved — vs 53/460 at 1.0 (start-up only). Any lens where vehicles pass close enough to fill
+the frame has the same blind spot.
+
 **The configured days are a ceiling, not a promise.** Frigate deletes the
 oldest recordings whenever the disk holding `/media/frigate/recordings` has
 less than ~1 h of all-camera bitrate free (≈ 3.3 GB here), regardless of
