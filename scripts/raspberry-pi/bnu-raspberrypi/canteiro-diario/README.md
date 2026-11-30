@@ -16,12 +16,22 @@ what the cameras show, who was there, what came in, what the group said.
                  .claude/skills/diario-de-obra) reads the pack, writes docs/diario/<D>.md + .json
                  in home-ara and Drive Diario/<D>/diario.json
  20:50→ bnu-pi   canteiro-diario publish (every 10 min): render resumo/completo (Chromium),
-                 upload, WhatsApp image → obra group (Cenci Céu Azul Casa-Hangar); no BNU print; marker sent.json
+                 upload, WhatsApp TEXT (`mensagem_texto`) → obra group (Cenci Céu Azul Casa-Hangar);
+                 no BNU print; marker sent.json
  21:00→ mia-pi   canteiro-diario-print: lp resumo.pdf → HP OfficeJet 6970 (MIA); marker printed-<host>.json
  Fridays         diario.json carries a `semana` block (home-ara skill §7): the renderer adds a one-page
                  "Resumo da semana" — semana.jpg goes to the group as a 2nd image, resumo.pdf becomes
                  daily + weekly (2 pages, both printed in MIA), the completo gets it as last page
 ```
+
+**Short message instead of the image (decisão Eduardo 30/11/2026):** the group no longer gets
+the resumo JPG. The routine writes a `mensagem` block (trabalho antes × depois in ≤ 2 sentences,
+visitas, clima = rain intensity read from the cameras per period, trabalhadores per company from
+the Wi-Fi devices, amanhã); home-ara `scripts/diario_mensagem.py` renders it and
+`scripts/diario_public.py` stamps the text into the public `diario.json` as `mensagem_texto`.
+`publish` sends that text with `sendText` (`sent.json` → `whatsapp.modo: "texto"`); a JSON without
+it falls back to the resumo image (`modo: "imagem"`). The PDF is still rendered, uploaded and
+printed in MIA; the Friday `semana.jpg` still goes as an image.
 
 **Second iM9 in the pack (pedido Eduardo 30/11/2026):** the fixed lens of the 2nd camera, which
 looks at the building, comes in as `frames_fixa2/` + `frames_fixa2_sheet.jpg` (from
@@ -80,7 +90,7 @@ python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-diario pytho
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-diario python3 /app/canteiro-diario.py alerttest"
 ```
 
-`--test` sends the image to `TEST_JID`; `--force` ignores weekday/marker checks.
+`--test` sends the message (or image) to `TEST_JID`; `--force` ignores weekday/marker checks.
 Logs: `docker logs canteiro-diario`. Local state: `/var/lib/canteiro-diario/collect-<D>.json`
 (manifest links). Failures → SmokeTests (`ALERT_JID`) with the reason, rc≠0.
 
