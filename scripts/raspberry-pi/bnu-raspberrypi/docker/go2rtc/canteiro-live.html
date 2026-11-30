@@ -26,7 +26,11 @@
        from canteiro-painel; a click plays the recording. ?det=0 hides them.
      - Since 2026-11-24: the mouse over a title of the VENCIMENTOS card shows the whole
        note of the sheet (Observações) — /painel/zonas.json from canteiro-painel gives the
-       rectangles of the current PNG and their texts; a tap does the same on a phone. -->
+       rectangles of the current PNG and their texts; a tap does the same on a phone.
+     - Since 2026-11-30: VEÍCULOS NA OBRA - the card of the day's vehicles rotates every 5 s
+       over the PNG (/painel/veic.json + /painel/veic/card.jpg, drawn by canteiro-painel); a
+       click on its photo or on a thumbnail opens that vehicle big (/painel/veic/foto/<key>.jpg;
+       the PT2 live view refreshes every second while open). -->
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -53,7 +57,9 @@
   body.zoom { display: block; overflow: hidden; }
   body.zoom video { display: block; width: calc(var(--n) * 100vw); height: 100vh; object-fit: contain;
                     margin-left: calc(var(--z) * -100vw); }
-  body.zoom #painel, body.zoom #det { display: none !important; }
+  body.zoom #painel, body.zoom #det, body.zoom #veic { display: none !important; }
+  /* VEÍCULOS NA OBRA (30/11/2026): the card over its place in the PNG, swapped every slide */
+  #veic { position: fixed; z-index: 3; display: none; cursor: zoom-in; }
   body.painel #painel { background: #0e1116; }
   /* Últimas detecções de cada lente (GIFs do Frigate) sobre o vídeo — desde 23/11/2026.
      #det cobre exatamente a imagem do vídeo (posicionado por JS); cada .grp é o canto
@@ -125,6 +131,7 @@
 <div id="det"></div>
 <div id="zoom"></div>
 <img id="painel" alt="Painel do canteiro: rede, portão, entregas, plano da semana">
+<img id="veic" alt="Veículos na obra">
 <div id="dica"></div>
 <div id="clip"><p></p><a id="baixar" hidden>⬇ Baixar clip</a></div>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
@@ -439,6 +446,76 @@
     v.addEventListener('loadedmetadata', placeDet);
     v.addEventListener('resize', placeDet);
     document.getElementById('painel').addEventListener('load', placeDet);   // o painel muda a altura do vídeo
+  }
+
+  // ---- VEÍCULOS NA OBRA (pedido Eduardo 30/11/2026) ----------------------------------------
+  // O card gira no canteiro-painel (uma foto a cada 5 s; a PT2 ao vivo a 1 quadro/s); aqui ele
+  // só é posto sobre o lugar dele no PNG. Clicar na foto (ou numa miniatura da tira) abre
+  // aquele veículo grande; a PT2 aberta se atualiza a cada segundo até fechar.
+  if (PATH === 'mosaico' && new URLSearchParams(location.search).get('painel') !== '0') {
+    const vimg = document.getElementById('veic');
+    const pimg2 = document.getElementById('painel');
+    let vj = null, vkey = '', ptTimer = null;
+    function placeVeic() {
+      if (!vj || !document.body.classList.contains('painel')) { vimg.style.display = 'none'; return; }
+      const r = pimg2.getBoundingClientRect(), ar = vj.pw / vj.ph;
+      let w = r.width, h = r.width / ar;
+      if (h > r.height) { h = r.height; w = h * ar; }
+      const k = w / vj.pw;
+      vimg.style.left = (r.left + (r.width - w) / 2 + vj.x * k) + 'px';
+      vimg.style.top = (r.top + (r.height - h) / 2 + vj.y * k) + 'px';
+      vimg.style.width = (vj.w * k) + 'px';
+      vimg.style.height = (vj.h * k) + 'px';
+      vimg.style.display = vimg.naturalWidth ? 'block' : 'none';
+    }
+    function loadVeic() {
+      if (document.hidden) return;
+      fetch('/painel/veic.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
+        if (!j || !j.key) return;
+        vj = j;
+        if (j.key !== vkey) { vkey = j.key; vimg.src = '/painel/veic/card.jpg?k=' + encodeURIComponent(j.key); }
+        placeVeic();
+      }).catch(() => {});
+    }
+    function openVeic(key) {
+      const it = (vj.itens || []).find(i => i.key === key);
+      clip.querySelector('p').textContent = (key === 'pt2'
+        ? 'PT da 2ª câmera · acesso atrás do barracão · ao vivo'
+        : (it ? it.l1 + ' · ' + it.hora + (it.l2 ? ' · ' + it.l2 : '') : 'Veículo')) + ' — clique fora para fechar';
+      const old = clip.querySelector('video, img');
+      if (old) old.remove();
+      baixar.hidden = true;
+      const big = document.createElement('img');
+      big.style.maxWidth = '94vw'; big.style.maxHeight = '82vh';
+      const src = () => '/painel/veic/foto/' + encodeURIComponent(key) + '.jpg?t=' + Date.now();
+      big.src = src();
+      big.addEventListener('click', e => e.stopPropagation());
+      clip.append(big);
+      clip.classList.add('show');
+      clearInterval(ptTimer);
+      if (key === 'pt2') ptTimer = setInterval(() => {
+        if (!clip.classList.contains('show')) { clearInterval(ptTimer); return; }
+        const n = new Image(); n.onload = () => { big.src = n.src; }; n.src = src();
+      }, 1000);
+    }
+    vimg.addEventListener('click', ev => {       // ponto do clique -> pixel do card -> foto ou miniatura
+      if (!vj) return;
+      const r = vimg.getBoundingClientRect(), k = vj.w / r.width;
+      const x = (ev.clientX - r.left) * k, y = (ev.clientY - r.top) * k;
+      const [fx0, fy0, fx1, fy1] = vj.foto, [tx, ty, tw, th, tg] = vj.tira_box;
+      let key = null;
+      if (x >= fx0 && x <= fx1 && y >= fy0 && y <= fy1) key = vj.cur;
+      else if (y >= ty && y <= ty + th && x >= tx) {
+        const n = Math.floor((x - tx) / (tw + tg));
+        if ((x - tx) - n * (tw + tg) <= tw) key = (vj.tira || [])[n];
+      }
+      if (key) openVeic(key);
+    });
+    vimg.addEventListener('load', placeVeic);
+    pimg2.addEventListener('load', placeVeic);
+    window.addEventListener('resize', placeVeic);
+    loadVeic();
+    setInterval(loadVeic, 1000);
   }
 
   document.addEventListener('visibilitychange', () => {

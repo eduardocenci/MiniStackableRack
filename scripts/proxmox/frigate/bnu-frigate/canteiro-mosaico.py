@@ -76,6 +76,15 @@ x=0, three at x=640) over 96 rows of mask (235 where there is a thumbnail, 16 el
 encoder cuts the two groups, uses the mask as alpha and overlays them on the TV branch - so an
 empty slot, an unreachable panel (5 min) or MINIATURAS_URL="" is simply nothing drawn.
 
+VEÍCULOS NA OBRA ON THE TV (2026-11-30, pedido Eduardo)
+The panel's VEÍCULOS NA OBRA card shows one vehicle of the day every 5 s (the PT lens of the 2nd
+camera live, at 1 frame/s) - faster than the 30 s the PNG is fetched. canteiro-painel draws the
+card (PIL) and serves it as one raw I420 picture CW x CH (/veic/tv.json gives x, y, w, h and the
+key of the current picture, /veic/tv/<key>.yuv the picture); a poll thread (1 s) fetches each new
+key into a block of CH rows at the bottom of the raw frame, and the encoder overlays it on the
+panel at (CX, CY) - TV output only. Geometry that does not match, a panel away for 30 s or
+VEIC_URL="" = the block holds the PNG's own card region, i.e. the picture as before.
+
 SUBSTREAM FALLBACK (2026-11-27)
 The iM9 stops sending the VIDEO of one stream - nearly always the main of the fixed lens, by
 day - for 0.5 to 6 min and keeps its audio, so the session never times out anywhere (92 holes
@@ -177,6 +186,14 @@ TFRAME = TW * TH * 3 // 2
 TSLOTS = N * TPER                           # TPER per lens, left lens first
 MINIATURAS_URL = E("MINIATURAS_URL", "http://10.1.1.123:8557/det").rstrip("/")   # "" = off
 MINIATURAS_STALE_S = float(E("MINIATURAS_STALE_S", "300"))
+# VEÍCULOS NA OBRA card (2026-11-30): where it sits in the 1920 x PANEL_H panel - must match
+# canteiro-painel's VEIC_GEO (checked against /veic/tv.json); only with the 1920x720 band.
+VEIC_URL = E("VEIC_URL", "http://10.1.1.123:8557/veic").rstrip("/") if PANEL_H == 720 else ""
+CX, CY, CW, CH = (int(E(k, d)) for k, d in (("VEIC_X", "376"), ("VEIC_Y", "334"), ("VEIC_W", "440"), ("VEIC_H", "376")))
+CBH = CH if VEIC_URL else 0                 # rows of the card block in the raw frame
+CYS, CCS = W * CBH, W * CBH // 4
+CFRAME = CW * CH * 3 // 2
+VEIC_STALE_S = float(E("VEIC_STALE_S", "30"))
 Q_HIGH = 8        # frames (~0.5 s) the jitter queue may hold before playing ~12 % faster
 Q_SNAP = 45       # 3 s: beyond this drop to the newest frames at once
 BRT = timezone(timedelta(hours=-3))       # the LXC clock is US Eastern; the label is Brasília
@@ -671,6 +688,73 @@ class Thumbs:
                 STOP.wait(5)
 
 
+class Card:
+    """VEÍCULOS NA OBRA: the panel's card, replaced every slide (drawn by canteiro-painel)."""
+
+    def __init__(self, panel):
+        self.panel = panel
+        self.got = None                                  # (y, u, v) block from the panel's own picture
+        self.ok_wall = None
+        self.key = None
+        self.said = None
+        self._pid = None                                 # the panel planes the fallback was cut from
+        self._fallback = None
+
+    @staticmethod
+    def _block(yb, ys, yx, yy, ub, vb, cs, cx, cy):
+        """A CBH-row, W-wide block with the CW x CH picture at its left, cut from planes of stride ys/cs."""
+        y = bytearray(bytes([16]) * CYS)
+        u = bytearray(bytes([128]) * CCS)
+        v = bytearray(bytes([128]) * CCS)
+        for r in range(CH):
+            y[r * W:r * W + CW] = yb[(yy + r) * ys + yx:(yy + r) * ys + yx + CW]
+        hw, cw2 = W // 2, CW // 2
+        for r in range(CH // 2):
+            u[r * hw:r * hw + cw2] = ub[(cy + r) * cs + cx:(cy + r) * cs + cx + cw2]
+            v[r * hw:r * hw + cw2] = vb[(cy + r) * cs + cx:(cy + r) * cs + cx + cw2]
+        return (bytes(y), bytes(u), bytes(v))
+
+    def planes(self):
+        if self.got is not None and self.ok_wall is not None and time.time() - self.ok_wall <= VEIC_STALE_S:
+            return self.got
+        pl = self.panel.planes                           # the PNG's own card region: the picture as before
+        if pl is not self._pid:
+            self._pid = pl
+            self._fallback = self._block(pl[0], PW, CX, CY, pl[1], pl[2], PW // 2, CX // 2, CY // 2)
+        return self._fallback
+
+    def poll_once(self):
+        with urllib.request.urlopen(VEIC_URL + "/tv.json", timeout=5) as r:
+            j = json.loads(r.read().decode("utf-8"))
+        if (j.get("x"), j.get("y"), j.get("w"), j.get("h")) != (CX, CY, CW, CH):
+            raise ValueError("card at %s,%s %sx%s, expected %d,%d %dx%d" % (j.get("x"), j.get("y"), j.get("w"),
+                                                                           j.get("h"), CX, CY, CW, CH))
+        key = j.get("key")
+        if key and key != self.key:
+            with urllib.request.urlopen("%s/tv/%s.yuv" % (VEIC_URL, key), timeout=10) as r:
+                d = r.read()
+            if len(d) != CFRAME:                         # the slide changed in between: next poll
+                return
+            ys, cs = CW * CH, (CW // 2) * (CH // 2)
+            self.got = self._block(d, CW, 0, 0, d[ys:ys + cs], d[ys + cs:], CW // 2, 0, 0)
+            self.key = key
+        self.ok_wall = time.time()
+
+    def poll_loop(self):
+        while not STOP.is_set():
+            try:
+                self.poll_once()
+                if self.said:
+                    log("veiculos: back")
+                    self.said = None
+            except Exception as e:                       # the panel is away: the PNG's card stays
+                msg = "%s: %s" % (e.__class__.__name__, e)
+                if msg != self.said:
+                    self.said = msg
+                    log("veiculos: " + msg[:160])
+            STOP.wait(1)
+
+
 class Encoder:
     def __init__(self, lenses):
         self.lenses = lenses
@@ -693,7 +777,7 @@ class Encoder:
         up = "format=nv12,hwupload" if HW else "format=yuv420p"
         t0 = N * H + PH                                  # first row of the thumbnail block
         gx, gy = TVW - TGW - 10, TVH - TH - 10           # a group inside its lens' tile
-        names = ["s%d" % i for i in range(3 * N + 2)]    # N lenses, 2 panel pieces, N x (picture, mask)
+        names = ["s%d" % i for i in range(3 * N + 2 + (1 if CBH else 0))]   # N lenses, 2 panel pieces, N x (picture, mask)[, card]
         graph = "[0:v]split=%d%s;" % (len(names), "".join("[%s]" % s for s in names))
         for i in range(N):
             graph += "[s%d]crop=%d:%d:0:%d[l%d];" % (i, W, H, i * H, i)
@@ -707,7 +791,10 @@ class Encoder:
                       "[t%d][a%d]alphamerge[o%d];[m%d][o%d]overlay=%d:%d[m%d];"
                       % (N + 2 + 2 * g, TGW, TH, x, y, g, N + 3 + 2 * g, TGW, TH, x, y + TH, g,
                          g, g, g, g, g, g * TVW + gx, gy, g + 1))
-        graph += "[m%d][p]vstack=inputs=2," % N + up + "[t]"
+        if CBH:                                          # VEÍCULOS NA OBRA: the card over its place in the panel
+            graph += ("[s%d]crop=%d:%d:0:%d[cv];[p][cv]overlay=%d:%d[pc];"
+                      % (3 * N + 2, CW, CH, N * H + PH + TBH, CX, CY))
+        graph += "[m%d][%s]vstack=inputs=2," % (N, "pc" if CBH else "p") + up + "[t]"
         mbr = N * 1500                                   # kbit/s of `mosaico`: 3M for two lenses
         if HW:
             pre = ["-init_hw_device", "vaapi=va:" + DRI, "-filter_hw_device", "va"]
@@ -720,7 +807,7 @@ class Encoder:
                 return ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-b:v", "%dk" % k,
                         "-maxrate", "%dk" % (k * 4 // 3), "-bufsize", "%dk" % (k * 4 // 3), "-g", "30", "-an"]
         c = [FFMPEG, "-hide_banner", "-loglevel", E("ENCODER_LOGLEVEL", "warning"), "-nostdin"] + pre
-        c += ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "%dx%d" % (W, N * H + PH + TBH),
+        c += ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "%dx%d" % (W, N * H + PH + TBH + CBH),
               "-framerate", str(FPS), "-i", "pipe:0", "-filter_complex", graph]
         for label, path, k in (("[v]", "mosaico", mbr), ("[t]", "mosaico-tv", 3000)):
             c += ["-map", label] + enc(k) + OUT_ARGS + [OUT + "/" + path + OUT_EXT]
@@ -903,6 +990,7 @@ def main():
     panel = Panel()
     enc = Encoder(lenses)
     thumbs = Thumbs()
+    card = Card(panel)
     stats = {"t0": mono(), "frames": 0}
 
     def stop(*_):
@@ -917,6 +1005,8 @@ def main():
     if MINIATURAS_URL:
         threads.append(threading.Thread(target=thumbs.poll_loop, daemon=True))
         threads.append(threading.Thread(target=thumbs.anim_loop, daemon=True))
+    if CBH:
+        threads.append(threading.Thread(target=card.poll_loop, daemon=True))
     for t in threads:
         t.start()
     log("pump up: %s -> %s/mosaico(-tv) %dx%d, %s" % (" | ".join(u for _, u in SRC), OUT, N * W, H,
@@ -931,7 +1021,7 @@ def main():
             elif now - nxt > 0.5:        # we were held up: do not burst, just carry on from here
                 nxt = now
             nxt += 1.0 / FPS
-            parts = [l.tick(now) for l in lenses] + [panel.planes, thumbs.planes]
+            parts = [l.tick(now) for l in lenses] + [panel.planes, thumbs.planes] + ([card.planes()] if CBH else [])
             enc.ensure(now)
             enc.write([x[k] for k in range(3) for x in parts], now)
             stats["frames"] += 1

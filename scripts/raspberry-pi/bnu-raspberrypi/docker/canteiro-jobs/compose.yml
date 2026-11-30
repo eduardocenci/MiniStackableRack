@@ -210,4 +210,7 @@ services:
       - /home/eduardocenci/.config/rclone:/config/rclone
       - /home/eduardocenci/canteiro-jobs/env/gsa.json:/config/gsa.json:ro
       - /var/lib/canteiro-painel:/var/lib/canteiro-painel
+      # VEÍCULOS NA OBRA card (30/11/2026): the day's vehicles as canteiro-alertas knows them
+      # (veiculos/veiculos.jsonl + crops, alertas.jsonl, caminhoes/ photos) - read-only
+      - /var/lib/canteiro-alertas:/alertas:ro
     command: ["python3", "/app/canteiro-painel.py"]

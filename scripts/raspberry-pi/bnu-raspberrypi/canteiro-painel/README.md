@@ -57,6 +57,39 @@ bytes:
 The composer polls `/det/tv.json` every 15 s. Look at one loop:
 `ffmpeg -f rawvideo -pix_fmt yuv420p -video_size 172x96 -i loop.yuv -frames:v 1 x.png`.
 
+### Veículos na obra — the day's vehicles, one photo every 5 s (pedido Eduardo 30/11/2026)
+
+The foot of the VENCIMENTOS column (which got smaller type: three titles with their PAGAR / A
+CONFERIR line still fit) is the card **VEÍCULOS NA OBRA**: each unique vehicle of the day — car,
+SUV, pickup, van, truck — 5 s on screen (`VEIC_SLIDE_S`), in arrival order, new ones entering the
+rotation as soon as they are known.
+
+- **Where "unique" comes from** — nothing is decided here: cars, pickups and vans are canteiro-alertas'
+  vehicle learning on the fixed lens (decision 0011), one item per `V-NNN` of the day
+  (`/var/lib/canteiro-alertas/veiculos/veiculos.jsonl`, photo = `crops/<visit>.jpg`); trucks are the
+  rows of the `hoje` source (alerts 🚚 + Claudinho + the group's confirmation — one row per truck,
+  arrival and exit together), photo = the alert's (`caminhoes/<event>.jpg`, the exit photo once it
+  left), zoomed to the truck at the point of its Frigate path nearest the photo. The whole folder is
+  mounted read-only at `/alertas` (compose).
+- **Priority** — a vehicle that arrived less than 10 min ago (`VEIC_NOVO_S`) gets an amber frame and
+  "CHEGOU · HÁ N MIN" ("VOLTOU" when it left and came back) and comes back every other slide. The
+  **PT lens of the 2nd camera** (`canteiro2_pt`, the brita access behind the shed — in no lens of the
+  mosaic) enters the rotation as **AO VIVO · PT2** (red) while Frigate sees a vehicle there, for as
+  long as it does: an event of `car`/`truck`/`bus` open, or one ended less than `VEIC_PT2_HOLD_S`
+  (300 s) ago — its events come in pieces with gaps of up to ~5 min. Shown at one frame per second
+  (`/api/canteiro2_pt/latest.jpg`), also intercalated.
+- **One picture, three places** — the rotation runs here (`veic_loop`, 4 Hz) and draws the card
+  (440×376 at x=376, y=334 of the 1920×720 band, `VEIC_GEO`): the PNG carries the slide of its
+  minute; `/live` lays `/veic/card.jpg` over the PNG (`/veic.json` every second: geometry, current
+  key, items, the filmstrip's keys) and a click on the photo or a thumbnail opens that vehicle big
+  (`/veic/foto/<key>.jpg`, up to 1600 px; the PT2 refreshes every second while open); the TV gets the
+  same picture as raw I420 (`/veic/tv.json` → `{x, y, w, h, key}`, `/veic/tv/<key>.yuv`), burned in by
+  canteiro-mosaico.
+- The owner of a `V-NNN` never comes here (decision 0011): type, colour, id, times.
+- `VEIC=0` = no card (the column goes back to VENCIMENTOS alone). Test a past instant without the
+  service: `VEIC_AGORA=2026-11-30T11:38` (a fake clock: nothing after it) + `PAINEL_HOJE=2026-11-30`
+  in a throw-away container with `/var/lib/canteiro-alertas:/alertas:ro`, `--once out.png`.
+
 ## Consumers
 
 - **`canteiro-mosaico`** (bnu Frigate LXC 105,
@@ -74,6 +107,8 @@ The composer polls `/det/tv.json` every 15 s. Look at one loop:
   `/painel/zonas.json` (fetched with each PNG) lists the rectangles of the current picture, in
   the PNG's own pixels, with the title, the full guidance and the Observações text. The TV has
   no hover: there the guidance line is all there is.
+  Since 2026-11-30 the VEÍCULOS NA OBRA card is laid over its place every slide and opens a
+  vehicle big on click (above).
 
 ## Deploy / test
 

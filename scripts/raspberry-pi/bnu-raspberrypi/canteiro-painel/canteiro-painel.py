@@ -14,6 +14,8 @@ missing half: a 1920x540 PNG with five blocks, redrawn every minute —
                       title FALLING DUE with no payment scheduled: PAGAR / NÃO PAGAR / A CONFERIR
                       and what it is about, up to 3 lines (the "[pagar: …]" mark in Observações)
   ENTREGAS            deliveries of the last Diário de Obra (Drive Diario/<date>/diario.json)
+  VEÍCULOS NA OBRA    the day's unique vehicles (cars, pickups, vans, trucks), one photo every 5 s,
+                      under VENCIMENTOS (30/11/2026) - see the section of the same name
   PLANO DA SEMANA     the week's planned activities (sheet PlanejadoRealizado; with the Diário's
                       status marks when the last Diário is of the same week)
 
@@ -959,6 +961,10 @@ def render() -> Image.Image:
     if ei_on:
         boxes["plano"] = (x4, top, W - pad, bot - EI_H - gap)
         boxes["ei"] = (x4, bot - EI_H, W - pad, bot)
+    # VEÍCULOS NA OBRA (30/11/2026): the foot of the VENCIMENTOS column; the card itself is a
+    # picture drawn by the rotation thread (veic_card) and pasted at the end
+    if VEIC_ON:
+        boxes["venc"] = (x2, top, x2 + w2, VEIC_GEO[1] - gap)
     for b in boxes.values():
         dr.rounded_rectangle(b, radius=10, fill=CARD, outline=LINE)
 
@@ -1091,6 +1097,13 @@ def render() -> Image.Image:
 
     # 2 — titles falling due
     d = CACHE["venc"]["data"]
+    # Next to VEÍCULOS NA OBRA the card is ~240 px tall: smaller type (pedido Eduardo 30/11/2026: at
+    # least three titles with their PAGAR / A CONFERIR line), and the "older open titles" count goes
+    # up to the title line instead of taking a line of its own.
+    cv = VEIC_ON
+    fb, fbs = (font(F_BODY, 20), font(F_BODY, 16)) if cv else (f_b, f_bs)
+    LN, LS, LSEC, LPLUS = (24, 22, 24, 22) if cv else (28, 29, 27, 26)
+    OL1, OLN, PILLH = (21, 19, 19) if cv else (27, 25, 22)
     # "7 d · sem agend. 30 d": the room beside the title does not hold two dates (28/11/2026)
     xa, y, xb, ye = head("venc", "VENCIMENTOS",
                          "sem agendamento · todos" if not VENC_AGENDADOS and not VENC_DIAS_ABERTO else
@@ -1098,10 +1111,11 @@ def render() -> Image.Image:
                          f"{VENC_DIAS} d · sem agend. todos" if not VENC_DIAS_ABERTO else
                          f"{VENC_DIAS} d · sem agend. {VENC_DIAS_ABERTO} d" if VENC_DIAS_ABERTO > VENC_DIAS else
                          f"até {WD_PT[(now + dt.timedelta(days=VENC_DIAS)).weekday()]} "
-                         f"{now + dt.timedelta(days=VENC_DIAS):%d/%m}", "venc")
+                         f"{now + dt.timedelta(days=VENC_DIAS):%d/%m}" if not (cv and d and d["antigos_n"]) else
+                         f"+{d['antigos_n']} antigos · R$ {brl(d['antigos_total'])}", "venc")
     if d:
         hoje = now.date()
-        if d["antigos_n"]:
+        if d["antigos_n"] and not cv:
             ye -= 30
             dr.text((xa, ye + 6), fit(dr, f"+ {d['antigos_n']} mais antigos sem baixa · R$ {brl(d['antigos_total'])}",
                                       f_bs, int(xb - xa)), font=f_bs, fill=DIM)
@@ -1109,7 +1123,7 @@ def render() -> Image.Image:
         prazo = lambda t: dia_util(dt.date.fromisoformat(t["venc"]))
         avencer = [t for t in d["titulos"] if prazo(t) >= hoje]
         vencidos = [t for t in d["titulos"] if prazo(t) < hoje][::-1]   # most recent first
-        f_pl = font(F_HEAD, 20)
+        f_pl = font(F_HEAD, 17 if cv else 20)
         PILL = {"sim": ("PAGAR", GREEN), "nao": ("NÃO PAGAR", RED), "": ("A CONFERIR", DIM)}
         maxl: dict[int, int] = {}      # id(title) -> guidance lines it may take (3, fewer when the card is full)
 
@@ -1123,8 +1137,8 @@ def render() -> Image.Image:
                 if H < 700 or not t.get("desc"):
                     return 0
                 if draw:
-                    dr.text((xa, y), fit(dr, t["desc"], f_bs, int(xb - xa)), font=f_bs, fill=DIM)
-                return 27
+                    dr.text((xa, y), fit(dr, t["desc"], fbs, int(xb - xa)), font=fbs, fill=DIM)
+                return OL1
             lab, col = PILL[t.get("pagar", "")]
             pw = int(dr.textlength(lab, font=f_pl)) + 14
             txt = t.get("desc") or ("" if t.get("pagar") else "ainda sem conferência do /atualiza")
@@ -1133,7 +1147,7 @@ def render() -> Image.Image:
             lines, cur, words = [], "", txt.split()
             for i, w in enumerate(words):
                 lim = int(xb - xa - pw - 8) if not lines else int(xb - xa)
-                if not cur or dr.textlength(cur + " " + w, font=f_bs) <= lim:
+                if not cur or dr.textlength(cur + " " + w, font=fbs) <= lim:
                     cur = (cur + " " + w).strip()
                     continue
                 if len(lines) == n - 1:
@@ -1141,38 +1155,38 @@ def render() -> Image.Image:
                     break
                 lines.append(cur)
                 cur = w
-            lines.append(fit(dr, cur, f_bs, int(xb - xa - pw - 8) if not lines else int(xb - xa)))
+            lines.append(fit(dr, cur, fbs, int(xb - xa - pw - 8) if not lines else int(xb - xa)))
             if draw:
                 if t.get("pagar"):
-                    dr.rounded_rectangle((xa, y + 2, xa + pw, y + 24), radius=5, fill=col)
+                    dr.rounded_rectangle((xa, y + 2, xa + pw, y + 2 + PILLH), radius=5, fill=col)
                     dr.text((xa + 7, y + 1), lab, font=f_pl, fill=CARD)
                 else:
-                    dr.rounded_rectangle((xa, y + 2, xa + pw, y + 24), radius=5, outline=col, width=2)
+                    dr.rounded_rectangle((xa, y + 2, xa + pw, y + 2 + PILLH), radius=5, outline=col, width=2)
                     dr.text((xa + 7, y + 1), lab, font=f_pl, fill=col)
-                dr.text((xa + pw + 8, y), lines[0], font=f_bs, fill=FG if t.get("pagar") else DIM)
+                dr.text((xa + pw + 8, y), lines[0], font=fbs, fill=FG if t.get("pagar") else DIM)
                 for i, ln in enumerate(lines[1:], 1):
-                    dr.text((xa, y + 25 * i), ln, font=f_bs, fill=FG)
-            return 27 + 25 * (len(lines) - 1) + 3
+                    dr.text((xa, y + OLN * i), ln, font=fbs, fill=FG)
+            return OL1 + OLN * (len(lines) - 1) + 3
 
         def linha(t: dict, late: bool) -> None:
             nonlocal y
             y0 = y
             dd = dt.date.fromisoformat(t["venc"])
             v = "R$ " + brl(t["valor"]) if t["valor"] else "valor a definir"
-            vw = dr.textlength(v, font=f_b)
-            dr.text((xb - vw, y), v, font=f_b, fill=FG)
-            dr.text((xa, y), fit(dr, t["quem"], f_b, int(xb - xa - vw - 14)), font=f_b, fill=FG)
-            y += 28
+            vw = dr.textlength(v, font=fb)
+            dr.text((xb - vw, y), v, font=fb, fill=FG)
+            dr.text((xa, y), fit(dr, t["quem"], fb, int(xb - xa - vw - 14)), font=fb, fill=FG)
+            y += LN
             if t["agendado"]:
                 st, c = "agendado" + (f" {t['agendado']}" if t["agendado"] != "sim" else ""), GREEN
             else:
                 st, c = "sem agendamento", (RED if late else AMBER)
-            sw = dr.textlength(st, font=f_bs)
-            dr.ellipse((xb - sw - 22, y + 6, xb - sw - 10, y + 18), fill=c)
-            dr.text((xb - sw, y), st, font=f_bs, fill=c)
+            sw = dr.textlength(st, font=fbs)
+            dr.ellipse((xb - sw - 20, y + 5, xb - sw - 10, y + 15) if cv else (xb - sw - 22, y + 6, xb - sw - 10, y + 18), fill=c)
+            dr.text((xb - sw, y), st, font=fbs, fill=c)
             quando = "hoje" if dd == hoje else f"{WD_PT[dd.weekday()]} {dd:%d/%m}"
-            dr.text((xa, y), fit(dr, f"{quando} · {t['o_que']}", f_bs, int(xb - xa - sw - 34)), font=f_bs, fill=DIM)
-            y += 29
+            dr.text((xa, y), fit(dr, f"{quando} · {t['o_que']}", fbs, int(xb - xa - sw - 34)), font=fbs, fill=DIM)
+            y += LS
             y += orient(t, late, True)
             # hover on /live: the whole note of the sheet (and the whole guidance, when it was cut)
             if t.get("obs") or t.get("desc"):
@@ -1195,8 +1209,8 @@ def render() -> Image.Image:
             for (_, lista, late), k in zip(secs, sel):
                 if not lista and late:
                     continue
-                itens = sum(57 + orient(lista[i], late, False) for i in k)
-                h += 27 + (itens + (26 if len(k) < len(lista) else 0) if lista else 30) + 4
+                itens = sum(LN + LS + orient(lista[i], late, False) for i in k)
+                h += LSEC + (itens + (LPLUS if len(k) < len(lista) else 0) if lista else 30) + 4
             return h
 
         # Before an open title falling due is left out, its guidance gives up lines - one at a
@@ -1223,16 +1237,16 @@ def render() -> Image.Image:
         for (titulo, lista, late), k in zip(secs, pick):
             if not lista and late:
                 continue
-            if y + 27 + 26 > ye:
+            if y + LSEC + LPLUS > ye:
                 break
             dr.text((xa, y), titulo, font=f_s, fill=RED if late else DIM)
             sem = sum(1 for t in lista if not t["agendado"])
             if sem and not late:           # the count that asks for action, on the section's line
                 tag = f"{sem} SEM AGENDAMENTO"
                 dr.text((xb - dr.textlength(tag, font=f_s), y), tag, font=f_s, fill=AMBER)
-            y += 27
+            y += LSEC
             if not lista:
-                dr.text((xa, y), "nenhum título nos próximos dias", font=f_bs, fill=DIM)
+                dr.text((xa, y), "nenhum título nos próximos dias", font=fbs, fill=DIM)
                 y += 30
             for i, t in enumerate(lista):
                 if i in k:
@@ -1244,8 +1258,8 @@ def render() -> Image.Image:
                 nota = (f" ({sa} sem agend.)" if sa and ag else
                         f" ({ag} agendado{'s' if ag > 1 else ''})" if ag else "")
                 dr.text((xa, y), fit(dr, f"+ {len(resto)}{nota} · R$ {brl(sum(x['valor'] for x in resto))}",
-                                     f_bs, int(xb - xa)), font=f_bs, fill=(RED if late else AMBER) if sa else DIM)
-                y += 26
+                                     fbs, int(xb - xa)), font=fbs, fill=(RED if late else AMBER) if sa else DIM)
+                y += LPLUS
             y += 4
         # The room the tall panel leaves (28/11/2026): the open titles OLDER than the window, one
         # line each, most recent first - until then only the count and the sum at the bottom.
@@ -1613,6 +1627,11 @@ def render() -> Image.Image:
             y += 25
     with LOCK:
         ZONAS[:] = zonas
+    if VEIC_ON:
+        with VEIC_LOCK:
+            card = VCARD["img"]
+        if card is not None:
+            im.paste(card, VEIC_GEO[:2])
     return im
 
 
@@ -2013,6 +2032,550 @@ def tv_loop_yuv(key: str) -> bytes | None:
         return blob
 
 
+# ------------------------------------------------------------------ VEÍCULOS NA OBRA
+# Pedido Eduardo 30/11/2026: a card under VENCIMENTOS with the day's UNIQUE vehicles - cars, SUVs,
+# pickups, vans and trucks - one photo at a time, VEIC_SLIDE_S (5 s) each, fed live: a vehicle
+# shows up in the rotation as soon as it is known.
+#   - cars/pickups/vans: canteiro-alertas' vehicle learning on the fixed lens (decision 0011;
+#     <VEIC_DIR>/veiculos/veiculos.jsonl + crops/<visit>.jpg) - one item per V-NNN of the day;
+#   - trucks: the day's rows of the `hoje` source (alerts 🚚 + Claudinho + the group's
+#     confirmation, already one row per truck), with the alert's photo (<VEIC_DIR>/caminhoes/).
+#   Nothing is decided here: "unique" is what canteiro-alertas and the hoje source already say.
+# Priority (pedido Eduardo 30/11/2026): a vehicle that ARRIVED less than VEIC_NOVO_S (10 min) ago
+# is highlighted (amber frame, "CHEGOU · há N min") and comes back every other slide; so does the
+# PT lens of the 2nd camera (the brita access behind the shed - in no lens of the mosaic) while
+# Frigate sees a vehicle there, for as long as it does (an event open, or one ended less than
+# VEIC_PT2_HOLD_S ago: its events come in pieces with gaps of up to ~5 min, 30/11/2026), shown
+# live at one frame per second.
+# The card is drawn HERE, as a picture (VEIC_GEO): the PNG carries the slide of its minute, /live
+# lays /veic/card.jpg over the PNG (and opens a big view on click), and the TV gets the same
+# picture as raw I420 (/veic/tv.json + /veic/tv/<key>.yuv), burned in by canteiro-mosaico.
+# Evidence, never state; the owner of a V-NNN never comes here (decision 0011).
+VEIC_ON = E("VEIC", "1") == "1" and H >= 700
+VEIC_H = int(E("VEIC_H", "376"))
+VEIC_GEO = (14 + 350 + 12, H - 10 - VEIC_H, 440, VEIC_H)        # x, y, w, h in the PNG (column 2, foot)
+VEIC_DIR = Path(E("VEIC_DIR", "/alertas"))                     # canteiro-alertas state, mounted read-only
+VEIC_S = int(E("VEIC_S", "20"))                                # re-read the day's vehicles
+VEIC_SLIDE_S = float(E("VEIC_SLIDE_S", "5"))
+VEIC_NOVO_S = int(E("VEIC_NOVO_S", "600"))
+VEIC_PT2 = E("VEIC_PT2", "canteiro2_pt")                       # "" = no live item
+VEIC_PT2_HOLD_S = int(E("VEIC_PT2_HOLD_S", "300"))
+VEIC_PT2_LABELS = {s.strip() for s in E("VEIC_PT2_LABELS", "car,truck,bus").split(",") if s.strip()}
+VEIC_AGORA = E("VEIC_AGORA")                                    # "YYYY-MM-DDTHH:MM[:SS]": a fake clock (tests)
+VEIC_LOCK = threading.Lock()
+VEIC = {"itens": [], "ts": 0.0, "erro": None, "pt2": None, "pt2_erro": None}
+VCARD = {"key": "", "img": None, "jpg": b"", "yuv": b"", "seq": 0}
+_VCACHE: dict[str, object] = {}     # photo / thumbnail / Frigate box caches, by key
+_VJSONL: dict[str, tuple] = {}      # path -> (mtime, size, rows)
+
+TIPO_V = {"van_passageiros": ("Van", "f"), "van_carga": ("Van de carga", "f"), "picape_dupla": ("Picape cabine dupla", "f"),
+          "picape_simples": ("Picape", "f"), "suv": ("SUV", "m"), "seda": ("Sedã", "m"), "hatch": ("Carro", "m"),
+          "utilitario": ("Utilitário", "m"), "outro": ("Veículo", "m")}
+COR_V = {"branco": ("branco", "branca"), "prata": ("prata", "prata"), "cinza": ("cinza", "cinza"), "preto": ("preto", "preta"),
+         "vermelho": ("vermelho", "vermelha"), "azul": ("azul", "azul"), "verde": ("verde", "verde"), "bege": ("bege", "bege"),
+         "marrom": ("marrom", "marrom"), "amarelo": ("amarelo", "amarela"), "laranja": ("laranja", "laranja")}
+
+
+def veic_agora() -> float:
+    if VEIC_AGORA:
+        return dt.datetime.fromisoformat(VEIC_AGORA).replace(tzinfo=TZ).timestamp() + (time.time() - _T_START)
+    return time.time()
+
+
+_T_START = time.time()
+
+
+def _jsonl(path: Path) -> list[dict]:
+    """The file's rows, re-parsed only when it changed (veiculos.jsonl is ~1 MB)."""
+    st = path.stat()
+    old = _VJSONL.get(str(path))
+    if old and old[0] == st.st_mtime and old[1] == st.st_size:
+        return old[2]
+    rows = []
+    with path.open(encoding="utf-8") as f:
+        for ln in f:
+            try:
+                rows.append(json.loads(ln))
+            except ValueError:
+                continue
+    _VJSONL[str(path)] = (st.st_mtime, st.st_size, rows)
+    return rows
+
+
+def _top(d: dict) -> str:
+    return max(d, key=d.get) if d else ""
+
+
+def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
+    """One item per vehicle the fixed lens learned today (V-NNN), first arrival first."""
+    rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
+    antes: dict[str, float] = {}       # V-NNN -> last visit before today
+    hoje: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("tipo") == "fim" or not r.get("veiculo") or "inicio" not in r:
+            continue
+        if r["inicio"] < t0:
+            antes[r["veiculo"]] = max(antes.get(r["veiculo"], 0), r["inicio"])
+        elif r["inicio"] < t1:
+            hoje.setdefault(r["veiculo"], []).append(r)
+    out = []
+    for vid, vs in hoje.items():
+        vs.sort(key=lambda r: r["inicio"])
+        soma: dict[str, dict[str, float]] = {"tipo": {}, "cor": {}}
+        for r in vs:
+            for k in soma:
+                for c, p in ((r.get("desc") or {}).get(k) or {}).items():
+                    soma[k][c] = soma[k].get(c, 0) + p
+        tipo = _top(soma["tipo"])
+        if tipo == "moto":
+            continue
+        nome, gen = TIPO_V.get(tipo, ("Veículo", "m"))
+        cor = COR_V.get(_top(soma["cor"]))
+        desc = f"{nome} {cor[1 if gen == 'f' else 0]}" if cor else nome
+        chegadas, fora = [vs[0]["inicio"]], False
+        for r in vs[1:]:
+            if fora and r.get("direcao") != "saindo":
+                chegadas.append(r["inicio"])
+            fora = r.get("direcao") == "saindo"
+        fora = vs[-1].get("direcao") == "saindo"
+        hm = [dt.datetime.fromtimestamp(r["inicio"], TZ).strftime("%H:%M") for r in vs]
+        hora = f"{hm[0]} – {hm[-1]}" if fora and len(vs) > 1 else hm[0]
+        if vs[0].get("novo"):
+            l2 = [("1ª vez no canteiro", AMBER)]
+        elif vid in antes:
+            l2 = [(f"já veio em {dt.datetime.fromtimestamp(antes[vid], TZ):%d/%m}", DIM)]
+        else:
+            l2 = []
+        if fora:
+            l2.append((f"saiu {hm[-1]}", DIM))
+        elif len(set(hm)) > 1:
+            vistos = sorted(set(hm))
+            l2.append(("vista " + (" e ".join(vistos) if len(vistos) <= 3 else f"{vistos[0]} a {vistos[-1]}"), DIM))
+        foto = next((VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg" for r in vs
+                     if (VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg").exists()), None)
+        out.append({"key": "v-" + vid, "tipo": "carro", "inicio": vs[0]["inicio"], "chegada": chegadas[-1],
+                    "voltou": len(chegadas) > 1, "hora": hora, "l1": f"{desc} · {vid}", "l2": l2,
+                    "foto": str(foto) if foto else None, "foto_ts": vs[0]["inicio"]})
+    return out
+
+
+def _alertas_do_dia(t0: float, t1: float) -> dict[str, dict]:
+    """HH:MM of each truck message sent to the group today -> its canteiro-alertas line."""
+    out = {}
+    p = VEIC_DIR / "alertas.jsonl"
+    if not p.exists():
+        return out
+    for r in _jsonl(p):
+        if not (t0 <= (r.get("inicio") or 0) < t1) or not r.get("mensagens"):
+            continue
+        for m in r["mensagens"]:
+            txt = m.get("texto", "") if isinstance(m, dict) else str(m)
+            if (not isinstance(m, dict) or m.get("destino") == "grupo") and txt.startswith(("\U0001F69A", "\U0001F6A7")):
+                h = re.search(r"—\s*(\d{1,2}:\d{2})", txt)
+                if h:
+                    out.setdefault(h.group(1).zfill(5), r)
+    return out
+
+
+def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
+    hj = CACHE.get("hoje", {}).get("data")
+    if not hj or hj.get("dia") != dia.isoformat():
+        return []
+    al = _alertas_do_dia(t0, t1)
+    out = []
+    agora = veic_agora()
+    for t in hj["caminhoes"]:
+        ch = t["chegou"].zfill(5)
+        if VEIC_AGORA:                                 # a fake clock (tests): nothing after it
+            hm_ag = dt.datetime.fromtimestamp(agora, TZ).strftime("%H:%M")
+            if ch > hm_ag:
+                continue
+            t = dict(t)
+            if t.get("saiu") and t["saiu"].zfill(5) > hm_ag:
+                t["saiu"] = None
+            if t.get("confirmado") and str(t["confirmado"].get("em", "")).zfill(5) > hm_ag:
+                t["confirmado"] = None
+        a = al.get(ch)
+        s = al.get((t.get("saiu") or "").zfill(5)) if t.get("saiu") else None
+        hh, mm = (int(x) for x in ch.split(":"))
+        chegada = a["inicio"] if a else dt.datetime.combine(dia, dt.time(hh, mm), TZ).timestamp()
+        veic = (t.get("veiculo") or "").strip()
+        emp = t.get("empresa") or ""
+        l1 = "Caminhão" + (f" {veic}" if veic and veic != "caminhão" else "") + (f" · {emp}" if emp else "")
+        cf, con, oq = t.get("confirmado"), t.get("con") or "", t.get("o_que") or ""
+        if t.get("saiu") and not t.get("so_saida"):
+            hora = f"{ch} – {t['saiu']}"
+        else:
+            hora = t.get("saiu") or ch
+        if cf:
+            l2 = [("✓ " + (f"saiu {t['saiu']}" if t.get("saiu") else f"confirmado · {cf['por']} {cf['em']}"), GREEN)]
+            l2 += [(x, GREEN) for x in (con, oq) if x]
+        elif t.get("conf", 0) >= HOJE_CONF:
+            l2 = [(f"provável {t['conf']} % · {t.get('tipo') or ''}".rstrip(" ·"), DIM)] + [(x, DIM) for x in (con, oq) if x]
+        elif t.get("conf"):
+            l2 = [(f"palpite {t['conf']} % · {t.get('tipo') or ''}".rstrip(" ·"), AMBER),
+                  (emp or "fornecedor não identificado", AMBER)]
+        else:
+            l2 = [("aguardando o Claudinho…", AMBER)]
+        if t.get("saiu") and not cf:
+            l2.append((f"saiu {t['saiu']}", DIM))
+        ev = (s if (t.get("saiu") and s) else a) or a
+        foto = None
+        if ev:
+            for nome in (f"{ev['id']}.jpg", f"saida-{ev['id']}.jpg"):
+                if (VEIC_DIR / "caminhoes" / nome).exists():
+                    foto = str(VEIC_DIR / "caminhoes" / nome)
+                    break
+        out.append({"key": "c-" + ch.replace(":", ""), "tipo": "caminhao", "inicio": chegada,
+                    "chegada": chegada if not t.get("so_saida") else 0, "voltou": False, "hora": hora,
+                    "l1": l1, "l2": l2, "foto": foto, "evento": ev["id"] if ev else None,
+                    "camera": ev.get("camera") if ev else None,
+                    # the alert photo is the frame of its first quadro ("perto"): inicio + t
+                    "foto_ts": ev["inicio"] + float(((ev.get("quadros") or [{}])[0] or {}).get("t") or 0) if ev else chegada})
+    return out
+
+
+def veic_refresh() -> None:
+    agora = veic_agora()
+    dia = dt.datetime.fromtimestamp(agora, TZ).date()
+    t0 = dt.datetime.combine(dia, dt.time(), TZ).timestamp()
+    t1 = min(agora, t0 + 86400)
+    itens, erros = [], []
+    for fn in (_carros, _caminhoes_veic):
+        try:
+            itens += fn(dia, t0, t1)
+        except Exception as ex:  # noqa: BLE001 — one source failing leaves the other
+            erros.append(f"{fn.__name__}: {ex.__class__.__name__}: {ex}"[:160])
+    itens.sort(key=lambda i: i["inicio"])
+    if VEIC.get("dia") != dia:                      # a new day: yesterday's pictures go
+        _VCACHE.clear()
+        VEIC["dia"] = dia
+    with VEIC_LOCK:
+        VEIC["itens"], VEIC["ts"], VEIC["erro"] = itens, time.time(), "; ".join(erros) or None
+
+
+def pt2_refresh() -> None:
+    """Is there a vehicle under the PT lens of the 2nd camera? An event of a vehicle open now, or
+    one that ended less than VEIC_PT2_HOLD_S ago (they come in pieces)."""
+    if not VEIC_PT2:
+        return
+    agora = veic_agora()
+    q = urllib.parse.urlencode({"cameras": VEIC_PT2, "labels": ",".join(sorted(VEIC_PT2_LABELS)), "limit": 50,
+                                "after": int(agora - VEIC_PT2_HOLD_S - 3600), "before": int(agora) + 1})
+    evs = json.loads(_frigate(f"/api/events?{q}"))
+    vivos = [e for e in evs if e.get("label") in VEIC_PT2_LABELS and e["start_time"] <= agora
+             and (e.get("end_time") is None or e["end_time"] > agora - VEIC_PT2_HOLD_S)]
+    pt2 = None
+    if vivos:
+        ini = min(e["start_time"] for e in vivos)
+        for e in sorted(evs, key=lambda e: -e["start_time"]):     # the whole run, back through short gaps
+            if e.get("label") in VEIC_PT2_LABELS and e["start_time"] < ini and (e.get("end_time") or ini) > ini - VEIC_PT2_HOLD_S:
+                ini = e["start_time"]
+        pt2 = {"desde": ini, "label": vivos[0].get("label")}
+    with VEIC_LOCK:
+        VEIC["pt2"], VEIC["pt2_erro"] = pt2, None
+
+
+def _cover(im: Image.Image, w: int, h: int, cx: float = 0.5, cy: float = 0.5) -> Image.Image:
+    r = max(w / im.width, h / im.height)
+    im = im.resize((max(w, round(im.width * r)), max(h, round(im.height * r))), Image.LANCZOS)
+    x = int(min(max(0, im.width * cx - w / 2), im.width - w))
+    y = int(min(max(0, im.height * cy - h / 2), im.height - h))
+    return im.crop((x, y, x + w, y + h))
+
+
+def _foto_crua(it: dict) -> Image.Image | None:
+    """The item's picture, cropped around the vehicle when it is a whole frame (truck alerts)."""
+    k = "raw-" + it["key"] + (it.get("foto") or "")
+    if k in _VCACHE:
+        return _VCACHE[k]
+    im = None
+    try:
+        if it.get("foto"):
+            im = Image.open(it["foto"]).convert("RGB")
+        elif it.get("evento"):
+            im = Image.open(io.BytesIO(_frigate(f"/api/events/{it['evento']}/snapshot.jpg?crop=0"))).convert("RGB")
+    except Exception:  # noqa: BLE001
+        im = None
+    if im is not None and it["tipo"] == "caminhao" and it.get("evento") and im.width >= 1280:
+        try:                                          # whole 2304x1296 frame: zoom to the truck
+            ev = json.loads(_frigate(f"/api/events/{it['evento']}"))
+            dd = ev.get("data") or {}
+            bx = dd.get("box")
+            # data.box is where the tracked object ENDED (30/11/2026: a van parked there later);
+            # where the truck was in the photo is the point of the path nearest the photo's time
+            # (path points are the bottom centre of the box)
+            pts = [p for p in dd.get("path_data") or [] if isinstance(p, list) and len(p) == 2]
+            if bx:
+                bw = min(1.0, max(bx[2] * 1.8, 0.42))
+                cw, ch = bw * im.width, bw * im.width / 2
+                if pts:
+                    (px, py), _ = min(pts, key=lambda p: abs(p[1] - (it.get("foto_ts") or 0)))
+                    cx, cy = px * im.width, (py - bx[3] / 2) * im.height
+                else:
+                    cx, cy = (bx[0] + bx[2] / 2) * im.width, (bx[1] + bx[3] / 2) * im.height
+                x0 = min(max(0, cx - cw / 2), im.width - cw)
+                y0 = min(max(0, cy - ch / 2), im.height - ch)
+                im = im.crop((int(x0), int(y0), int(x0 + cw), int(y0 + ch)))
+        except Exception:  # noqa: BLE001 — no box: the whole frame
+            pass
+    if im is not None:
+        _VCACHE[k] = im
+    return im
+
+
+def _pt2_quadro() -> Image.Image | None:
+    """The PT lens of the 2nd camera now (Frigate's latest frame; at VEIC_AGORA, the recording)."""
+    try:
+        if VEIC_AGORA:
+            b = _frigate(f"/api/{VEIC_PT2}/recordings/{veic_agora():.0f}/snapshot.jpg", timeout=20)
+        else:
+            b = _frigate(f"/api/{VEIC_PT2}/latest.jpg?height=720", timeout=5)
+        im = Image.open(io.BytesIO(b)).convert("RGB")
+    except Exception:  # noqa: BLE001
+        return None
+    if abs(im.width / im.height - 4 / 3) < 0.05:     # the 640x480 detect stream squeezes a 16:9 lens
+        im = im.resize((im.width, im.width * 9 // 16), Image.BILINEAR)
+    return im
+
+
+# ---- rotation: the same order for the PNG, /live and the TV
+ROT = {"cur": None, "t0": 0.0, "lastP": False, "ni": 0, "pi": 0, "live_t": 0.0, "live_img": None, "sig": None}
+
+
+def _novo(it: dict, agora: float) -> bool:
+    return bool(it.get("chegada")) and 0 <= agora - it["chegada"] < VEIC_NOVO_S
+
+
+def _live_item(pt2: dict) -> dict:
+    return {"key": "pt2", "tipo": "live", "hora": "", "l1": "Acesso atrás do barracão · veículo na PT2",
+            "l2": [(f"ao vivo · desde {dt.datetime.fromtimestamp(pt2['desde'], TZ):%H:%M}", RED)], "foto": None}
+
+
+def rot_step() -> None:
+    agora = veic_agora()
+    with VEIC_LOCK:
+        itens, pt2 = list(VEIC["itens"]), VEIC["pt2"]
+    live = _live_item(pt2) if pt2 else None
+    P = [i for i in itens if _novo(i, agora)] + ([live] if live else [])
+    A = [i for i in itens if i not in P]
+    cur, mono_now = ROT["cur"], time.monotonic()
+    keys = {i["key"] for i in itens} | ({"pt2"} if live else set())
+    if cur is None or cur["key"] not in keys or mono_now - ROT["t0"] >= VEIC_SLIDE_S:
+        if P and (not ROT["lastP"] or not A):
+            cur, ROT["lastP"] = P[ROT["pi"] % len(P)], True
+            ROT["pi"] += 1
+        elif A:
+            cur, ROT["lastP"] = A[ROT["ni"] % len(A)], False
+            ROT["ni"] += 1
+        else:
+            cur = None
+        ROT["cur"], ROT["t0"] = cur, mono_now
+    else:
+        cur = next((i for i in itens + ([live] if live else []) if i["key"] == cur["key"]), cur)
+        ROT["cur"] = cur
+    # the live frame: every second while it is on screen; every 30 s otherwise (its thumbnail)
+    if live and mono_now - ROT["live_t"] >= (1.0 if cur and cur["tipo"] == "live" else 30.0):
+        ROT["live_t"] = mono_now
+        q = _pt2_quadro()
+        if q is not None:
+            ROT["live_img"] = q
+    novos = sum(1 for i in itens if _novo(i, agora))
+    badge = (int((agora - cur["chegada"]) // 60) if cur and _novo(cur, agora) else None)
+    sig = (cur and cur["key"], cur and cur["hora"], cur and str(cur["l2"]), len(itens), novos, bool(live), badge,
+           ROT["live_t"] if cur and cur["tipo"] == "live" else 0)
+    if sig == ROT["sig"] and VCARD["img"] is not None:
+        return
+    ROT["sig"] = sig
+    img, tira = veic_card(itens, live, cur, agora)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=88)
+    y, cb, cr = img.convert("YCbCr").split()
+    w2, h2 = img.width // 2, img.height // 2
+    yuv = (y.point(_Y_LUT).tobytes() + cb.resize((w2, h2), Image.BOX).point(_C_LUT).tobytes()
+           + cr.resize((w2, h2), Image.BOX).point(_C_LUT).tobytes())
+    with VEIC_LOCK:
+        VCARD["seq"] += 1
+        VCARD.update(key=f"{(cur or {}).get('key', 'vazio')}.{VCARD['seq']}", img=img, jpg=buf.getvalue(), yuv=yuv,
+                     cur=cur and cur["key"], lista=tira)
+
+
+def veic_loop() -> None:
+    nxt = {"veic": 0.0, "pt2": 0.0}
+    while True:
+        t = time.time()
+        for k, fn, every in (("veic", veic_refresh, VEIC_S), ("pt2", pt2_refresh, 3)):
+            if t >= nxt[k]:
+                nxt[k] = t + every
+                try:
+                    fn()
+                except Exception as ex:  # noqa: BLE001 — the last list stays
+                    with VEIC_LOCK:
+                        VEIC["erro" if k == "veic" else "pt2_erro"] = f"{ex.__class__.__name__}: {ex}"[:160]
+        try:
+            rot_step()
+        except Exception as ex:  # noqa: BLE001
+            log(f"veic: {ex.__class__.__name__}: {ex}")
+            time.sleep(2)
+        time.sleep(0.25)
+
+
+def _thumb(it: dict, live_img: Image.Image | None) -> Image.Image | None:
+    if it["tipo"] == "live":
+        return _cover(live_img, 52, 28) if live_img is not None else None
+    k = "th-" + it["key"] + (it.get("foto") or "")
+    if k not in _VCACHE:
+        im = _foto_crua(it)
+        if im is None:
+            return None
+        _VCACHE[k] = _cover(im, 52, 28)
+    return _VCACHE[k]
+
+
+TH_X0, TH_Y0, TH_W, TH_H, TH_GAP = 16, 326, 56, 32, 6       # filmstrip, in card pixels (also /live's click map)
+FOTO_BOX = (16, 58, 424, 262)                                # photo, in card pixels
+
+
+def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: float) -> tuple[Image.Image, list[str]]:
+    """The card (VEIC_GEO size) and the keys of the filmstrip, left to right (/live's click map)."""
+    _, _, w, h = VEIC_GEO
+    img = Image.new("RGB", (w, h), BG)
+    dr = ImageDraw.Draw(img)
+    novos = [i for i in itens if _novo(i, agora)]
+    dr.rounded_rectangle((0, 0, w - 1, h - 1), radius=10, fill=CARD, outline=AMBER if novos else LINE, width=2 if novos else 1)
+    f_t, f_s = font(F_HEAD, 30), font(F_SEMI, 22)
+    dr.text((16, 8), "VEÍCULOS NA OBRA", font=f_t, fill=AMBER)
+    # right of the title: [amber dot N] [red dot PT2] "N hoje" - short, so it never runs into it
+    partes = ([("dot", AMBER), (str(len(novos)), AMBER)] if novos else []) + ([("dot", RED), ("PT2", RED)] if live else []) \
+        + [(f"{len(itens)} hoje", DIM)]
+    larg = sum(12 if p == "dot" else dr.textlength(p, font=f_s) + 8 for p, _ in partes)
+    x = w - 16 - larg
+    for p, c in partes:
+        if p == "dot":
+            dr.ellipse((x, 24, x + 9, 33), fill=c)
+            x += 12
+        else:
+            dr.text((x, 16), p, font=f_s, fill=c)
+            x += dr.textlength(p, font=f_s) + 8
+    dr.line((16, 50, w - 16, 50), fill=LINE, width=2)
+    fx0, fy0, fx1, fy1 = FOTO_BOX
+    fw, fh = fx1 - fx0, fy1 - fy0
+    if cur is None:
+        dr.rounded_rectangle(FOTO_BOX, radius=6, fill=(18, 22, 28))
+        msg = "nenhum veículo hoje"
+        f_m = font(F_BODY, 24)
+        dr.text((fx0 + (fw - dr.textlength(msg, font=f_m)) / 2, fy0 + fh / 2 - 14), msg, font=f_m, fill=DIM)
+        return img, []
+    src = ROT["live_img"] if cur["tipo"] == "live" else _foto_crua(cur)
+    if src is not None:
+        k = "card-" + cur["key"] + (cur.get("foto") or "")
+        if cur["tipo"] == "live":
+            ph = _cover(src, fw, fh)
+        else:
+            if k not in _VCACHE:
+                _VCACHE[k] = _cover(src, fw, fh, 0.5, 0.45)
+            ph = _VCACHE[k]
+        img.paste(ph, (fx0, fy0))
+    else:
+        dr.rectangle(FOTO_BOX, fill=(18, 22, 28))
+        msg, f_m = ("sem imagem da PT2" if cur["tipo"] == "live" else "sem foto"), font(F_BODY, 22)
+        dr.text((fx0 + (fw - dr.textlength(msg, font=f_m)) / 2, fy0 + fh / 2 - 14), msg, font=f_m, fill=DIM)
+    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
+    f_p, f_b = font(F_SEMI, 22), font(F_HEAD, 20)
+    novo = _novo(cur, agora)
+    ring = AMBER if novo else RED if cur["tipo"] == "live" else None
+    if ring:
+        od.rectangle((fx0, fy0, fx1 - 1, fy1 - 1), outline=ring + (255,), width=4)
+    hora = cur["hora"] if cur["tipo"] != "live" else dt.datetime.fromtimestamp(agora, TZ).strftime("%H:%M:%S")
+    tw = od.textlength(hora, font=f_p)
+    od.rounded_rectangle((fx0 + 8, fy1 - 38, fx0 + 22 + tw, fy1 - 10), radius=5, fill=(0, 0, 0, 175))
+    od.text((fx0 + 15, fy1 - 37), hora, font=f_p, fill=FG + (255,))
+    cnt = "PT2" if cur["tipo"] == "live" else f"{itens.index(cur) + 1}/{len(itens)}" if cur in itens else ""
+    if cnt:
+        cw = od.textlength(cnt, font=f_p)
+        od.rounded_rectangle((fx1 - 22 - cw, fy0 + 8, fx1 - 8, fy0 + 36), radius=5, fill=(0, 0, 0, 175))
+        od.text((fx1 - 15 - cw, fy0 + 9), cnt, font=f_p, fill=DIM + (255,))
+    if novo or cur["tipo"] == "live":
+        if novo:
+            txt = f"{'VOLTOU' if cur.get('voltou') else 'CHEGOU'} · HÁ {max(1, int((agora - cur['chegada']) // 60))} MIN"
+            bg, fg, dot = AMBER, (58, 38, 0), 0
+        else:
+            txt, bg, fg, dot = "AO VIVO · PT2", RED, (255, 255, 255), 16
+        bw = od.textlength(txt, font=f_b)
+        od.rounded_rectangle((fx0 + 8, fy0 + 8, fx0 + 22 + dot + bw, fy0 + 36), radius=5, fill=bg + (255,))
+        if dot:
+            od.ellipse((fx0 + 15, fy0 + 17, fx0 + 25, fy0 + 27), fill=(255, 255, 255, 255))
+        od.text((fx0 + 15 + dot, fy0 + 9), txt, font=f_b, fill=fg + (255,))
+    img = Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+    dr = ImageDraw.Draw(img)
+    f_1, f_2 = font(F_BODY, 23), font(F_BODY, 18)
+    dr.text((16, 266), fit(dr, cur["l1"], f_1, w - 32), font=f_1, fill=FG)
+    x, y2, lim = 16, 296, w - 16
+    for i, (txt, c) in enumerate(cur["l2"]):          # the second line: coloured pieces, cut at the edge
+        sep = " · " if i else ""
+        if x + dr.textlength(sep + txt, font=f_2) > lim:
+            dr.text((x, y2), fit(dr, sep + txt, f_2, int(lim - x)), font=f_2, fill=c)
+            break
+        dr.text((x, y2), sep + txt, font=f_2, fill=c)
+        x += dr.textlength(sep + txt, font=f_2)
+    tira = ([live] if live else []) + itens
+    n = (w - 2 * TH_X0 + TH_GAP) // (TH_W + TH_GAP)
+    if len(tira) > n:                                  # the current one stays in view
+        i = tira.index(cur) if cur in tira else 0
+        a = min(max(0, i - n // 2), len(tira) - n)
+        tira = tira[a:a + n]
+    for k, it in enumerate(tira):
+        x0 = TH_X0 + k * (TH_W + TH_GAP)
+        borda = RED if it["tipo"] == "live" else AMBER if _novo(it, agora) else FG if it is cur else None
+        th = _thumb(it, ROT["live_img"])
+        if th is not None:
+            if borda is None and it is not cur:
+                th = Image.blend(th, Image.new("RGB", th.size, CARD), 0.45)
+            img.paste(th, (x0 + 2, TH_Y0 + 2))
+        else:
+            dr.rectangle((x0 + 2, TH_Y0 + 2, x0 + TH_W - 3, TH_Y0 + TH_H - 3), fill=(18, 22, 28))
+        if borda:
+            dr.rectangle((x0, TH_Y0, x0 + TH_W - 1, TH_Y0 + TH_H - 1), outline=borda, width=2)
+    return img, [it["key"] for it in tira]
+
+
+def veic_foto_grande(key: str) -> bytes | None:
+    """/veic/foto/<key>.jpg for /live's big view: the item's picture up to 1600 px wide."""
+    if key == "pt2":
+        im = _pt2_quadro() if VEIC_PT2 else None
+    else:
+        with VEIC_LOCK:
+            it = next((i for i in VEIC["itens"] if i["key"] == key), None)
+        im = None
+        if it:
+            try:
+                im = Image.open(it["foto"]).convert("RGB") if it.get("foto") else _foto_crua(it)
+            except Exception:  # noqa: BLE001
+                im = _foto_crua(it)
+    if im is None:
+        return None
+    im = im.copy()
+    im.thumbnail((1600, 1600))
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=85)
+    return b.getvalue()
+
+
+def veic_json() -> dict:
+    agora = veic_agora()
+    with VEIC_LOCK:
+        itens, pt2 = list(VEIC["itens"]), VEIC["pt2"]
+        snap = {"ts": VEIC["ts"], "erro": VEIC["erro"], "pt2_erro": VEIC["pt2_erro"], "key": VCARD["key"],
+                "cur": VCARD.get("cur"), "tira": VCARD.get("lista", [])}
+    x, y, w, h = VEIC_GEO
+    n = (w - 2 * TH_X0 + TH_GAP) // (TH_W + TH_GAP)
+    snap.update(x=x, y=y, w=w, h=h, pw=W, ph=H, foto=list(FOTO_BOX), tira_box=[TH_X0, TH_Y0, TH_W, TH_H, TH_GAP, n], pt2=pt2,
+                itens=[{"key": i["key"], "tipo": i["tipo"], "hora": i["hora"], "l1": i["l1"],
+                        "l2": " · ".join(t for t, _ in i["l2"]), "novo": _novo(i, agora)} for i in itens])
+    return snap
+
+
 # ------------------------------------------------------------------ serve
 LOCK = threading.Lock()
 LAST = {"png": b"", "ts": 0.0}
@@ -2049,6 +2612,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif "/det/" in path:
             self._det(path.rsplit("/det/", 1)[1])
             return
+        elif VEIC_ON and path.endswith("/veic.json"):
+            body, ctype = json.dumps(veic_json(), ensure_ascii=False).encode(), "application/json; charset=utf-8"
+        elif VEIC_ON and path.endswith("/veic/card.jpg"):
+            with VEIC_LOCK:
+                body = VCARD["jpg"]
+            ctype = "image/jpeg"
+        elif VEIC_ON and path.endswith("/veic/tv.json"):
+            # canteiro-mosaico (TV): the card as raw I420, burned in at x, y - it checks the geometry
+            with VEIC_LOCK:
+                k = VCARD["key"]
+            x, y, w, h = VEIC_GEO
+            body = json.dumps({"x": x, "y": y, "w": w, "h": h, "key": k}).encode()
+            ctype = "application/json"
+        elif VEIC_ON and "/veic/tv/" in path:
+            with VEIC_LOCK:
+                k, body = VCARD["key"], VCARD["yuv"]
+            if path.rsplit("/", 1)[1] != k + ".yuv":
+                body = b""                          # an older key: the composer asks tv.json again
+            ctype = "application/octet-stream"
+        elif VEIC_ON and "/veic/foto/" in path:
+            body, ctype = veic_foto_grande(urllib.parse.unquote(path.rsplit("/", 1)[1]).removesuffix(".jpg")) or b"", "image/jpeg"
         else:
             self.send_error(404)
             return
@@ -2161,6 +2745,13 @@ def main() -> int:
     if "--once" in sys.argv:          # render one PNG to the path given and exit (test)
         for k in TTL:
             TTL[k] = 0
+        if VEIC_ON:
+            refresh()
+            for fn in (veic_refresh, pt2_refresh, rot_step):
+                try:
+                    fn()
+                except Exception as ex:  # noqa: BLE001
+                    log(f"veic: {fn.__name__}: {ex.__class__.__name__}: {ex}")
         tick()
         out = Path(sys.argv[sys.argv.index("--once") + 1])
         out.write_bytes(LAST["png"])
@@ -2172,6 +2763,8 @@ def main() -> int:
     srv = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=det_loop, daemon=True).start()
+    if VEIC_ON:
+        threading.Thread(target=veic_loop, daemon=True).start()
     if "ups" in SOURCES:
         threading.Thread(target=link_loop, daemon=True).start()
     log(f"canteiro-painel on :{PORT}, clients {sorted(ALLOW)}")

@@ -432,6 +432,22 @@ canteiro-vigia videos, `canteiro-clipe` and the watchdog frame, which stay clean
 - Rehearsed off the LXC first (software mode, the graph from `Encoder.cmd()` on a raw file) —
   never run a second composer in this LXC.
 
+## canteiro-mosaico: VEÍCULOS NA OBRA card on the TV (2026-11-30)
+
+Pedido Eduardo 30/11/2026: the panel's VEÍCULOS NA OBRA card changes every 5 s (the PT2 live
+view every second), faster than the 30 s the PNG is fetched. `canteiro-painel` draws the card and
+serves it as one raw I420 picture 440×376 (`/veic/tv.json` = `{x, y, w, h, key}`,
+`/veic/tv/<key>.yuv`).
+
+- `canteiro-mosaico.py`, class `Card`: a poll thread (1 s) fetches each new key into a fifth
+  block of the raw frame, 376 rows (the picture at its left); the encoder crops it and
+  `overlay`s it on the panel at (376, 334) before the panel is stacked — **`mosaico-tv` only**.
+- Geometry checked against `/veic/tv.json` (`VEIC_X/Y/W/H`); a mismatch, the panel away for 30 s
+  (`VEIC_STALE_S`) or `VEIC_URL=""` = the block holds the PNG's own card region: the picture as
+  before. Only with the 1920×720 band (three lenses).
+- Cost: +376 rows of 1280 in the pipe (~11 MB/s more at 15 fps on ~73).
+- Journal: `veiculos: <error>` / `veiculos: back`.
+
 ## canteiro-clipe — mosaic rolling buffer + clips on demand (added 2026-11-14)
 
 [`canteiro-clipe.py`](canteiro-clipe.py) + [`canteiro-clipe.service`](canteiro-clipe.service)
