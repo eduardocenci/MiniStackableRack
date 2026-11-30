@@ -636,6 +636,7 @@ def src_hoje() -> dict:
         except Exception as e:                       # an older listener (404) or a hiccup: the guess stays
             erro = f"{type(e).__name__}: {e}"[:200]
     _confirmar(rows, vs)
+    rows = _juntar_contratos(rows)
     return {"dia": dia.isoformat(), "caminhoes": rows, "veredictos_n": len(vs), "veredictos_erro": erro}
 
 
@@ -648,6 +649,39 @@ def _veredictos(dia: dt.date) -> list[dict]:
     req = urllib.request.Request(f"{LISTENER_URL}/veredictos?{q}", headers={"X-Listener-Token": LISTENER_TOKEN})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read().decode()).get("veredictos") or []
+
+
+def _absorver(dst: dict, src: dict) -> None:
+    """``src`` is the same contract's truck again today (or the same truck leaving): fold it into
+    ``dst``, the first row. An exit-only row (a "· saindo" alert the camera could not tie to its
+    arrival) only closes ``dst``; another arrival reopens it ("no canteiro desde" the new one)."""
+    dst["ids"] += [i for i in src["ids"] if i not in dst["ids"]]
+    dst["conf"] = max(dst["conf"], src["conf"])
+    if src.get("so_saida"):
+        dst["saiu"] = src["saiu"]
+    else:
+        dst["horas"] += [h for h in src["horas"] if h not in dst["horas"]]
+        dst["ultima"] = src.get("ultima") or src["chegou"]
+        dst["saiu"] = src["saiu"]
+        dst["so_saida"] = False
+    if src.get("confirmado") and not dst.get("confirmado"):
+        for k in ("confirmado", "empresa", "con", "tipo", "o_que", "quem"):
+            if k in src:
+                dst[k] = src[k]
+
+
+def _juntar_contratos(rows: list[dict]) -> list[dict]:
+    """One row per contract, also when the CON only arrived with the group's confirmation (30/11/2026:
+    the Versátil carroceria came at 11:37 as "fornecedor não identificado", the group said CON-035,
+    and its exit at 15:15 - which the camera could not tie to 11:37 - stayed a second row)."""
+    out: list[dict] = []
+    for r in rows:
+        dst = next((o for o in out if r["con"] and o["con"] == r["con"]), None)
+        if dst:
+            _absorver(dst, r)
+        else:
+            out.append(r)
+    return out
 
 
 def _confirmar(rows: list[dict], vs: list[dict]) -> None:
@@ -685,8 +719,10 @@ def _caminhoes(msgs: list[dict]) -> list[dict]:
                     alvo["ids"].append(m.get("id") or "")
                     aberto = None
                     continue
-            aberto = {"chegou": hora, "horas": [hora], "veiculo": veic, "saiu": None, "conf": 0, "tipo": "",
-                      "empresa": "", "con": "", "o_que": "", "ts": m["ts"], "ids": [m.get("id") or ""]}
+            so = "saindo" in resto                       # the camera only saw it leave (no "chegou às")
+            aberto = {"chegou": hora, "horas": [hora], "veiculo": veic, "saiu": hora if so else None,
+                      "so_saida": so, "conf": 0, "tipo": "", "empresa": "", "con": "", "o_que": "",
+                      "ts": m["ts"], "ids": [m.get("id") or ""]}
             rows.append(aberto)
             continue
         sx = SAIU_RE.match(b)
@@ -705,9 +741,8 @@ def _caminhoes(msgs: list[dict]) -> list[dict]:
                 (con and r["con"] == con) or (not con and r["empresa"] and _key(r["empresa"]) == _key(emp)))), None)
             if mesmo:                                    # same contract again today: one row, first arrival
                 rows.remove(aberto)
-                mesmo["horas"] += aberto["horas"]
-                mesmo["ids"] += aberto["ids"]
-                mesmo["conf"] = max(mesmo["conf"], conf)
+                aberto["conf"] = conf
+                _absorver(mesmo, aberto)
             else:
                 aberto.update(conf=conf, tipo=tipo, empresa=emp, con=con, o_que=oq)
             aberto = None
@@ -1616,10 +1651,11 @@ def _presentes(caminhoes: list[dict], falta: list[dict], rede: dict | None, hd: 
     out: list[dict] = []
     for t in caminhoes:
         ident = bool(t["empresa"])
-        hh, mm = (int(x) for x in t["chegou"].split(":"))
+        ult = t.get("ultima") or t["chegou"]          # last arrival of the row (same contract again)
+        hh, mm = (int(x) for x in ult.split(":"))
         idade = (now - dt.datetime.combine(hd, dt.time(hh, mm), TZ)).total_seconds()
-        st = (f"{t['chegou']} → {t['saiu']}" if t["saiu"] else
-              f"no canteiro desde {t['chegou']}" if 0 <= idade < 7200 else f"{t['chegou']} · saída não vista")
+        st = ((f"saiu {t['saiu']}" if t.get("so_saida") else f"{t['chegou']} → {t['saiu']}") if t["saiu"] else
+              f"no canteiro desde {ult}" if 0 <= idade < 7200 else f"{ult} · saída não vista")
         cf = t.get("confirmado")
         if cf:                                       # the group said what it was (adendo 0016, fase 2)
             item = None
