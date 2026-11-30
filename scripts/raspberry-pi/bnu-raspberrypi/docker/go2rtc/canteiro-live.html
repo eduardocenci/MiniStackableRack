@@ -487,6 +487,10 @@
       baixar.hidden = true;
       const big = document.createElement('img');
       big.style.maxWidth = '94vw'; big.style.maxHeight = '82vh';
+      big.addEventListener('load', () => {       // a small crop fills the window too (up to 94vw x 82vh)
+        const ar = big.naturalWidth / big.naturalHeight;
+        big.style.width = Math.min(innerWidth * 0.94, innerHeight * 0.82 * ar) + 'px';
+      });
       const src = () => '/painel/veic/foto/' + encodeURIComponent(key) + '.jpg?t=' + Date.now();
       big.src = src();
       big.addEventListener('click', e => e.stopPropagation());
