@@ -586,7 +586,7 @@ cameras:
     enabled: true
     friendly_name: Canteiro ARA 2 — lente PT (acesso)
     # SECOND iM9 of the canteiro (192.168.1.106 at ara, since 2026-11-28), PT lens (channel 1). Parked
-    # (returns after 2 min idle) on the gravel access BEHIND the temporary wooden site shed: vehicles
+    # (returns after 1 min idle) on the gravel access BEHIND the temporary wooden site shed: vehicles
     # arriving/leaving there are out of both lenses of the first camera. Record = HEVC main
     # (2304x1296, the frames canteiro-alertas types trucks on); detect = 640x480 H264 substream.
     # Consumers: canteiro-alertas (shadow first - home-ara decision 0010, adendo 28/11/2026).
@@ -624,6 +624,21 @@ cameras:
         enabled: false
     motion:
       improve_contrast: true
+      # 2026-11-30: a truck close to this lens fills the frame. With the default 0.8, a frame
+      # whose motion covers > 80 % is taken as lightning/IR/PTZ: Frigate drops every motion box
+      # and recalibrates, and stays blind until motion < 5 % - so no new detection starts and
+      # nothing is recorded. The truck that parked here at 15:13 went `stationary` (review item
+      # closed, recording stopped 15:14:18), started moving at 15:15:08 ("gone", box 79x99 %)
+      # and its departure was never recorded. Replaying Frigate's own detector over the clip still
+      # on disk: blind 207/460 frames at 0.8 (exactly while the truck moved), 53/460 at 1.0
+      # (start-up only). 1.0 = never treat whole-frame motion as lightning on this lens.
+      lightning_threshold: 1.0
+    record:
+      # Safety net for the same case: keep every segment WITH motion for 1 day, even when no
+      # object was confirmed (frame-filling truck the model can't classify). Events keep the
+      # global 10 days. ~0.6 GB/h of motion at most (HEVC main, 1.2-2.3 MB per 8-12 s segment).
+      motion:
+        days: 1
   canteiro2_fixa:
     enabled: true
     friendly_name: Canteiro ARA 2 — lente fixa (obra)
