@@ -10,8 +10,10 @@ Three sub-commands, one script (decisão Eduardo 09/09/2026, "execute, deploy"):
   publish [--date D] [--test]    Stage 3 (bnu-raspberrypi, Mon–Fri every 10 min 20:50→23:50).
                                  Waits for Diario/<D>/diario.json (written by the Claude Code
                                  cloud routine — stage 2), renders resumo/completo (Chromium),
-                                 uploads the outputs, sends the JPG to the WhatsApp group and
-                                 prints the PDF on the BNU printer. Idempotent via sent.json.
+                                 uploads the outputs, sends the day's short message
+                                 (`mensagem_texto`, decisão Eduardo 30/11/2026 — the resumo JPG
+                                 when the JSON has none) to the WhatsApp group and prints the
+                                 PDF. Idempotent via sent.json.
   print [--date D]               Print-only role (mia-raspberrypi): prints Diario/<D>/resumo.pdf
                                  once (marker printed-<host>.json; per-day flock like publish).
 
@@ -682,12 +684,16 @@ def cmd_publish(d: dt.date, test: bool, force: bool) -> int:
         status = {"date": d.isoformat(), "host": socket.gethostname(), "at": dt.datetime.now(TZ).isoformat(timespec="seconds"),
                   "render": res, "test": test}
         chat = TEST_JID if test else GROUP_JID
-        caption = diario.get("caption") or f"📋 Diário de Obra {d:%d/%m}"
+        texto = (diario.get("mensagem_texto") or "").strip()
         try:
-            status["whatsapp"] = {"chat": chat, "http": send_image(chat, out / "resumo.jpg", caption)}
-            log(f"whatsapp → {chat}: {status['whatsapp']['http']}")
+            if texto:   # the short message replaces the resumo image (decisão Eduardo 30/11/2026)
+                status["whatsapp"] = {"chat": chat, "modo": "texto", "http": send_text(chat, texto)}
+            else:       # diário written before the `mensagem` block existed
+                caption = diario.get("caption") or f"📋 Diário de Obra {d:%d/%m}"
+                status["whatsapp"] = {"chat": chat, "modo": "imagem", "http": send_image(chat, out / "resumo.jpg", caption)}
+            log(f"whatsapp ({status['whatsapp']['modo']}) → {chat}: {status['whatsapp']['http']}")
         except Exception as ex:  # noqa: BLE001
-            fail(f"whatsapp sendImage: {ex}"); status["whatsapp"] = {"error": str(ex)[:200]}
+            fail(f"whatsapp send: {ex}"); status["whatsapp"] = {"error": str(ex)[:200]}
         if (out / "semana.jpg").exists():   # Friday: the weekly page as a 2nd image (decisão Eduardo 10/09/2026)
             sem = diario.get("semana") or {}
             cap2 = sem.get("caption") or f"📋 Resumo da semana {sem.get('week') or diario.get('week')}"
@@ -755,7 +761,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["collect", "publish", "print", "alerttest"])
     ap.add_argument("--date", help="YYYY-MM-DD (default: today, America/Sao_Paulo)")
-    ap.add_argument("--test", action="store_true", help="publish: send the image to TEST_JID instead of GROUP_JID")
+    ap.add_argument("--test", action="store_true", help="publish: send the message/image to TEST_JID instead of GROUP_JID")
     ap.add_argument("--force", action="store_true", help="ignore weekday and marker checks")
     a = ap.parse_args()
     d = dt.date.fromisoformat(a.date) if a.date else dt.datetime.now(TZ).date()
