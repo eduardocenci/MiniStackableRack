@@ -47,6 +47,9 @@ Data layout (volume):
   /data/media/_failed/<msg_id>.json   not archived yet: passes, last error
   /data/pending/<rule>/<job>.json     queued jobs (wake-word matches)
   /data/processed/<rule>/<job>.json   acked jobs (moved on /ack)
+  /data/veredictos/<YYYY-MM-DD>.json  Claudinho's truck verdicts of the day, as
+                                      CONFIRMED by the group (PUT /veredictos/{dia},
+                                      whole day replaced; canteiro-painel reads it)
 """
 import hashlib
 import json
@@ -671,6 +674,54 @@ def chats():
     if not base.exists():
         return {"chats": []}
     return {"chats": sorted(p.name for p in base.iterdir() if p.is_dir())}
+
+
+# ------------------------------------------------------------- veredictos ----
+# Adendo 0016 (home-ara, 20/11/2026), fase 2: when someone on the obra group says
+# what a truck came to do, Claudinho reopens the case and the CONFIRMED verdict
+# is published here — the whole day at once, so a republish is idempotent — and
+# canteiro-painel shows it ("confirmado · Ênio 11:41"). Plumbing only: the
+# listener stores what it is given; who may confirm is decided in Claudinho.
+VEREDICTOS_DIR = DATA_DIR / "veredictos"
+_DIA_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+VEREDICTOS_MAX_BYTES = 256 * 1024
+
+
+def _veredictos_path(dia: str) -> Path:
+    if not _DIA_RE.match(dia or ""):
+        raise HTTPException(400, "dia must be YYYY-MM-DD")
+    return VEREDICTOS_DIR / f"{dia}.json"
+
+
+@app.get("/veredictos", dependencies=[Depends(require_token)])
+def veredictos_get(dia: str):
+    path = _veredictos_path(dia)
+    if not path.exists():
+        return {"dia": dia, "veredictos": [], "atualizado": None}
+    return _read_json(path) or {"dia": dia, "veredictos": [], "atualizado": None}
+
+
+@app.put("/veredictos/{dia}", dependencies=[Depends(require_token)])
+async def veredictos_put(dia: str, request: Request):
+    path = _veredictos_path(dia)
+    raw = await request.body()
+    if len(raw) > VEREDICTOS_MAX_BYTES:
+        raise HTTPException(413, "too large")
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "body must be JSON")
+    items = body.get("veredictos") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not all(
+            isinstance(v, dict) and isinstance(v.get("alerta_id"), str) and v["alerta_id"] for v in items):
+        raise HTTPException(400, "body must be {veredictos: [{alerta_id, ...}, ...]}")
+    doc = {"dia": dia, "veredictos": items, "atualizado": _utc()}
+    VEREDICTOS_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+    log.info("veredictos %s: %d", dia, len(items))
+    return {"ok": True, "dia": dia, "n": len(items)}
 
 
 @app.exception_handler(Exception)

@@ -96,6 +96,7 @@ WAHA_URL, WAHA_KEY, WAHA_SESSION, TEST_JID = E("WAHA_URL").rstrip("/"), E("WAHA_
 HOJE_DIA = E("PAINEL_HOJE")            # YYYY-MM-DD: read that day's trucks instead of today's (tests)
 DIARIO_N = int(E("DIARIO_N", "3"))     # diaries read: the newest is "the" Diário, the others only list what was concluded
 HOJE_CONF = int(E("HOJE_CONF", "60"))  # below this Claudinho's answer is "provável" and gives no automatic baixa
+VEREDICTOS = E("VEREDICTOS", "1") == "1"  # read the group's confirmations from the listener (/veredictos)
 FIN_TAB = E("FIN_TAB", "Financeiro")
 VENC_DIAS = int(E("VENC_DIAS", "7"))      # titles due from today to today + N days…
 # A title with NO payment scheduled shows from further away (pedido Eduardo 28/11/2026): Jorge
@@ -627,7 +628,42 @@ def src_hoje() -> dict:
     req = urllib.request.Request(f"{LISTENER_URL}/messages?{q}", headers={"X-Listener-Token": LISTENER_TOKEN})
     with urllib.request.urlopen(req, timeout=20) as r:
         msgs = json.loads(r.read().decode())["messages"]
-    return {"dia": dia.isoformat(), "caminhoes": _caminhoes([m for m in msgs if m.get("ts", 0) < t0 + 86400])}
+    rows = _caminhoes([m for m in msgs if m.get("ts", 0) < t0 + 86400])
+    vs, erro = [], None
+    if VEREDICTOS:
+        try:
+            vs = _veredictos(dia)
+        except Exception as e:                       # an older listener (404) or a hiccup: the guess stays
+            erro = f"{type(e).__name__}: {e}"[:200]
+    _confirmar(rows, vs)
+    return {"dia": dia.isoformat(), "caminhoes": rows, "veredictos_n": len(vs), "veredictos_erro": erro}
+
+
+def _veredictos(dia: dt.date) -> list[dict]:
+    """What the group CONFIRMED about today's trucks (adendo 0016, fase 2, 30/11/2026): Claudinho
+    reopens a case when Ênio/Leandro/Jorge/Eduardo say in the group what a truck came to do, and
+    publishes the whole day here. Only confirmed cases are listed; the guess is still read from the
+    group itself."""
+    q = urllib.parse.urlencode({"dia": dia.isoformat()})
+    req = urllib.request.Request(f"{LISTENER_URL}/veredictos?{q}", headers={"X-Listener-Token": LISTENER_TOKEN})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode()).get("veredictos") or []
+
+
+def _confirmar(rows: list[dict], vs: list[dict]) -> None:
+    """Stamp each truck row with the group's confirmation (matched by the alert's message id, else
+    by the arrival time) and let it replace the guess: company, contract, operation, what it did."""
+    for v in vs:
+        ids = set(v.get("alertas") or []) | {v.get("alerta_id")}
+        alvo = next((r for r in rows if ids & set(r.get("ids") or [])), None) or next(
+            (r for r in rows if set(v.get("horas") or [v.get("hora")]) & set(r["horas"])), None)
+        if not alvo or not v.get("confirmado_em"):
+            continue
+        alvo["confirmado"] = {"por": v.get("confirmado_nome") or v.get("confirmado_por") or "", "em": v["confirmado_em"]}
+        emp = (v.get("empresa") or "").strip()
+        alvo.update(empresa=emp, con=v.get("contrato") or "", tipo=v.get("operacao") or alvo["tipo"],
+                    o_que=" ".join(str(v.get("conteudo") or "").split()).rstrip("."),
+                    quem=emp or (v.get("veiculo") or alvo["veiculo"] or "caminhão"))
 
 
 def _caminhoes(msgs: list[dict]) -> list[dict]:
@@ -646,10 +682,11 @@ def _caminhoes(msgs: list[dict]) -> list[dict]:
                 alvo = next((r for r in rows if ch and ch.group(1) in r["horas"]), None)
                 if alvo:
                     alvo["saiu"] = hora
+                    alvo["ids"].append(m.get("id") or "")
                     aberto = None
                     continue
             aberto = {"chegou": hora, "horas": [hora], "veiculo": veic, "saiu": None, "conf": 0, "tipo": "",
-                      "empresa": "", "con": "", "o_que": "", "ts": m["ts"]}
+                      "empresa": "", "con": "", "o_que": "", "ts": m["ts"], "ids": [m.get("id") or ""]}
             rows.append(aberto)
             continue
         sx = SAIU_RE.match(b)
@@ -669,12 +706,14 @@ def _caminhoes(msgs: list[dict]) -> list[dict]:
             if mesmo:                                    # same contract again today: one row, first arrival
                 rows.remove(aberto)
                 mesmo["horas"] += aberto["horas"]
+                mesmo["ids"] += aberto["ids"]
                 mesmo["conf"] = max(mesmo["conf"], conf)
             else:
                 aberto.update(conf=conf, tipo=tipo, empresa=emp, con=con, o_que=oq)
             aberto = None
     for r in rows:
         r.pop("ts", None)
+        r["ids"] = [i for i in r["ids"] if i]
     return rows
 
 
@@ -1230,8 +1269,9 @@ def render() -> Image.Image:
                     dr.text((xa, y - 2), f"+ {len(presentes) - i}", font=f_bs, fill=DIM)
                     y += 24
                     break
-                on = r["box"] == "on"
-                cc = BLUE if on else AMBER if r["box"] == "fraco" else DIM
+                ok = r["box"] == "ok"                    # confirmed in the group: green ✓ (Eduardo 20/11/2026)
+                on = r["box"] == "on" or ok
+                cc = GREEN if ok else BLUE if on else AMBER if r["box"] == "fraco" else DIM
                 dr.rounded_rectangle((xa - 1, y + 8, xa + 15, y + 24), radius=3, fill=cc if on else None, outline=cc, width=2)
                 if on:
                     dr.line([(xa + 3, y + 16), (xa + 6, y + 20), (xa + 12, y + 12)], fill=CARD, width=3)
@@ -1243,7 +1283,7 @@ def render() -> Image.Image:
                 while " · " in det and dr.textlength(det, font=f_bs) > tw - sw - 12:
                     det = det.rsplit(" · ", 1)[0]
                 dr.text((xa + 24, y), fit(dr, det, f_bs, int(tw - sw - 12)), font=f_bs,
-                        fill=AMBER if r["box"] == "fraco" else DIM)
+                        fill=GREEN if ok else AMBER if r["box"] == "fraco" else DIM)
                 y += 28
             y += 4
 
@@ -1567,7 +1607,8 @@ def _compat(tipo: str, o_que: str) -> bool:
 
 
 def _presentes(caminhoes: list[dict], falta: list[dict], rede: dict | None, hd: dt.date, now: dt.datetime) -> list[dict]:
-    """Rows of PRESENTE HOJE: {box: on | fraco | nao, titulo, det, st[, rede]}. A truck identified
+    """Rows of PRESENTE HOJE: {box: ok | on | fraco | nao, titulo, det, st[, rede]}. ``ok`` = the group
+    confirmed what the truck was (green ✓, "confirmado · Ênio 11:41"; Claudinho's revision). A truck identified
     with >= HOJE_CONF that matches ONE expected item of its contract takes that item out of
     `falta` (mutated) and shows as a single row with the item's own words. Below HOJE_CONF, or
     with no answer, the box stays empty and nothing moves. A tag on the site Wi-Fi with no truck
@@ -1579,6 +1620,23 @@ def _presentes(caminhoes: list[dict], falta: list[dict], rede: dict | None, hd: 
         idade = (now - dt.datetime.combine(hd, dt.time(hh, mm), TZ)).total_seconds()
         st = (f"{t['chegou']} → {t['saiu']}" if t["saiu"] else
               f"no canteiro desde {t['chegou']}" if 0 <= idade < 7200 else f"{t['chegou']} · saída não vista")
+        cf = t.get("confirmado")
+        if cf:                                       # the group said what it was (adendo 0016, fase 2)
+            item = None
+            if t["con"]:
+                cands = [e for e in falta if e["contrato"].split(" ")[0] == t["con"] and _compat(t["tipo"], e["o_que"])]
+                item = cands[0] if len(cands) == 1 else None
+            if item:
+                falta.remove(item)
+            quem = t.get("quem") or t["empresa"] or "Caminhão"
+            tit = item["o_que"] if item else (f"{quem} — {t['o_que']}" if t["o_que"] else quem)
+            if st.startswith("no canteiro desde"):   # short, so "confirmado · Ênio 11:41" fits beside it
+                st = st.replace("no canteiro desde", "desde", 1)
+            out.append({"box": "ok", "titulo": tit[:1].upper() + tit[1:], "empresa": t["empresa"],
+                        "det": " · ".join(x for x in (f"confirmado\u00a0·\u00a0{cf['por']}\u00a0{cf['em']}".strip(),   # one block: the width cut drops the CON first
+                                                      t["con"], "no previsto" if item else "") if x),
+                        "st": st})
+            continue
         if not (ident and t["conf"] >= HOJE_CONF):
             out.append({"box": "fraco" if ident else "nao", "titulo": "Caminhão " + (t["veiculo"] or "de tipo incerto"),
                         "det": f"provável {t['conf']} % · {t['empresa']}" if ident else "não identificado", "st": st})

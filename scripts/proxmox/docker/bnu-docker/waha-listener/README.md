@@ -19,6 +19,13 @@ Rules and their consumers:
 
 Besides the rules, `GET /messages` is read every minute by `canteiro-painel` (bnu-raspberrypi): the 🚚/🚧 truck alerts and Claudinho's 🫡 answers of the day become the HOJE rows of the ENTREGAS card (`scripts/raspberry-pi/bnu-raspberrypi/canteiro-painel/`). It depends on the wording of those messages.
 
+`/veredictos` (since 2026-11-30, home-ara decision 0016, addendum of 30/11): when someone on the
+obra group says what a truck came to do, Claudinho (mia-desktop) reopens the case and publishes
+the day's CONFIRMED verdicts with `PUT /veredictos/<YYYY-MM-DD>` (the whole day, idempotent);
+`canteiro-painel` reads `GET /veredictos?dia=` every minute and draws those trucks with a green ✓
+and "confirmado · Ênio 11:41". The listener only stores what it is given — who may confirm is
+decided in Claudinho.
+
 ## Where it runs
 
 bnu-proxmox → LXC 101 `docker` → container `waha-listener`, on the
@@ -142,6 +149,8 @@ Media knobs (code defaults; the compose sets none): `MEDIA_BACKFILL_DAYS`
 | `GET /pending?rule=finance` | queued jobs |
 | `POST /ack/{rule}/{job_id}` | mark job done (moves to processed/) |
 | `GET /messages?chat=<jid>&since=<unix_ts>&limit=` | archived messages |
+| `GET /veredictos?dia=YYYY-MM-DD` | the truck verdicts the group confirmed that day (`{dia, veredictos: [...], atualizado}`; empty list when none) |
+| `PUT /veredictos/YYYY-MM-DD` | replace that day's list — body `{"veredictos": [{"alerta_id": …, …}]}`, ≤ 256 KB (Claudinho only) |
 | `GET /media/{msg_id}` | the media file — `Content-Type` from WhatsApp, `Content-Disposition: attachment; filename*=UTF-8''<name>; filename="<ascii>"` (RFC 6266; the ASCII fallback comes LAST so a naive "text after the last `filename=`" parser still works); one rescue try if not archived yet, else 404 with the reason |
 | `GET /media` | archive health: files stored, media not archived yet (`_failed/` records), last repair pass |
 | `POST /media/backfill?days=30&force=false` | start a repair pass now (409 while one runs) |
@@ -161,6 +170,7 @@ The access log masks the webhook `?token=` and drops the dashboard's
 
 ```
 data/chats/<jid>/messages.jsonl    message archive
+data/veredictos/<YYYY-MM-DD>.json  confirmed truck verdicts of the day (PUT /veredictos)
 data/media/<msg_id>.<ext>          media files
 data/media/_meta/<msg_id>.json     sidecar: served filename, mimetype, size, sha256, source
 data/media/_failed/<msg_id>.json   not archived yet: passes, last error
