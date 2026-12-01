@@ -614,7 +614,12 @@ cameras:
       filters:
         car:
           min_score: 0.5
-          threshold: 0.7
+          # 2026-12-01 (Eduardo): 0.7 -> 0.6. The model has no truck class: the concrete pump and
+          # the mixer parked at this lens score "car" 0.6-0.8, and the PT lens moves by itself, so
+          # the tracker re-detects them with new ids whose median sat at 0.62 - no event from
+          # 10:09 to 10:27 with both trucks in view, and the painel's VEÍCULOS NA OBRA card (live
+          # PT2 item = an open vehicle event) dropped them. Events per car ran 0.71-0.80 top score.
+          threshold: 0.6
           min_area: 800
     live:
       streams:
