@@ -115,6 +115,21 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   17:57 and only the pump reached the group. Candidates now live in `saidas_pend` (one per truck);
   only a new departure of the SAME truck replaces its own. `saida_pend` still mirrors the newest,
   so the service code reading it is unchanged; old state files migrate on load.
+- **Parked at the fence (vehicle registry, 2026-12-01).** A car parked across the street, by
+  the fence, on the entrance lens — the Naport hatch stayed 10:20–10:58 on 2026-12-01 and no card
+  knew. Decided by the event's BOX (`canteiro.veiculos.na_cerca`: bottom ≤ `CERCA_Y_MAX` 0.30, area
+  ≤ `CERCA_AREA_MAX` 0.02), not by the whole frame (with a mixer in the foreground the hatch read
+  "betoneira 0.98"), and parked ≥ `CERCA_MIN_S` (180 s): the box is cropped from the main
+  recording and learned as a visit in its own domain `cerca` (the gallery compares far photos
+  only with far photos). The ordinary learning skips parked events in that band. `veiculos.jsonl`
+  rows carry `zona: cerca`; every closed visit now writes its `tipo: fim` row, with or without an
+  id. `CERCA=0` turns it off.
+- **Promotion queue (vehicle registry, 2026-12-01).** `veiculos/promover.json`
+  (`[{"visita", "destino"?}]`, written by the weekly round from the "Veículos do Canteiro" page)
+  is read at the start of the next round: each unidentified visit becomes a new V-NNN (or joins
+  `destino`), its crop becomes a gallery reference, and a `desfecho: promovido` row with the id is
+  appended to `veiculos.jsonl`; the file is then deleted. First use: V-018 (Naport) and V-019
+  (Superbeton VA-52), 2026-12-01.
 - **Departure confirmed with a delay (home-ara rule 2h, phase 2, 2026-11-22).** Eduardo: the
   "saindo" notice may arrive late, but only when the camera really saw the truck leave. With
   `SAIDA_ESPERA_S` > 0 (seconds; 0 = off, the notice goes at once) an accepted "saindo" track is
