@@ -103,6 +103,18 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   = the last frame with the truck whole). Precedent: the Casas da Água flatbed left at 15:44 on
   2026-11-26 inside an event read "parado" at 15:41 — no message. `alertas.jsonl` gets a
   `rejulgado` line (`direcao`, `saida_veto`, `saindo`).
+  **Arrival too (2026-12-01):** if the whole track reads `chegando` and the event had been
+  folded, without an alert, into a truck of the day that was no longer the open episode (rule
+  2d or the gallery), it is ANOTHER truck — the engine sends the late arrival alert (photo = the
+  track frame with the truck most whole) and the service stores it as a gallery reference.
+  Precedent: the 10th Superbeton mixer at 17:20 on 2026-12-01 (all their mixers look alike) was
+  folded by the gallery into the 14:51 one, whose departure was never seen — no arrival message.
+- **One pending departure per truck (home-ara rule 2h addendum, 2026-12-01).** The engine kept a
+  single pending candidate, and any new departure track dropped it ("outra trilha de saída
+  depois") — even another truck's: the mixer leaving at 17:52 was cancelled by the pump leaving at
+  17:57 and only the pump reached the group. Candidates now live in `saidas_pend` (one per truck);
+  only a new departure of the SAME truck replaces its own. `saida_pend` still mirrors the newest,
+  so the service code reading it is unchanged; old state files migrate on load.
 - **Departure confirmed with a delay (home-ara rule 2h, phase 2, 2026-11-22).** Eduardo: the
   "saindo" notice may arrive late, but only when the camera really saw the truck leave. With
   `SAIDA_ESPERA_S` > 0 (seconds; 0 = off, the notice goes at once) an accepted "saindo" track is

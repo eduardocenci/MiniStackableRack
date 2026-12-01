@@ -567,7 +567,11 @@ def rejulgar_evento(motor: Motor, e: dict, eid: str, start: float, last: float, 
     """Regra 2i (home-ara, 26/11/2026): um evento de caminhão julgado ainda ABERTO como parado
     ENCERROU — a trilha inteira diz saindo e passa pelos vetos da 2g? Então é a saída (candidata
     da 2h, com a foto do trecho final). Antes a direção era lida uma vez só: a carroceria de
-    26/11/2026 saiu às 15:44 dentro de um evento lido "parado" às 15:41 e o grupo não soube."""
+    26/11/2026 saiu às 15:44 dentro de um evento lido "parado" às 15:41 e o grupo não soube.
+    Adendo 01/12/2026: a trilha inteira diz CHEGANDO e o evento tinha entrado sem alerta num
+    caminhão do dia já fechado → o motor manda a chegada (a 10ª betoneira das 17:20, juntada pela
+    galeria à das 14:51); a foto é o quadro da trilha com o caminhão mais inteiro, e ele vira
+    referência da galeria."""
     cam = e.get("camera") or FRIGATE_CAMERA
     data = e.get("data") or {}
     trilha, box = data.get("path_data") or [], data.get("box")
@@ -578,7 +582,8 @@ def rejulgar_evento(motor: Motor, e: dict, eid: str, start: float, last: float, 
             _ok, veto = saida_observada(trilha, box, last, eventos_abertos(cam, eid), ENTRADA_SENTIDO,
                                         min_pts=SAIDA_MIN_PTS, y_rua=SAIDA_Y_RUA)
     saindo = d == "saindo" and (veto is None or SAIDA_REGRA != "v1")
-    msgs = motor.rejulgar(eid, last, now, saindo)
+    chegando = d == "chegando"
+    msgs = motor.rejulgar(eid, last, now, saindo, chegando=chegando, inicio=start)
     if cam != ENTRADA_LENTE:
         return False
     raw = None
@@ -590,6 +595,17 @@ def rejulgar_evento(motor: Motor, e: dict, eid: str, start: float, last: float, 
         if raw and pend and pend["evento"] == eid:
             CAM_DIR.mkdir(parents=True, exist_ok=True)
             (CAM_DIR / f"saida-{eid}.jpg").write_bytes(raw)
+    elif chegando and msgs:                       # adendo 01/12/2026: chegada relida = caminhão novo
+        pts = [float(p[1]) for p in trilha] or [start + 3]
+        ts = max(pts, key=lambda t: (Q.nota_trilha(trilha, box, t) or 0.0, -t))
+        raw = quadro_gravacao(ts, cam)
+        if raw is None:
+            try:
+                raw = snapshot(eid)
+            except Exception as ex:  # noqa: BLE001
+                log(f"{eid}: sem foto da chegada relida ({ex})")
+        if raw and any(t["evento"] == eid for t in motor.s.get("caminhoes") or []):
+            guardar_caminhao(eid, raw)
     rec = {"ts": now, "tipo": "rejulgado", "id": eid, "camera": cam, "inicio": start, "fim": last,
            "dur_s": round(last - start), "direcao": d, **({"saida_veto": veto} if veto else {}),
            "saindo": saindo, "mensagens": []}
@@ -601,7 +617,8 @@ def rejulgar_evento(motor: Motor, e: dict, eid: str, start: float, last: float, 
             dest = f"FALHOU: {ex}"
             log(f"envio falhou ({m.tipo}): {ex}")
         rec["mensagens"].append({"tipo": m.tipo, "destino": dest, "texto": m.texto})
-    log(f"{eid}: rejulgado no fim — {d}" + (f" (veto: {veto})" if veto else "") + (" → saída candidata" if saindo else ""))
+    log(f"{eid}: rejulgado no fim — {d}" + (f" (veto: {veto})" if veto else "") + (" → saída candidata" if saindo else "")
+        + (" → chegada de outro caminhão" if chegando and msgs else ""))
     jsonl(rec)
     return True
 
