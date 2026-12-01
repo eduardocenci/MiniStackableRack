@@ -2046,7 +2046,8 @@ def tv_loop_yuv(key: str) -> bytes | None:
 # PT lens of the 2nd camera (the brita access behind the shed - in no lens of the mosaic) while
 # Frigate sees a vehicle there, for as long as it does (an event open, or one ended less than
 # VEIC_PT2_HOLD_S ago: its events come in pieces with gaps of up to ~5 min, 30/11/2026), shown
-# live at one frame per second.
+# live at one frame per second and held VEIC_LIVE_SLIDE_S (30 s) on screen each turn instead of
+# the 5 s of the other slides (pedido Eduardo 01/12/2026).
 # The card is drawn HERE, as a picture (VEIC_GEO): the PNG carries the slide of its minute, /live
 # lays /veic/card.jpg over the PNG (and opens a big view on click), and the TV gets the same
 # picture as raw I420 (/veic/tv.json + /veic/tv/<key>.yuv), burned in by canteiro-mosaico.
@@ -2057,6 +2058,7 @@ VEIC_GEO = (14 + 350 + 12, H - 10 - VEIC_H, 440, VEIC_H)        # x, y, w, h in 
 VEIC_DIR = Path(E("VEIC_DIR", "/alertas"))                     # canteiro-alertas state, mounted read-only
 VEIC_S = int(E("VEIC_S", "20"))                                # re-read the day's vehicles
 VEIC_SLIDE_S = float(E("VEIC_SLIDE_S", "5"))
+VEIC_LIVE_SLIDE_S = float(E("VEIC_LIVE_SLIDE_S", "30"))        # the live PT2 item stays 30 s (Eduardo 01/12/2026)
 VEIC_NOVO_S = int(E("VEIC_NOVO_S", "600"))
 VEIC_PT2 = E("VEIC_PT2", "canteiro2_pt")                       # "" = no live item
 VEIC_PT2_HOLD_S = int(E("VEIC_PT2_HOLD_S", "300"))
@@ -2361,7 +2363,8 @@ def rot_step() -> None:
     A = [i for i in itens if i not in P]
     cur, mono_now = ROT["cur"], time.monotonic()
     keys = {i["key"] for i in itens} | ({"pt2"} if live else set())
-    if cur is None or cur["key"] not in keys or mono_now - ROT["t0"] >= VEIC_SLIDE_S:
+    dura = VEIC_LIVE_SLIDE_S if cur and cur["tipo"] == "live" else VEIC_SLIDE_S
+    if cur is None or cur["key"] not in keys or mono_now - ROT["t0"] >= dura:
         if P and (not ROT["lastP"] or not A):
             cur, ROT["lastP"] = P[ROT["pi"] % len(P)], True
             ROT["pi"] += 1
