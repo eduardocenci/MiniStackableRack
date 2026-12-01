@@ -195,6 +195,10 @@ since 2026-11-24) and exposes the same API as the bnu one:
 - `curl -s "http://ara-raspberrypi2:8796/antena?hours=24"`: what the Starlink antenna said minute by minute
   (loss, latency, uptime) and its outage / restart events — served by `canteiro-relay-vigia` (systemd on the Pi,
   read-only, since 2026-11-28); `/estado` = the watchdog's state file. Consumer: canteiro-painel on bnu.
+- Frames lost / stutters of the 8 canteiro streams, at both ends of the uplink (since 2026-12-01):
+  `/var/lib/canteiro-quadros/quadros-YYYY-MM.jsonl` on ara-raspberrypi2 (`canteiro-quadros@ara`, read with plain
+  `ssh`/`scp`) and on bnu-raspberrypi (`canteiro-quadros@bnu`, read through `devtool.py run`); report:
+  `scripts/raspberry-pi/ara-raspberrypi/canteiro-quadros/canteiro-quadros-relatorio.py`.
 - `curl -s http://ara-raspberrypi2:8795/api/status`: live reading and state (battery %,
   runtime, AC present; this station reports no input voltage, load or temperature)
 - `curl -s http://ara-raspberrypi2:8795/api/stats`: *ativações* and recent episodes and
