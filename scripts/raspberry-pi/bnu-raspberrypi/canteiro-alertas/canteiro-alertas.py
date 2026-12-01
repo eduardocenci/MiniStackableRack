@@ -121,7 +121,8 @@ from canteiro.decisions import (MAX_SIDE, BudgetExceeded, Client, build_payload,
                                 prepare_image, usd)
 from canteiro.questions import CAMINHOES, contexto, question_set  # noqa: E402
 from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
-                               Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, na_cerca, promover,
+                               Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, dominio, na_cerca,
+                               promover,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
                                registro_from_json, registro_to_json)
 
@@ -1024,7 +1025,7 @@ def promover_pedidos(now: float) -> bool:
             if r is None or not crop.exists():
                 log(f"promover {k}: visita sem descrição ou sem recorte — ignorado")
                 continue
-            v = promover(CADASTRO.reg, k, r["desc"], r.get("dom") or VEIC_DOM, destino)
+            v = promover(CADASTRO.reg, k, r["desc"], r.get("dom") or dominio(r["inicio"]), destino)
             if v is None:
                 log(f"promover {k}: destino {destino} não existe — ignorado")
                 continue
