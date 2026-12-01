@@ -66,7 +66,11 @@ rotation as soon as they are known.
 
 - **Where "unique" comes from** — nothing is decided here: cars, pickups and vans are canteiro-alertas'
   vehicle learning on the fixed lens (decision 0011), one item per `V-NNN` of the day
-  (`/var/lib/canteiro-alertas/veiculos/veiculos.jsonl`, photo = `crops/<visit>.jpg`); trucks are the
+  (`/var/lib/canteiro-alertas/veiculos/veiculos.jsonl`, photo = `crops/<visit>.jpg`) — and, since
+  2026-12-01 (pedido Eduardo), one per visit the gallery could NOT identify ("Carro branco · sem
+  identificação"; the same description ≤ `VEIC_MESMO_S` 30 min from a shown item is that item), with
+  "do outro lado da rua, na cerca" + "visto até HH:MM" for a car parked at the fence (canteiro-alertas
+  rule `cerca`); a visit promoted to a V-NNN later shows under its id; trucks are the
   rows of the `hoje` source (alerts 🚚 + Claudinho + the group's confirmation — one row per truck,
   arrival and exit together), photo = the alert's (`caminhoes/<event>.jpg`, the exit photo once it
   left), zoomed to the truck at the point of its Frigate path nearest the photo. The whole folder is

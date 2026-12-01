@@ -2151,6 +2151,7 @@ VEIC_S = int(E("VEIC_S", "20"))                                # re-read the day
 VEIC_SLIDE_S = float(E("VEIC_SLIDE_S", "5"))
 VEIC_LIVE_SLIDE_S = float(E("VEIC_LIVE_SLIDE_S", "30"))        # the live PT2 item stays 30 s (Eduardo 01/12/2026)
 VEIC_NOVO_S = int(E("VEIC_NOVO_S", "600"))
+VEIC_MESMO_S = int(E("VEIC_MESMO_S", "1800"))   # unidentified car with the same description ≤ this from a shown one = it
 VEIC_PT2 = E("VEIC_PT2", "canteiro2_pt")                       # "" = no live item
 VEIC_PT2_HOLD_S = int(E("VEIC_PT2_HOLD_S", "300"))
 VEIC_PT2_LABELS = {s.strip() for s in E("VEIC_PT2_LABELS", "car,truck,bus").split(",") if s.strip()}
@@ -2199,32 +2200,58 @@ def _top(d: dict) -> str:
     return max(d, key=d.get) if d else ""
 
 
+def _desc_txt(vs: list[dict]) -> tuple[str, str]:
+    """("Picape branca", tipo) summed over the rows' descriptors."""
+    soma: dict[str, dict[str, float]] = {"tipo": {}, "cor": {}}
+    for r in vs:
+        for k in soma:
+            for c, p in ((r.get("desc") or {}).get(k) or {}).items():
+                soma[k][c] = soma[k].get(c, 0) + p
+    tipo = _top(soma["tipo"])
+    nome, gen = TIPO_V.get(tipo, ("Veículo", "m"))
+    cor = COR_V.get(_top(soma["cor"]))
+    return (f"{nome} {cor[1 if gen == 'f' else 0]}" if cor else nome), tipo
+
+
+def _na_cerca(r: dict) -> bool:
+    return r.get("zona") == "cerca" or r.get("dom") == "cerca"
+
+
 def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
-    """One item per vehicle the fixed lens learned today (V-NNN), first arrival first."""
+    """One item per vehicle the fixed lens learned today (V-NNN), first arrival first — plus one
+    per visit it saw but could NOT identify (desfecho "indeterminado", or "ignorado" when the car
+    was parked across the street at the fence: pedido Eduardo 01/12/2026, the Superbeton pickup
+    and the Naport hatch were seen and never reached the card). A doubt about WHO never hides
+    that someone came; the owner of a V-NNN still never comes here."""
     rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
     antes: dict[str, float] = {}       # V-NNN -> last visit before today
     hoje: dict[str, list[dict]] = {}
+    fim: dict[str, float] = {}         # visit -> last sighting (the visit closed 20 min after it)
+    com_id: set[str] = set()           # visits that have (or later got) a V-NNN
+    sem_id: dict[str, dict] = {}
     for r in rows:
-        if r.get("tipo") == "fim" or not r.get("veiculo") or "inicio" not in r:
+        k = r.get("visita")
+        if r.get("tipo") == "fim":
+            if k:
+                fim[k] = max(fim.get(k, 0.0), float(r.get("fim") or 0.0))
             continue
-        if r["inicio"] < t0:
-            antes[r["veiculo"]] = max(antes.get(r["veiculo"], 0), r["inicio"])
-        elif r["inicio"] < t1:
-            hoje.setdefault(r["veiculo"], []).append(r)
+        if "inicio" not in r:
+            continue
+        if r.get("veiculo"):
+            com_id.add(k)
+            if r["inicio"] < t0:
+                antes[r["veiculo"]] = max(antes.get(r["veiculo"], 0), r["inicio"])
+            elif r["inicio"] < t1:
+                hoje.setdefault(r["veiculo"], []).append(r)
+        elif t0 <= r["inicio"] < t1 and r.get("direcao") != "saindo" and k and (
+                r.get("desfecho") == "indeterminado" or (_na_cerca(r) and r.get("desfecho") == "ignorado")):
+            sem_id.setdefault(k, r)
     out = []
     for vid, vs in hoje.items():
         vs.sort(key=lambda r: r["inicio"])
-        soma: dict[str, dict[str, float]] = {"tipo": {}, "cor": {}}
-        for r in vs:
-            for k in soma:
-                for c, p in ((r.get("desc") or {}).get(k) or {}).items():
-                    soma[k][c] = soma[k].get(c, 0) + p
-        tipo = _top(soma["tipo"])
+        desc, tipo = _desc_txt(vs)
         if tipo == "moto":
             continue
-        nome, gen = TIPO_V.get(tipo, ("Veículo", "m"))
-        cor = COR_V.get(_top(soma["cor"]))
-        desc = f"{nome} {cor[1 if gen == 'f' else 0]}" if cor else nome
         chegadas, fora = [vs[0]["inicio"]], False
         for r in vs[1:]:
             if fora and r.get("direcao") != "saindo":
@@ -2239,16 +2266,41 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
             l2 = [(f"já veio em {dt.datetime.fromtimestamp(antes[vid], TZ):%d/%m}", DIM)]
         else:
             l2 = []
+        if any(_na_cerca(r) for r in vs):
+            l2.append(("parado na cerca", DIM))
         if fora:
             l2.append((f"saiu {hm[-1]}", DIM))
         elif len(set(hm)) > 1:
             vistos = sorted(set(hm))
             l2.append(("vista " + (" e ".join(vistos) if len(vistos) <= 3 else f"{vistos[0]} a {vistos[-1]}"), DIM))
+        elif _na_cerca(vs[-1]) and fim.get(vs[-1]["visita"], 0) - vs[-1]["inicio"] >= 60:
+            l2.append((f"visto até {dt.datetime.fromtimestamp(fim[vs[-1]['visita']], TZ):%H:%M}", DIM))
         foto = next((VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg" for r in vs
                      if (VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg").exists()), None)
         out.append({"key": "v-" + vid, "tipo": "carro", "inicio": vs[0]["inicio"], "chegada": chegadas[-1],
                     "voltou": len(chegadas) > 1, "hora": hora, "l1": f"{desc} · {vid}", "l2": l2,
                     "foto": str(foto) if foto else None, "foto_ts": vs[0]["inicio"]})
+    vistos = [(i["l1"].split(" · ")[0], i["inicio"]) for i in out]
+    for k, r in sorted(sem_id.items(), key=lambda kv: kv[1]["inicio"]):
+        if k in com_id:
+            continue                             # promoted to a V-NNN since: it is in the loop above
+        desc, tipo = _desc_txt([r])
+        if tipo in ("moto", "outro", ""):
+            continue
+        # the same description ≤ 30 min from an item already shown = the same car seen again (the
+        # Naport hatch at 10:20 and 10:21; the SUV at 15:09 that became V-017 at 15:11)
+        if any(d == desc and abs(t - r["inicio"]) <= VEIC_MESMO_S for d, t in vistos):
+            continue
+        vistos.append((desc, r["inicio"]))
+        cerca = _na_cerca(r)
+        l2 = [("do outro lado da rua, na cerca" if cerca else "não identificado", AMBER if cerca else DIM)]
+        if fim.get(k, 0) - r["inicio"] >= 60:
+            l2.append((f"visto até {dt.datetime.fromtimestamp(fim[k], TZ):%H:%M}", DIM))
+        foto = VEIC_DIR / "veiculos" / "crops" / f"{k}.jpg"
+        out.append({"key": "u-" + k, "tipo": "carro", "inicio": r["inicio"], "chegada": r["inicio"],
+                    "voltou": False, "hora": dt.datetime.fromtimestamp(r["inicio"], TZ).strftime("%H:%M"),
+                    "l1": f"{desc} · sem identificação", "l2": l2,
+                    "foto": str(foto) if foto.exists() else None, "foto_ts": r["inicio"]})
     return out
 
 

@@ -120,8 +120,8 @@ from canteiro.decisions import (MAX_SIDE, BudgetExceeded, Client, build_payload,
                                 data_url, estimate_image_tokens, estimate_text_tokens,
                                 prepare_image, usd)
 from canteiro.questions import CAMINHOES, contexto, question_set  # noqa: E402
-from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_FIXA, HR_MIN_DUR, Desc, Registro,  # noqa: E402
-                               Visita, VisitasAbertas, apelido_auto, casar_galeria,
+from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
+                               Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, na_cerca, promover,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
                                registro_from_json, registro_to_json)
 
@@ -162,6 +162,14 @@ VEIC_DOM = DOM_FIXA if VEICULOS_LENTE == ENTRADA_LENTE else None   # domínio da
 VEICULOS_MIN_DUR_S = int(E("VEICULOS_MIN_DUR_S", "5"))   # lente da entrada, sem direção clara: evento mínimo (era 20 s; < isto = passou na rua)
 REVER_MAX = int(E("VEICULOS_REVER_MAX", "8"))        # rodadas à espera da gravação antes de desistir da observação
 TRAVESSIA_GAP_S = int(E("TRAVESSIA_GAP_S", "30"))    # 2 eventos do Frigate na mesma direção a ≤ isto = a mesma travessia
+# Parado na cerca (pedido Eduardo 01/12/2026): carro parado do outro lado da rua, junto à cerca, na
+# lente da entrada — decidido pela CAIXA do evento (o quadro inteiro pode estar dominado por um
+# caminhão em primeiro plano: o hatch da Naport saiu "betoneira 0,98"). Vira uma visita no domínio
+# `cerca` (galeria só entre fotos de longe) e aparece no card VEÍCULOS NA OBRA.
+CERCA_ON = E("CERCA", "1") == "1"
+CERCA_Y_MAX = float(E("CERCA_Y_MAX", "0.30"))       # base da caixa acima disto (a faixa da cerca)
+CERCA_AREA_MAX = float(E("CERCA_AREA_MAX", "0.02"))  # e área pequena (longe)
+CERCA_MIN_S = int(E("CERCA_MIN_S", "180"))           # parado ao menos isto (quem só passa na rua não conta)
 ENTRADA_SENTIDO = int(E("ENTRADA_SENTIDO", "-1"))    # sinal de dx de quem CHEGA (−1: x caindo = entrando, lente fixa 09/11/2026)
 DIRECAO_ESPERA_S = int(E("DIRECAO_ESPERA_S", "30"))  # evento aberto sem direção clara: espera até isto antes de avaliar
 # Saída observada (regra 2g, 22/11/2026): atual = só registra `saida_veto`; v1 = a recusa vale ("parado")
@@ -217,6 +225,7 @@ VEIC_DIR = STATE_DIR / "veiculos"
 VEIC_JSON = VEIC_DIR / "veiculos.json"
 VEIC_LOG = VEIC_DIR / "veiculos.jsonl"
 VEIC_ABERTAS = VEIC_DIR / "abertas.json"
+PROMOVER = VEIC_DIR / "promover.json"                # pedidos da página: visita indeterminada → V-NNN (rodada semanal)
 REFS = VEIC_DIR / "refs"
 CROPS = VEIC_DIR / "crops"                         # recorte em alta de TODA visita (reinterpretação)
 CAM_DIR = STATE_DIR / "caminhoes"                  # snapshot de cada caminhão que abriu episódio (galeria do dia)
@@ -459,11 +468,13 @@ def one_round(motor: Motor, classify: Classifier, first: bool) -> bool:
         fechadas = CADASTRO.abertas.fechar(now)
         if fechadas:
             with VEIC_LOG.open("a", encoding="utf-8") as fh:
-                for v in fechadas:
-                    if v.get("veiculo"):
-                        fh.write(json.dumps({"tipo": "fim", "visita": v["key"], "veiculo": v["veiculo"],
-                                             "inicio": v["inicio"], "fim": v["fim"]}) + "\n")
+                for v in fechadas:               # com ou sem id (o card mostra a saída dos não identificados)
+                    fh.write(json.dumps({"tipo": "fim", "visita": v["key"], "veiculo": v.get("veiculo"),
+                                         "inicio": v["inicio"], "fim": v["fim"],
+                                         **({"zona": v["zona"]} if v.get("zona") else {})}) + "\n")
             CADASTRO.salvar()
+    if PROMOVER.exists():
+        changed = promover_pedidos(now) or changed
     for eid in list(REVER):                      # observação à espera da gravação (lente da entrada)
         r = REVER.pop(eid)
         aprender(eid, r["start"], r["last"], r["box"], classify, now, direcao=r["direcao"],
@@ -476,6 +487,8 @@ def one_round(motor: Motor, classify: Classifier, first: bool) -> bool:
     for e in sorted(frigate_events(now - JANELA_S), key=lambda e: e["start_time"]):
         eid, start = e["id"], float(e["start_time"])
         last = float(e.get("end_time") or now)
+        if CERCA_ON and APRENDER and (e.get("camera") or FRIGATE_CAMERA) == VEICULOS_LENTE:
+            changed = cerca(e, eid, start, last, classify, now) or changed
         if motor.visto(eid):
             motor.atualizar(eid, last)
             if e.get("end_time") and motor.a_rever(eid):     # regra 2i: julgado aberto, relido no fim
@@ -551,7 +564,10 @@ def one_round(motor: Motor, classify: Classifier, first: bool) -> bool:
                     # sem esperar 20 s (Eduardo 26/11/2026: "o carro pode estacionar numa parte não
                     # visível da imagem e apenas passar na frente da lente"): chegando/saindo sempre;
                     # parado/sem direção a partir de VEICULOS_MIN_DUR_S (menos que isso = rua)
-                    if direcao in ("chegando", "saindo") or last - start >= VEICULOS_MIN_DUR_S:
+                    if CERCA_ON and direcao not in ("chegando", "saindo") and na_cerca(box, CERCA_Y_MAX,
+                                                                                       CERCA_AREA_MAX):
+                        pass                     # parado na cerca: a regra da cerca cuida (≥ CERCA_MIN_S)
+                    elif direcao in ("chegando", "saindo") or last - start >= VEICULOS_MIN_DUR_S:
                         rec["veiculo"] = aprender(eid, start, last, box, classify, now, direcao=direcao or "passando",
                                                   trilha=(e.get("data") or {}).get("path_data") or [])
                 elif last - start >= HR_MIN_DUR:
@@ -838,6 +854,7 @@ class Cadastro:
 
 CADASTRO: Cadastro | None = None
 PENDENTES: dict[str, float] = {}       # carro/van visto com < 20 s, ainda em curso
+CERCA_FEITAS: dict[str, str | None] = {}   # evento parado na cerca já aprendido → V-NNN (ou None)
 REVER: dict[str, dict] = {}            # travessia cuja gravação ainda não existe: tenta nas próximas rodadas
 ULTIMA_TRAVESSIA: dict = {}            # {"fim", "direcao", "veiculo"} da última travessia aprendida
 
@@ -853,7 +870,8 @@ def recorte_travessia(start: float, last: float, box, trilha) -> bytes | None:
     return None
 
 
-def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, tentativa=0) -> str | None:
+def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, tentativa=0,
+             zona=None) -> str | None:
     """Uma observação nova de carro/van → recorte em alta + descrição + casamento. Parado: uma
     VISITA (mesmo lugar, ≤ 20 min). Travessia da lente da entrada (``direcao`` chegando |
     saindo): cada uma é uma observação; duas na mesma direção a ≤ TRAVESSIA_GAP_S são o mesmo
@@ -888,6 +906,8 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         if not nova:
             CADASTRO.salvar()
             return vis.get("veiculo")
+        if zona:
+            vis["zona"] = zona
         raw = recorte_alta(FRIGATE_URL, VEICULOS_LENTE, start, last - start, box)
     if raw is None:                          # sem gravação: não aprende (só log)
         log(f"{eid}: sem quadro da gravação — visita não aprendida")
@@ -900,7 +920,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     desc = Desc.from_answers(ans) if ans else None
     v = Visita(dt.datetime.fromtimestamp(start, TZ).strftime("%Y-%m-%d"), start, last, box, [eid], eid,
                (box[2] * box[3]) if box else 0.0, desc)
-    v.dom, v.direcao = VEIC_DOM, direcao
+    v.dom, v.direcao = zona or VEIC_DOM, direcao
     probs_log: dict = {}
 
     def galeria(cands):
@@ -932,7 +952,8 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         fh.write(json.dumps({"ts": now, "visita": eid, "inicio": start, "box": box, "veiculo": vid,
                              "novo": novo_veiculo, "desfecho": desfecho, "galeria": probs_log,
                              "desc": desc.to_json() if desc else None,
-                             "lente": VEICULOS_LENTE, **({"dom": VEIC_DOM} if VEIC_DOM else {}),
+                             "lente": VEICULOS_LENTE, **({"dom": v.dom} if v.dom else {}),
+                             **({"zona": zona} if zona else {}),
                              **({"direcao": direcao} if direcao else {}),
                              **({"fim": last} if travessia else {})}, ensure_ascii=False) + "\n")
     CADASTRO.salvar()
@@ -949,6 +970,72 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
             except Exception as ex:  # noqa: BLE001
                 log(f"aviso de desconhecido falhou: {ex}")
     return vid
+
+
+def cerca(e: dict, eid: str, start: float, last: float, classify, now: float) -> bool:
+    """Regra "parado na cerca" (pedido Eduardo 01/12/2026): evento da lente da entrada com a caixa
+    na faixa da cerca (``na_cerca``) e parado ≥ CERCA_MIN_S → uma visita no domínio ``cerca``
+    (recorte em alta da caixa + descrição + galeria só entre carros da cerca). Uma vez por evento;
+    o mesmo carro em vários eventos seguidos vira UMA visita (VisitasAbertas, mesmo lugar ≤ 20 min)."""
+    if eid in CERCA_FEITAS:                      # segue parado: a visita vai até o fim do evento
+        for v in CADASTRO.abertas.abertas if CADASTRO is not None else []:
+            if eid in v["eventos"] and last > v["fim"]:
+                v["fim"] = last
+        return False
+    box = (e.get("data") or {}).get("box")
+    if not na_cerca(box, CERCA_Y_MAX, CERCA_AREA_MAX) or last - start < CERCA_MIN_S:
+        return False
+    if e.get("label") not in ("car", "truck", "bus"):
+        return False
+    CERCA_FEITAS[eid] = aprender(eid, start, last, box, classify, now, zona=DOM_CERCA)
+    while len(CERCA_FEITAS) > 200:
+        CERCA_FEITAS.pop(next(iter(CERCA_FEITAS)))
+    log(f"{eid}: parado na cerca desde {hhmm(start)} → {CERCA_FEITAS[eid] or 'não identificado'}")
+    return True
+
+
+def promover_pedidos(now: float) -> bool:
+    """Pedidos da rodada semanal (``promover.json``: ``[{"visita", "destino"?}]``) — visita
+    indeterminada que o Eduardo identificou na página vira V-NNN (ou entra no ``destino``). Cada
+    promoção grava uma linha da visita COM o id (``desfecho: promovido``): o card e a sincronização
+    passam a vê-la como do veículo. O arquivo some depois de lido."""
+    global CADASTRO
+    CADASTRO = CADASTRO or Cadastro()
+    try:
+        pedidos = json.loads(PROMOVER.read_text(encoding="utf-8"))
+    except ValueError as ex:
+        log(f"promover.json ilegível: {ex}")
+        PROMOVER.unlink(missing_ok=True)
+        return False
+    linhas = {}
+    with VEIC_LOG.open(encoding="utf-8") as fh:
+        for ln in fh:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if r.get("visita") and r.get("desc") and not r.get("tipo"):
+                linhas[r["visita"]] = r
+    feitos = []
+    with VEIC_LOG.open("a", encoding="utf-8") as fh:
+        for p in pedidos:
+            k, destino = p.get("visita"), p.get("destino")
+            r, crop = linhas.get(k), CROPS / f"{k}.jpg"
+            if r is None or not crop.exists():
+                log(f"promover {k}: visita sem descrição ou sem recorte — ignorado")
+                continue
+            v = promover(CADASTRO.reg, k, r["desc"], r.get("dom") or VEIC_DOM, destino)
+            if v is None:
+                log(f"promover {k}: destino {destino} não existe — ignorado")
+                continue
+            (REFS / f"{k}.jpg").write_bytes(crop.read_bytes())
+            fh.write(json.dumps({**r, "ts": now, "veiculo": v.id, "novo": False, "desfecho": "promovido",
+                                 **({"destino": destino} if destino else {})}, ensure_ascii=False) + "\n")
+            feitos.append(f"{k[-6:]}→{v.id}")
+    CADASTRO.salvar()
+    PROMOVER.unlink(missing_ok=True)
+    log("promovidos: " + (", ".join(feitos) or "nenhum"))
+    return bool(feitos)
 
 
 def podar_crops() -> None:
