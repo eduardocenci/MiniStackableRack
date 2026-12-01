@@ -214,3 +214,33 @@ services:
       # (veiculos/veiculos.jsonl + crops, alertas.jsonl, caminhoes/ photos) - read-only
       - /var/lib/canteiro-alertas:/alertas:ro
     command: ["python3", "/app/canteiro-painel.py"]
+
+  canteiro-enquadra:
+    # Automatic framing of the 2nd camera's PT lens (canteiro2_pt, the brita access behind the shed)
+    # - pedido Eduardo 01/12/2026: while a vehicle is in the lens (Frigate event, or the Decisions API
+    # sees one), move the lens until it fits; re-check at most every 5 min; back home when it leaves.
+    # Code: homes/ara/canteiro/enquadra.py (mounted until the next image build copies it in).
+    # Moves go over SSH to ara-raspberrypi2 with a key whose authorized_keys line can only run
+    # `move`/`stop` on camera 2 (scripts/raspberry-pi/ara-raspberrypi/ptz/canteiro-ptz2-guard).
+    # MODE: sombra (decide + log, no move) | live (moves). The Decisions API key is the one
+    # canteiro-alertas uses (its env file) - the OpenAI account only accepts calls from this host.
+    image: canteiro-jobs:local
+    container_name: canteiro-enquadra
+    network_mode: host
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    env_file: env/canteiro-alertas.env
+    environment:
+      TZ: America/Sao_Paulo
+      PYTHONUNBUFFERED: "1"
+      MODE: live
+      STATE_DIR: /var/lib/canteiro-enquadra
+      PTZ_HOST: ara-raspberrypi2
+      PTZ_USER: eduardocenci
+      HOME: /tmp
+    volumes:
+      - /var/lib/canteiro-enquadra:/var/lib/canteiro-enquadra
+      - /home/eduardocenci/canteiro-jobs/canteiro/enquadra.py:/app/canteiro/enquadra.py:ro
+    working_dir: /app
+    command: ["python3", "-m", "canteiro.enquadra", "loop"]
