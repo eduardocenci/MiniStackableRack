@@ -68,6 +68,22 @@ clip still on disk (640×480, 5 fps): blind 207/460 frames at 0.8 — exactly wh
 moved — vs 53/460 at 1.0 (start-up only). Any lens where vehicles pass close enough to fill
 the frame has the same blind spot.
 
+**Backup record of the 4 canteiro lenses — `*_reserva` cameras (since 2026-12-01)**:
+`canteiro_reserva`, `canteiro_fixa_reserva`, `canteiro2_pt_reserva`, `canteiro2_fixa_reserva`
+record each lens' **640×480 H264 substream continuously, kept 1 day** (`continuous.days: 1`),
+detect off (no events, no detector load — the `detect` role is only the decoder Frigate
+requires, at 1 fps), out of birdseye. Why: the iM9 sometimes stops sending **video** on a
+main stream for 30 s to 6 min while the sub keeps going. Detection runs on the sub, so the
+alert still opens, but the record process (on the main) only writes segments "Invalid or
+missing video stream … Discarding" and the watchdog restarts it every 2 min. On 01/12/2026
+`canteiro_fixa` had an alert from 16:27:14 and a `car` (a concrete mixer) at 16:30:25, and no
+recording 16:27:13–16:31:34; `canteiro-quadros` saw the same hole at the canteiro relay itself
+(main 0 frames 16:27:35–16:33:30, sub at 15 fps), so it is the camera, not the Starlink. In
+111 min that afternoon: fixa 8 stalls ≥ 20 s, fixa2 4, PT and PT2 none. When a main recording
+has a hole, open the same minute on the `*_reserva` camera (Frigate UI → the "reserva"
+camera, or `/api/<cam>_reserva/recordings`). Cost: ~40–50 kB/s per sub ≈ 4 GB/day each,
+~16 GB on disk for the four; no extra upload (same go2rtc restream the detect already pulls).
+
 **The configured days are a ceiling, not a promise.** Frigate deletes the
 oldest recordings whenever the disk holding `/media/frigate/recordings` has
 less than ~1 h of all-camera bitrate free (≈ 3.3 GB here), regardless of
