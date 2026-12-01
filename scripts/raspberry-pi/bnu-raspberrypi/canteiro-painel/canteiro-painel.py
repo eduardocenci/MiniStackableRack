@@ -621,12 +621,13 @@ CLAUD2_RE = re.compile(r"^\U0001FAE1\s*(\d{1,3})\s*%\s*confiante\s*—\s*([^·]+
 SAIU_RE = re.compile(r"^\U0001FAE1\s*Saiu às (\d{1,2}:\d{2})\s*—\s*o caminhão das (\d{1,2}:\d{2})")
 # the betoneira counter at the pump (canteiro-betoneiras, rear lens PT2 - 01/12/2026):
 # "🚧 *6ª betoneira na bomba* — 13:50" + "_a 5ª descarregou 13:04–13:25 (21 min)_", and at the end
-# "🏗️ *Concretagem — 8 betoneiras na bomba* (09:48–16:30)" + one "Nª HH:MM–HH:MM (NN min)" line each
+# "🏗️ *Concretagem — 8 betoneiras na bomba* (09:48–16:30)" + one "Nª descarga: HH:MM–HH:MM (NN min)" line each
+# (then the project's planned volumes - ignored here)
 BOMBA_RE = re.compile(r"^\U0001F6A7\s*\*?(\d{1,2})ª betoneira na bomba\*?\s*—\s*(\d{1,2}:\d{2})")
 BOMBA_ANT_RE = re.compile(r"a (\d{1,2})ª descarregou (\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})")
 BOMBA_FIM_RE = re.compile(r"^\U0001F3D7️?\s*\*?Concretagem\s*—\s*(\d{1,2}) betoneiras? na bomba\*?\s*"
                           r"\((\d{1,2}:\d{2}|\?)\s*[–-]\s*(\d{1,2}:\d{2}|\?)\)")
-BOMBA_LINHA_RE = re.compile(r"^(\d{1,2})ª (\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2}|…)", re.M)
+BOMBA_LINHA_RE = re.compile(r"^(\d{1,2})ª (?:descarga:\s*)?(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2}|…)", re.M)
 
 
 def _concretagem(msgs: list[dict]) -> dict | None:
