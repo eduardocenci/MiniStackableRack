@@ -11,6 +11,22 @@ at its rest position looking right — the right half of the mosaic
 manual `move` changes that framing; the firmware does not return the lens
 after a manual move. Use `snap` freely (it moves nothing).
 
+**2nd iM9 (192.168.1.106) — automated since 2026-12-01 (pedido Eduardo).** The
+PT lens of the second camera (`canteiro2_pt`, the brita access behind the shed)
+is aimed by `canteiro-enquadra` on bnu-raspberrypi (code: `homes/ara/canteiro/enquadra.py`).
+It frames a parked truck, re-checks it at most every 5 min, and goes back home when the
+truck leaves. The camera's own auto-tracking is off in the Mibo app. That service reaches
+this host over SSH with a dedicated key whose `authorized_keys` line is
+`restrict,from="<bnu-raspberrypi tailnet IP>",command="/usr/local/bin/canteiro-ptz2-guard"`.
+[`canteiro-ptz2-guard`](canteiro-ptz2-guard) accepts only `move <vx> <vy> <s>`
+(|v| ≤ 1, 0 < s ≤ 2) or `stop`. It runs this CLI with
+`CANTEIRO_PTZ_ENV=/etc/canteiro-ptz2.env` (640 root:eduardocenci, `.env`
+`ARA_CANTEIRO_CAM2_KEY`). Measured on 2026-12-01 on camera 2: `vx > 0` pans RIGHT, `vy > 0`
+tilts UP, and 0.3 s of tilt at 0.4 moves the view by about 11 % of the frame height.
+Something attached in front of this lens shows as a blurred column in every frame. A manual
+`move` here desynchronises the service's dead-reckoned position (`estado.json`): run
+`python -m canteiro.enquadra marca-casa` in the `canteiro-enquadra` container afterwards.
+
 ```bash
 ssh eduardocenci@ara-raspberrypi2 "canteiro-ptz move -0.4 0 1"   # pan burst
 ssh eduardocenci@ara-raspberrypi2 "canteiro-ptz snap"            # keyframe JPEG

@@ -24,7 +24,9 @@ Usage:
                                     only to document the firmware behavior
 
 Credentials: /etc/canteiro-ptz.env (CAM_HOST, CAM_USER, CAM_PASS — the
-camera device password, .env ARA_CANTEIRO_CAM_KEY). SOAP faults arrive as
+camera device password, .env ARA_CANTEIRO_CAM_KEY). CANTEIRO_PTZ_ENV picks
+another file: /etc/canteiro-ptz2.env = the 2nd iM9 (192.168.1.106, .env
+ARA_CANTEIRO_CAM2_KEY), used by canteiro-ptz2-guard. SOAP faults arrive as
 HTTP 200 on this firmware; bodies are inspected for <Fault>.
 """
 import base64
@@ -38,7 +40,7 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
-ENV_FILE = "/etc/canteiro-ptz.env"
+ENV_FILE = os.environ.get("CANTEIRO_PTZ_ENV", "/etc/canteiro-ptz.env")
 PROFILE = "Profile000"          # PT lens; the fixed lens has no PTZ config
 SCHEMA_NS = "http://www.onvif.org/ver10/schema"
 PTZ_NS = 'xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"'
