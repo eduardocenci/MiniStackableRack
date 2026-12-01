@@ -619,6 +619,86 @@ ALERTA_RE = re.compile(r"^(?:\U0001F69A|\U0001F6A7)\s*\*?Caminh[ãa]o\s*(?:de\s+
 CLAUD_RE = re.compile(r"^\U0001FAE1\s*(\d{1,3})\s*%\s*confiante\s*—\s*([^·]+?)\s*·\s*(.+?)\s*\((CON-\d+\w?)[^)]*\)\s*:\s*(.*)", re.S)
 CLAUD2_RE = re.compile(r"^\U0001FAE1\s*(\d{1,3})\s*%\s*confiante\s*—\s*([^·]+?)\s*·\s*([^:(]+?)\s*[:(](.*)", re.S)
 SAIU_RE = re.compile(r"^\U0001FAE1\s*Saiu às (\d{1,2}:\d{2})\s*—\s*o caminhão das (\d{1,2}:\d{2})")
+# the betoneira counter at the pump (canteiro-betoneiras, rear lens PT2 - 01/12/2026):
+# "🚧 *6ª betoneira na bomba* — 13:50" + "_a 5ª descarregou 13:04–13:25 (21 min)_", and at the end
+# "🏗️ *Concretagem — 8 betoneiras na bomba* (09:48–16:30)" + one "Nª HH:MM–HH:MM (NN min)" line each
+BOMBA_RE = re.compile(r"^\U0001F6A7\s*\*?(\d{1,2})ª betoneira na bomba\*?\s*—\s*(\d{1,2}:\d{2})")
+BOMBA_ANT_RE = re.compile(r"a (\d{1,2})ª descarregou (\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})")
+BOMBA_FIM_RE = re.compile(r"^\U0001F3D7️?\s*\*?Concretagem\s*—\s*(\d{1,2}) betoneiras? na bomba\*?\s*"
+                          r"\((\d{1,2}:\d{2}|\?)\s*[–-]\s*(\d{1,2}:\d{2}|\?)\)")
+BOMBA_LINHA_RE = re.compile(r"^(\d{1,2})ª (\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2}|…)", re.M)
+
+
+def _concretagem(msgs: list[dict]) -> dict | None:
+    """Today's pour as the pump counter told the group: one entry per betoneira that backed onto the
+    hopper ({n, ini, fim}), and the pump's end once the summary came. The counter, not the fixed
+    lens, owns the betoneiras of a pour: the fixed lens misses some and mis-numbers the rest
+    (01/12/2026: 5 at the pump, 3 alerts, the 4th called "3º do dia")."""
+    bs: dict[int, dict] = {}
+    fim = None
+    for m in sorted(msgs, key=lambda x: x.get("ts", 0)):
+        b = str(m.get("body") or "").strip()
+        if not m.get("from_me") or not b:
+            continue
+        head = b.split("\n", 1)[0]
+        a = BOMBA_RE.match(head)
+        if a:
+            bs.setdefault(int(a.group(1)), {"n": int(a.group(1)), "fim": None})["ini"] = a.group(2)
+            p = BOMBA_ANT_RE.search(b)
+            if p:
+                bs.setdefault(int(p.group(1)), {"n": int(p.group(1))}).update(ini=p.group(2), fim=p.group(3))
+            continue
+        f = BOMBA_FIM_RE.match(head)
+        if f:
+            fim = f.group(3) if f.group(3) != "?" else None
+            for x in BOMBA_LINHA_RE.finditer(b):
+                bs.setdefault(int(x.group(1)), {"n": int(x.group(1))}).update(
+                    ini=x.group(2), fim=None if x.group(3) == "…" else x.group(3))
+    if not bs:
+        return None
+    lista = [bs[k] for k in sorted(bs) if bs[k].get("ini")]
+    return {"betoneiras": lista, "fim": fim} if lista else None
+
+
+def _com_concretagem(rows: list[dict], conc: dict | None) -> list[dict]:
+    """With the pump counter on, the fixed lens' betoneira rows (some missing, none closed) become ONE
+    row for the pour: the counter's count and times, the company/contract Claudinho or the group gave
+    to any of those betoneiras."""
+    if not conc:
+        return rows
+    bets = [r for r in rows if "betoneira" in _key(r.get("veiculo") or "")]
+    ident = next((r for r in bets if r.get("confirmado")), None) or max(
+        (r for r in bets if r.get("empresa")), key=lambda r: r.get("conf", 0), default=None)
+    bs = conc["betoneiras"]
+    row = {"chegou": bs[0]["ini"], "horas": [b["ini"] for b in bs], "ultima": bs[-1]["ini"], "veiculo": "betoneira",
+           "saiu": conc.get("fim"), "so_saida": False, "conf": 0, "tipo": "", "empresa": "", "con": "", "o_que": "",
+           "ids": [i for r in bets for i in r.get("ids") or []], "concretagem": conc}
+    if ident:
+        row.update({k: ident[k] for k in ("conf", "tipo", "empresa", "con", "o_que", "quem", "confirmado") if k in ident})
+    out = [r for r in rows if r not in bets] + [row]
+    return sorted(out, key=lambda r: r["chegou"].zfill(5))
+
+
+def _linha_concretagem(t: dict, falta: list[dict]) -> dict:
+    """The PRESENTE HOJE row of a pour: "Superbeton · 6 betoneiras na bomba", "6ª na bomba desde 13:50"."""
+    bs = t["concretagem"]["betoneiras"]
+    ult = bs[-1]
+    n = max(b["n"] for b in bs)                  # the counter numbers them: a gap is a message never sent, not a missing truck
+    st = (f"{t['chegou']} → {t['saiu']}" if t["saiu"] else
+          f"{ult['n']}ª na bomba desde {ult['ini']}" if not ult.get("fim") else f"{ult['n']}ª saiu {ult['fim']}")
+    cf = t.get("confirmado")
+    ident = bool(t["empresa"]) and (bool(cf) or t["conf"] >= HOJE_CONF)
+    item = None
+    if ident and t["con"]:
+        cands = [e for e in falta if e["contrato"].split(" ")[0] == t["con"] and _compat(t["tipo"], e["o_que"])]
+        item = cands[0] if len(cands) == 1 else None
+    if item:
+        falta.remove(item)
+    tit = item["o_que"] if item else (t["o_que"] if ident and t["o_que"] else "Concretagem")
+    det = " · ".join(x for x in (t["empresa"] if ident else "", f"{n} betoneira{'s' if n != 1 else ''} na bomba",
+                                 "no previsto" if item else "") if x)
+    return {"box": "ok" if cf else "on", "titulo": tit[:1].upper() + tit[1:], "empresa": t["empresa"] if ident else "",
+            "det": det, "st": st}
 
 
 def src_hoje() -> dict:
@@ -643,7 +723,9 @@ def src_hoje() -> dict:
             erro = f"{type(e).__name__}: {e}"[:200]
     _confirmar(rows, vs)
     rows = _juntar_contratos(rows)
-    return {"dia": dia.isoformat(), "caminhoes": rows, "veredictos_n": len(vs), "veredictos_erro": erro}
+    conc = _concretagem([m for m in msgs if m.get("ts", 0) < t0 + 86400])
+    return {"dia": dia.isoformat(), "caminhoes": rows, "concretagem": conc,
+            "veredictos_n": len(vs), "veredictos_erro": erro}
 
 
 def _veredictos(dia: dt.date) -> list[dict]:
@@ -1309,7 +1391,7 @@ def render() -> Image.Image:
         hj = CACHE["hoje"]["data"]
         hd = dt.date.fromisoformat(hj["dia"]) if hj else now.date()
         antes = hd.isoformat() > dj["date"]             # tonight's Diário is not out yet
-        presentes = _presentes(hj["caminhoes"] if hj and antes else [], falta,
+        presentes = _presentes(_com_concretagem(hj["caminhoes"], hj.get("concretagem")) if hj and antes else [], falta,
                                CACHE["rede"]["data"] if antes and hd == now.date() else None, hd, now)
         if presentes:
             dr.text((xa, y), "PRESENTE HOJE" if hd == now.date() else f"PRESENTE {WD_PT[hd.weekday()].upper()} {hd:%d/%m}",
@@ -1674,6 +1756,9 @@ def _presentes(caminhoes: list[dict], falta: list[dict], rede: dict | None, hd: 
     of that company is a row too (suppliers that come by car) - REDE_AVISO_FORA never shows."""
     out: list[dict] = []
     for t in caminhoes:
+        if t.get("concretagem"):                     # the pump counter's row (one per pour)
+            out.append(_linha_concretagem(t, falta))
+            continue
         ident = bool(t["empresa"])
         ult = t.get("ultima") or t["chegou"]          # last arrival of the row (same contract again)
         hh, mm = (int(x) for x in ult.split(":"))
