@@ -7,6 +7,10 @@ hardcodes the credentials that the repo keeps in `.env` as `BNU_WAHA_*`).
 
 - Engine: **NOWEB** (Baileys, no browser), image `devlikeapro/waha` (CORE) —
   `GET /api/version` said `2026.8.1` on 2026-10-03.
+- WhatsApp Web client version: `WAHA_NOWEB_WA_VERSION: "auto-web"` in the
+  compose env (since 2026-11-30) — at every start WAHA fetches the live version
+  from web.whatsapp.com (log line `fetched the latest WhatsApp Web version`)
+  and falls back to its bundled one if the fetch fails. See incident 2026-11-30.
 - Session `default`, account +49 176 7239 2054, dashboard at
   `http://10.1.1.126:3000/dashboard`.
 - Webhook `message.any` events → `waha-listener` (see [../waha-listener/](../waha-listener/README.md)).
@@ -24,6 +28,26 @@ hardcodes the credentials that the repo keeps in `.env` as `BNU_WAHA_*`).
   webhook time.
 
 ## Incident log
+
+### 2026-11-30 — 405 client-version rejection again (RESOLVED 2026-11-30)
+
+From 21:14 BRT the session dropped (`Stream Errored`) and every login came back
+`Connection Failure`; status `STARTING` → `FAILED`, every `sendText`/`sendImage`
+answered **422** ("Session status is not as expected") — the Diário de Obra
+message, the truck alerts and the failure alerts themselves all went silent.
+The phone still listed the device as linked (not a logout). A plain
+`POST /api/sessions/default/restart` did not help. With `WAHA_LOG_LEVEL:
+"debug"` the disconnect showed `"reason":"405"`: WAHA was connecting with its
+bundled `2.3000.1043857760` (the same number the 2026-07-28 patch injected),
+which WhatsApp no longer accepted. **Fix:** `WAHA_NOWEB_WA_VERSION: "auto-web"`
+in `/opt/waha/docker-compose.yml` + `docker compose up -d` (22:16 BRT) — it
+fetched `2.3000.1056616254` and the session went `WORKING` at once; no image
+update, no QR; the Diário went out at 22:22. Debug log turned back off at
+22:24 (`auto-web` kept). Backup of the compose before the change:
+`/opt/waha/docker-compose.yml.bak-debug-20261130`. If 405 returns with
+`auto-web` on, look for the warning `failed to fetch the latest WhatsApp Web
+version` (fetch blocked → fell back to the bundled number); pin `x.y.z`
+explicitly, or with `WAHA_NOWEB_WA_VERSION_FORCE: "true"`.
 
 ### 2026-10-03 — listener never archived a media file (RESOLVED 2026-10-03)
 
@@ -105,7 +129,8 @@ existed as of 05/08).
    `docker compose up -d`, then look for
    `"lastDisconnect":{"error":{"data":{"reason":"..."` in `docker logs waha`.
    - `401` → logged out ⇒ re-scan QR via dashboard.
-   - `405` → client version rejected ⇒ this incident again: bump the pinned
+   - `405` → client version rejected ⇒ check `WAHA_NOWEB_WA_VERSION` is
+     `auto-web` (incident 2026-11-30); otherwise bump the pinned
      version number in the compose entrypoint (find the current one in the
      Baileys/WAHA issue trackers) or update WAHA.
 3. Smoke test send: `POST /api/sendText` to `SMOKETESTS_WHATSAPP_GROUP_JID`.
