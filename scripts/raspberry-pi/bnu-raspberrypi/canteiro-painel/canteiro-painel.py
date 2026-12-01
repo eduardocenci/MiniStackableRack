@@ -472,18 +472,22 @@ TAX_RE = re.compile(r"^\s*(ISS|INSS|IRRF|PIS|COFINS|CSLL|CSRF)\b", re.I)
 VENC_RE = re.compile(r"venc(?:imento|e|\.)?\s*(?:normal\s*|em\s*|:\s*)?(\d{2})/(\d{2})(?:/(\d{4}))?", re.I)
 BR_DATE = re.compile(r"^\s*(\d{2})/(\d{2})/(\d{4})\s*$")
 # Payment guidance written by the /atualiza scrutiny at the start of Observações (W), pedido Eduardo
-# 24/11/2026: "[pagar: sim — até seg 30/11 · taxa dos Bombeiros …]" / "[pagar: não — motivo]".
-# No mark = nobody checked the title yet ("A CONFERIR").
-PAGAR_RE = re.compile(r"\[\s*pagar\s*:\s*(sim|n[ãa]o)\b[\s—–\-:·,;]*([^\]]*)\]", re.I)
+# 24/11/2026: "[pagar: sim — até seg 30/11 · taxa dos Bombeiros …]" / "[pagar: não — motivo]" /
+# "[pagar: aguardando — boleto ainda não chegou …]" (nothing to check yet, regra Eduardo 30/11/2026).
+# No mark = nobody checked the title yet ("A CONFERIR"); home-ara scripts/pendencias.py lists those
+# to every /atualiza round.
+PAGAR_RE = re.compile(r"\[\s*pagar\s*:\s*(sim|n[ãa]o|aguardando)\b[\s—–\-:·,;]*([^\]]*)\]", re.I)
 
 
 def pagar_marca(obs: str) -> tuple[str, str, str]:
-    """Observações -> (pagar: "sim" | "nao" | "", the mark's text, the note without the mark)."""
+    """Observações -> (pagar: "sim" | "nao" | "aguardando" | "", the mark's text, the note without the mark)."""
     m = PAGAR_RE.search(obs or "")
     if not m:
         return "", "", " ".join((obs or "").split())
     resto = (obs[:m.start()] + " " + obs[m.end():]).strip(" |\n\t")
-    return ("sim" if m.group(1).lower() == "sim" else "nao"), " ".join(m.group(2).split()), " ".join(resto.split())
+    v = m.group(1).lower()
+    return ({"sim": "sim", "aguardando": "aguardando"}.get(v, "nao"), " ".join(m.group(2).split()),
+            " ".join(resto.split()))
 
 
 def dia_util(d: dt.date) -> dt.date:
@@ -1124,7 +1128,8 @@ def render() -> Image.Image:
         avencer = [t for t in d["titulos"] if prazo(t) >= hoje]
         vencidos = [t for t in d["titulos"] if prazo(t) < hoje][::-1]   # most recent first
         f_pl = font(F_HEAD, 17 if cv else 20)
-        PILL = {"sim": ("PAGAR", GREEN), "nao": ("NÃO PAGAR", RED), "": ("A CONFERIR", DIM)}
+        PILL = {"sim": ("PAGAR", GREEN), "nao": ("NÃO PAGAR", RED), "aguardando": ("AGUARDANDO", BLUE),
+                "": ("A CONFERIR", DIM)}
         maxl: dict[int, int] = {}      # id(title) -> guidance lines it may take (3, fewer when the card is full)
 
         def orient(t: dict, late: bool, draw: bool) -> int:

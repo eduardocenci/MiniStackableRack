@@ -88,6 +88,7 @@
   #dica b { display: block; color: #ecac3c; margin-bottom: 4px; }
   #dica i { display: block; font-style: normal; color: #60c878; margin-bottom: 4px; }
   #dica i.nao { color: #e86060; }
+  #dica i.agu { color: #6eaaf0; }
   #clip { position: fixed; inset: 0; z-index: 4; display: none; background: #000d;
           align-items: center; justify-content: center; }
   #clip.show { display: flex; }
@@ -169,6 +170,7 @@
       if (z.pagar) {
         const i = document.createElement('i'); i.textContent = z.pagar;
         if (z.pagar.startsWith('NÃO')) i.className = 'nao';
+        else if (z.pagar.startsWith('AGUARDANDO')) i.className = 'agu';
         dica.append(i);
       }
       if (z.texto) dica.append(document.createTextNode(z.texto));
