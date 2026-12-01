@@ -77,7 +77,9 @@ rotation as soon as they are known.
   mosaic) enters the rotation as **AO VIVO · PT2** (red) while Frigate sees a vehicle there, for as
   long as it does: an event of `car`/`truck`/`bus` open, or one ended less than `VEIC_PT2_HOLD_S`
   (300 s) ago — its events come in pieces with gaps of up to ~5 min. Shown at one frame per second
-  (`/api/canteiro2_pt/latest.jpg`), also intercalated.
+  (`/api/canteiro2_pt/latest.jpg`), also intercalated, and held **30 s** on screen each turn
+  (`VEIC_LIVE_SLIDE_S`, pedido Eduardo 01/12/2026) — the other slides keep 5 s. Frigate's `car`
+  threshold on this lens is 0.6 (the model has no truck class; pump and mixer score 0.6–0.8).
 - **One picture, three places** — the rotation runs here (`veic_loop`, 4 Hz) and draws the card
   (440×376 at x=376, y=334 of the 1920×720 band, `VEIC_GEO`): the PNG carries the slide of its
   minute; `/live` lays `/veic/card.jpg` over the PNG (`/veic.json` every second: geometry, current
