@@ -75,6 +75,17 @@ rotation as soon as they are known.
   arrival and exit together), photo = the alert's (`caminhoes/<event>.jpg`, the exit photo once it
   left), zoomed to the truck at the point of its Frigate path nearest the photo. The whole folder is
   mounted read-only at `/alertas` (compose).
+- **What a car item says** (since 2026-12-03, home-ara decision 0011 addendum 3, mockup approved by
+  Eduardo): line 1 = the COMPANY in amber + the name in the cadastro ("**Superbeton** · Volkswagen
+  Saveiro, branca") — never a person; the V-NNN closes line 2. A chip at the bottom right of the
+  photo says how it was recognised, from the day's first visit: RECONHECIDO (gallery), NOVO,
+  CONFIRMADO (promoted by Eduardo on the vehicles page), LIGADO · CONTINUAÇÃO / LIGADO · LETREIRO
+  (linked on its own) or SEM IDENTIFICAÇÃO; a chip next to the hour says the lens of the photo
+  (FIXA · PT2). Photo = the PT2 crop accepted for any of the day's visits (whole, over a blurred
+  fill of itself), else the fixed lens' crop. All of it comes from
+  `/var/lib/canteiro-alertas/veiculos/painel/cadastro.json` (+ `painel/pt2/<visit>.jpg`), written by
+  home-ara `python scripts/veiculos_pagina.py painel` (end of `ligar`, and the weekly round); re-read
+  when it changes; missing = the camera's description and the fixed lens' crop, as before.
 - **Priority** — a vehicle that arrived less than 10 min ago (`VEIC_NOVO_S`) gets an amber frame and
   "CHEGOU · HÁ N MIN" ("VOLTOU" when it left and came back) and comes back every other slide. The
   **PT lens of the 2nd camera** (`canteiro2_pt`, the brita access behind the shed — in no lens of the
