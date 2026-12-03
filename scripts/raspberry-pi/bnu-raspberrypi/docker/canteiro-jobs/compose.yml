@@ -202,7 +202,7 @@ services:
       REDE_AVISO: live
       REDE_AVISO_FORA: "Eduardo,Jorge,Ênio,Ariane"
       # 🚗 supplier-vehicle notice (03/12/2026): follows REDE_AVISO unless set; never these companies
-      VEIC_AVISO_FORA: "Ariane,Arquipolis"
+      VEIC_AVISO_FORA: "Ariane,Arquipolis,EBC,Condomínio"
       # three-lens mosaic since 2026-11-28 (layout A): the band is 1920x720 and the last
       # detections come from the three lenses on screen, left to right.
       PAINEL_H: "720"

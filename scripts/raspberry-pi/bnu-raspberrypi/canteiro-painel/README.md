@@ -175,13 +175,14 @@ Wi-Fi one, with the vehicle's photo:
     _Aviso automático · veículo da Superbeton visto pela câmera da obra_
 
 - Source: `veiculos.jsonl` of `canteiro-alertas` (a `conhecido` line, gallery ≥ `VEIC_AVISO_P`
-  0.85 — the card shows from 0.7 —, read in the last `VEIC_AVISO_MAX_S` 15 min, not *saindo*) and
+  0.7 — the same as the card; 0.85 until 2026-12-03 19:10 —, read in the last `VEIC_AVISO_MAX_S` 15 min, not *saindo*) and
   the company of that `V-NNN` in `veiculos/painel/cadastro.json` (only companies confirmed in
   home-ara `docs/diario/veiculos.yaml`). Never a visit linked later on the page, never one without
   identification, never the snapshot of a recording hole (those stay unidentified).
 - Photo = the fixed lens' crop of that visit (`crops/<visit>.jpg`), WAHA `sendImage`.
 - `VEIC_AVISO`: `off` · `teste` · `live`; unset = the same as `REDE_AVISO` (live since 2026-12-03
-  18:51). `VEIC_AVISO_FORA` (default `Ariane,Arquipolis` — on site every day) never announce.
+  18:51). `VEIC_AVISO_FORA` (default `Ariane,Arquipolis,EBC,Condomínio` — the first two on site every
+  day, EBC the owners, Condomínio a neighbour) never announce.
 - **One notice per company per day across both channels**: it shares `avisados` in
   `rede-hoje.json` with the Wi-Fi notice (compared without case), under one lock.
 - The waha-listener `caminhao` rule matches any `*… no canteiro* — HH:MM`; Claudinho discards it

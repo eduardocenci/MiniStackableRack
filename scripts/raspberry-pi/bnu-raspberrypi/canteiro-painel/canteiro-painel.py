@@ -99,8 +99,8 @@ WAHA_URL, WAHA_KEY, WAHA_SESSION, TEST_JID = E("WAHA_URL").rstrip("/"), E("WAHA_
 # entra no wifi"): the camera recognised a V-NNN whose company is confirmed in the cadastro -> one message
 # with the photo, sharing the day's list with the Wi-Fi notice (one notice per company per day).
 VEIC_AVISO = E("VEIC_AVISO", REDE_AVISO).lower()                 # off | teste | live (default: as REDE_AVISO)
-VEIC_AVISO_FORA = {t.strip().lower() for t in E("VEIC_AVISO_FORA", "Ariane,Arquipolis").split(",") if t.strip()}
-VEIC_AVISO_P = float(E("VEIC_AVISO_P", "0.85"))                  # gallery confidence for the GROUP (the card: 0.7)
+VEIC_AVISO_FORA = {t.strip().lower() for t in E("VEIC_AVISO_FORA", "Ariane,Arquipolis,EBC,Condomínio").split(",") if t.strip()}
+VEIC_AVISO_P = float(E("VEIC_AVISO_P", "0.7"))                   # gallery confidence, the same as the card (0.85 until 03/12 19:10 — Eduardo)
 VEIC_AVISO_MAX_S = int(E("VEIC_AVISO_MAX_S", "900"))             # only a recognition of the last 15 min
 AVISO_LOCK = threading.Lock()                                    # rede-hoje.json: network + vehicle threads
 HOJE_DIA = E("PAINEL_HOJE")            # YYYY-MM-DD: read that day's trucks instead of today's (tests)
@@ -2249,7 +2249,7 @@ def _avisar_veiculos(agora: float) -> list[str]:
     announced again by the camera, and vice versa. Only a live recognition: ``conhecido`` with the
     gallery ≥ VEIC_AVISO_P, read in the last VEIC_AVISO_MAX_S, not a car leaving; never a visit
     linked later on the page, never one without identification, never the companies in
-    VEIC_AVISO_FORA (Ariane, Arquipolis — on site every day)."""
+    VEIC_AVISO_FORA (Ariane, Arquipolis — on site every day; EBC — the owners; Condomínio — a neighbour)."""
     if VEIC_AVISO not in ("teste", "live") or VEIC_AGORA:
         return []
     chat = TEST_JID if VEIC_AVISO == "teste" else OBRA_JID
