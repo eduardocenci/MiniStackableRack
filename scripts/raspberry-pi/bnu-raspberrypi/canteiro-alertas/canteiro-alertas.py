@@ -122,7 +122,7 @@ from canteiro.decisions import (MAX_SIDE, BudgetExceeded, Client, build_payload,
 from canteiro.questions import CAMINHOES, contexto, question_set  # noqa: E402
 from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
                                Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, dominio, na_cerca,
-                               promover,
+                               promover, sem_veiculo,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
                                registro_from_json, registro_to_json)
 
@@ -861,14 +861,34 @@ CROP_RUIM: dict[str, bool] = {}        # recorte gravado em crops/ veio de uma o
 RUINS = ("ignorado", "sem_veiculo")
 
 
-def recorte_snapshot(eid: str) -> bytes | None:
+def recorte_snapshot(eid: str, box, pad: float = 0.5, min_side: int = 120) -> bytes | None:
     """Último recurso quando a GRAVAÇÃO tem buraco no trecho (a iM9 corta o vídeo do principal da
-    fixa — 03/12/2026 07:09, a Saveiro cruzou num buraco de 21 s): o snapshot do próprio evento,
-    recortado pelo Frigate em volta da caixa (stream de detecção, 640×480 — pouca resolução)."""
-    try:
-        return http_bytes(f"{FRIGATE_URL}/api/events/{eid}/snapshot.jpg?crop=1&quality=95", timeout=30)
-    except Exception:  # noqa: BLE001
+    fixa e mantém o sub-stream — 03/12/2026 07:09 e 16:33): o snapshot LIMPO do próprio evento
+    (stream de detecção 640×480, o "stream reserva"), recortado aqui em volta da caixa do evento.
+    O ``crop=1`` do Frigate não recorta evento encerrado (devolve o quadro inteiro com a caixa
+    desenhada — o homem de bicicleta em primeiro plano às 16:33 viraria "o veículo")."""
+    import io
+    from PIL import Image
+    if not box:
         return None
+    im = None
+    for ext in ("webp", "png"):                  # 0.16 guarda .webp; versões antigas, .png
+        try:
+            im = Image.open(io.BytesIO(http_bytes(f"{FRIGATE_URL}/api/events/{eid}/snapshot-clean.{ext}",
+                                                  timeout=30))).convert("RGB")
+            break
+        except Exception:  # noqa: BLE001
+            continue
+    if im is None:                               # sem snapshot limpo: não arrisca o quadro com a caixa desenhada
+        return None
+    W, H = im.size
+    x, y, w, h = box
+    cx, cy = (x + w / 2) * W, (y + h / 2) * H
+    hw, hh = max(w * W * (1 + 2 * pad), min_side) / 2, max(h * H * (1 + 2 * pad), min_side) / 2
+    c = im.crop((int(max(0, cx - hw)), int(max(0, cy - hh)), int(min(W, cx + hw)), int(min(H, cy + hh))))
+    buf = io.BytesIO()
+    c.save(buf, "JPEG", quality=92)
+    return buf.getvalue()
 ULTIMA_TRAVESSIA: dict = {}            # {"fim", "direcao", "veiculo"} da última travessia aprendida
 
 
@@ -916,7 +936,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
                           "trilha": trilha, "n": tentativa}
             return None
         if raw is None:                          # a gravação nunca veio (buraco no vídeo): o snapshot
-            raw, fonte_recorte = recorte_snapshot(eid), "snapshot"
+            raw, fonte_recorte = recorte_snapshot(eid, box), "snapshot"
     else:
         vis, nova = CADASTRO.abertas.observar(eid, start, last, box)
         if not nova:
@@ -926,7 +946,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
             vis["zona"] = zona
         raw = recorte_alta(FRIGATE_URL, VEICULOS_LENTE, start, last - start, box)
         if raw is None:
-            raw, fonte_recorte = recorte_snapshot(eid), "snapshot"
+            raw, fonte_recorte = recorte_snapshot(eid, box), "snapshot"
     if raw is None:                          # nem gravação nem snapshot: não aprende (só log)
         log(f"{eid}: sem quadro da gravação nem snapshot — visita não aprendida")
         CADASTRO.salvar()
@@ -957,7 +977,14 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         probs_log.update(sorted(q.probabilities.items(), key=lambda kv: -(kv[1] or 0))[:3])
         return dict(q.probabilities)
 
-    vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, P_NOVO) if desc else (None, "indeterminado")
+    if fonte_recorte == "snapshot":
+        # 640×480 diz QUE veio um carro, não QUAL: em 03/12/2026 o SUV cinza das 16:33 (208×120 px)
+        # casou "V-016 79 %" — a Saveiro. Recorte do snapshot nunca casa nem cria: fica sem
+        # identificação (o card mostra; a página semanal decide).
+        vid, desfecho = None, ("sem_veiculo" if sem_veiculo(desc) else
+                               "ignorado" if desc is None or desc.top("tipo") == "outro" else "indeterminado")
+    else:
+        vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, P_NOVO) if desc else (None, "indeterminado")
     # item 1 (decisão 0011): guarda o recorte de TODA visita — mas uma 2ª observação do MESMO evento
     # (a regra da cerca relê o evento 3 min depois) não grava por cima de um recorte bom: em 03/12/2026
     # 06:38 o pedestre da cerca apagou o carro das 06:35 (visita 819sq4) — o card passou a mostrar o
