@@ -102,6 +102,12 @@ VEIC_AVISO = E("VEIC_AVISO", REDE_AVISO).lower()                 # off | teste |
 VEIC_AVISO_FORA = {t.strip().lower() for t in E("VEIC_AVISO_FORA", "Ariane,Arquipolis,EBC,Condomínio").split(",") if t.strip()}
 VEIC_AVISO_P = float(E("VEIC_AVISO_P", "0.7"))                   # gallery confidence, the same as the card (0.85 until 03/12 19:10 — Eduardo)
 VEIC_AVISO_MAX_S = int(E("VEIC_AVISO_MAX_S", "900"))             # only a recognition of the last 15 min
+# ...and every car of the card that does NOT go to the obra group goes to SmokeTests (pedido Eduardo
+# 03/12/2026: "send to the smoketest group the vehicles that are not identified"): a visit without
+# identification, a V-NNN without a confirmed company, a company in VEIC_AVISO_FORA. One message per
+# card item per day, with its photo.
+VEIC_SMOKE = E("VEIC_SMOKE", "1") == "1"
+VEIC_SMOKE_MAX = int(E("VEIC_SMOKE_MAX", "5"))                   # at most this many per refresh (no flood)
 AVISO_LOCK = threading.Lock()                                    # rede-hoje.json: network + vehicle threads
 HOJE_DIA = E("PAINEL_HOJE")            # YYYY-MM-DD: read that day's trucks instead of today's (tests)
 DIARIO_N = int(E("DIARIO_N", "3"))     # diaries read: the newest is "the" Diário, the others only list what was concluded
@@ -2303,6 +2309,70 @@ def _avisar_veiculos(agora: float) -> list[str]:
     return enviados
 
 
+def aviso_smoke_texto(item: dict, empresa: str | None) -> str:
+    hora = f"{dt.datetime.fromtimestamp(item['inicio'], TZ):%H:%M}"
+    desc = item.get("desc") or "Veículo"
+    if item["key"].startswith("u-"):
+        cerca = " · do outro lado da rua, na cerca" if any("cerca" in t for t, *_ in item.get("l2") or []) else ""
+        return (f"\U0001F697 *Veículo sem identificação no canteiro* — {hora}\n"
+                f"_{desc}{cerca} · câmera da obra · só neste grupo de teste_")
+    vid = item["key"][2:]
+    if empresa:
+        return (f"\U0001F697 *{empresa} no canteiro* — {hora}\n"
+                f"_{desc} ({vid}) · {empresa} não avisa no grupo da obra · só neste grupo de teste_")
+    return (f"\U0001F697 *Veículo sem empresa confirmada no canteiro* — {hora}\n"
+            f"_{desc} ({vid}) · câmera da obra · só neste grupo de teste_")
+
+
+def _avisar_smoke(itens: list[dict], agora: float) -> list[str]:
+    """The cars of the card that the obra group never hears about go to SmokeTests (TEST_JID), one
+    message per card item per day, oldest first: unidentified visits (u-…), V-NNN without a
+    confirmed company, and companies in VEIC_AVISO_FORA (Ariane, Arquipolis, EBC, Condomínio).
+    A V-NNN of any other company is the group's notice (_avisar_veiculos), never repeated here.
+    Internal test group: the V-NNN may be named; still never a person."""
+    if not VEIC_SMOKE or VEIC_AGORA or not (WAHA_URL and WAHA_KEY and TEST_JID):
+        return []
+    cad_v = _cadastro().get("veiculos") or {}
+    hoje = dt.datetime.fromtimestamp(agora, TZ).date().isoformat()
+    f = STATE_DIR / "smoke-veic.json"
+    try:
+        st = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = {}
+    if st.get("dia") != hoje:
+        st = {"dia": hoje, "avisados": []}
+    feitos = set(st["avisados"])
+    enviados = []
+    for it in sorted((i for i in itens if i.get("tipo") == "carro"), key=lambda i: i["inicio"]):
+        if it["key"] in feitos or len(enviados) >= VEIC_SMOKE_MAX:
+            continue
+        emp = None
+        if it["key"].startswith("v-"):
+            emp = ((cad_v.get(it["key"][2:]) or {}).get("empresa") or "").strip() or None
+            if emp and emp.lower() not in VEIC_AVISO_FORA:
+                continue                                   # the group's notice
+        txt = aviso_smoke_texto(it, emp)
+        foto = Path(it["foto"]) if it.get("foto") else None
+        if foto and foto.exists():
+            ep, body = "sendImage", {"session": WAHA_SESSION, "chatId": TEST_JID, "caption": txt,
+                                     "file": {"mimetype": "image/jpeg", "filename": "canteiro.jpg",
+                                              "data": base64.b64encode(foto.read_bytes()).decode()}}
+        else:
+            ep, body = "sendText", {"session": WAHA_SESSION, "chatId": TEST_JID, "text": txt}
+        req = urllib.request.Request(f"{WAHA_URL}/api/{ep}", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "X-Api-Key": WAHA_KEY})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            resp.read()
+        st["avisados"].append(it["key"])
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(f)
+        enviados.append(it["key"])
+        log(f"aviso veículo (smoke): {it['key']} {emp or ''}")
+    return enviados
+
+
 CHIP_COMO = {"conhecido": ("RECONHECIDO", GREEN), "novo": ("NOVO", AMBER), "promovido": ("CONFIRMADO", GREEN)}
 
 
@@ -2535,6 +2605,10 @@ def veic_refresh() -> None:
         _avisar_veiculos(agora)
     except Exception as ex:  # noqa: BLE001 — a notice that fails must never take the card down
         log(f"aviso veículo: {ex.__class__.__name__}: {ex}")
+    try:
+        _avisar_smoke(itens, agora)
+    except Exception as ex:  # noqa: BLE001
+        log(f"aviso veículo (smoke): {ex.__class__.__name__}: {ex}")
 
 
 def pt2_refresh() -> None:

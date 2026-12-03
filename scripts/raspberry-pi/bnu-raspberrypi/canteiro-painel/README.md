@@ -188,6 +188,23 @@ Wi-Fi one, with the vehicle's photo:
 - The waha-listener `caminhao` rule matches any `*… no canteiro* — HH:MM`; Claudinho discards it
   (`parse_alerta` only takes truck names) — same as the 📶 notice.
 
+### …and the rest to SmokeTests (added 2026-12-03 19:38)
+
+Pedido Eduardo 2026-12-03: "send to the smoketest group the vehicles that are not identified".
+Every car of the VEÍCULOS NA OBRA card that the obra group never hears about goes to the Casa
+SmokeTests group (`TEST_JID`), one message per card item per day, with its photo:
+
+    🚗 *Veículo sem identificação no canteiro* — 16:33
+    _SUV prata · câmera da obra · só neste grupo de teste_
+
+- a visit without identification (`u-…`, also the car parked at the fence);
+- a `V-NNN` without a confirmed company ("Veículo sem empresa confirmada", with the V-NNN);
+- a `V-NNN` of a company in `VEIC_AVISO_FORA` ("Arquipolis no canteiro … não avisa no grupo da obra").
+
+A V-NNN of any other company is the group's notice and never repeats here. State
+`smoke-veic.json` (keys of the day's items); `VEIC_SMOKE=0` turns it off, `VEIC_SMOKE_MAX` (5) caps
+the messages per refresh.
+
 ## Tall band and the ENERGIA E INTERNET card (2026-11-28)
 
 - `PAINEL_H` (720 in the compose file; default 540): the band under the three-lens mosaic is
