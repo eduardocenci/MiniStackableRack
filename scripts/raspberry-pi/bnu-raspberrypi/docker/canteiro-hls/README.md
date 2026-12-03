@@ -108,6 +108,10 @@ camera's exact tracks: H265 Main 2304×1296 `hvc1` + silent AAC-LC 16 kHz
 mono, 1 s, one keyframe per loop; same resolution so readers never see a
 size change. [`make-offline-card.sh`](make-offline-card.sh) regenerates it
 on the Pi (ffmpeg from the pinned go2rtc image, DejaVu fonts from the host).
+Since 2026-12-03 camera 1's fixed main is H.264 (codec experiment,
+`../../../ara-raspberrypi/canteiro-quadros/README.md`), so the `canteiro-fixa`
+path plays [`offline-h264.mp4`](offline-h264.mp4) (`make-offline-card.sh h264`)
+— the card follows the camera's codec, path by path.
 
 **Side effects (accepted):** during a camera or Starlink outage every
 go2rtc consumer of `canteiro`/`canteiro_fixa` gets the card instead of an

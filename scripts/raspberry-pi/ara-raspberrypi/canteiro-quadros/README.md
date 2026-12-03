@@ -58,6 +58,35 @@ stutters (≥ 6 streams) per hour with their duration, antenna upload/latency/lo
 worse in the working day (phones, timelapse uploads) — a before/after split inside one
 afternoon is a first read; the same hours on the following days settle it.
 
+## Experiment — H.264 on the fixed lens of camera 1 (since 2026-12-03 18:24:55 BRT)
+
+The long stops of the fixed lenses (main video stops 20 s – 6,5 min while the audio and the
+substream keep flowing, the session stays open, reopening does not help) are the camera's —
+they show up already at the `ara` hop. On 2026-12-03 the encode config of both iM9 was read
+over RPC2 (`scripts/raspberry-pi/ara-raspberrypi/im9-encode/`): identical — fixed main
+H.265 2304×1296 15 fps, GOP 60, VBR 1280 kbps, SmartEncode off, ROI off; same firmware
+2.800.00IB00N.0.R (2026-03-18). One variable, camera against camera:
+
+| arm | camera | stream here | fixed-lens main |
+|---|---|---|---|
+| test | 1 (`192.168.1.56`, …9411) | `fixa` | **H.264 Main** (everything else unchanged) |
+| control | 2 (`192.168.1.106`, …3974) | `fixa2` | H.265, as before |
+
+Before the switch (2026-12-01 15:30 → 12-03): camera 1's fixed main had 110 stops ≥ 20 s,
+camera 2's 62 — compare each camera with ITSELF before/after, and the two over the same hours.
+At the switch camera 1 was in one such stop (no frame since 18:23:15; closed by the
+reconnect at 18:26:12). Read after ≥ 24 h, at the `ara` hop: `ev` gaps ≥ 20 s of `fixa` and
+`fixa2` per hour, before × after.
+
+Downstream needs the codec in ONE place: the `canteiro-fixa` path of bnu `canteiro-hls`
+plays `offline-h264.mp4` as its offline card (mediamtx refuses a source whose tracks differ
+from the card). Revert = `im9-encode.py set 192.168.1.56 1 '{"Compression":"H.265","Profile":"Baseline"}'`
+on ara, then `/offline.mp4` back in that path + `docker compose up -d --force-recreate`
+on bnu. A codec change does not reach a running relay session: the relay kept announcing
+H.265 until the `canteiro-alt` path was reopened (runtime
+`PATCH /v3/config/paths/patch/canteiro-alt` with any changed field — `sourceOnDemandCloseAfter`
+went 10s → 11s; the file is unchanged, a relay restart resets it).
+
 ## Install / update
 
 ```bash
