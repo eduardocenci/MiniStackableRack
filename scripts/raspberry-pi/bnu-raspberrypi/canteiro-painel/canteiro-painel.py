@@ -2327,20 +2327,22 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
                             if (VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg").exists()), None)
         out.append({"key": "v-" + vid, "tipo": "carro", "inicio": vs[0]["inicio"], "chegada": chegadas[-1],
                     "voltou": len(chegadas) > 1, "hora": hora, "l1": l1, "desc": desc, "l2": l2,
-                    "chip": chip, "inteira": bool(pt2),
+                    "chip": chip, "inteira": bool(pt2), "fim": ult,
                     "foto": str(foto) if foto else None, "foto_ts": vs[0]["inicio"]})
-    vistos = [(i["desc"], i["inicio"]) for i in out]
+    vistos = [(i["desc"], i["inicio"], i["fim"]) for i in out]
     for k, r in sorted(sem_id.items(), key=lambda kv: kv[1]["inicio"]):
         if k in com_id:
             continue                             # promoted to a V-NNN since: it is in the loop above
         desc, tipo = _desc_txt([r])
         if tipo in ("moto", "outro", ""):
             continue
-        # the same description ≤ 30 min from an item already shown = the same car seen again (the
-        # Naport hatch at 10:20 and 10:21; the SUV at 15:09 that became V-017 at 15:11)
-        if any(d == desc and abs(t - r["inicio"]) <= VEIC_MESMO_S for d, t in vistos):
+        # the same description ≤ 30 min from an item already shown, or inside its first – last
+        # sighting, = the same car seen again (the Naport hatch at 10:20 and 10:21; the SUV at 15:09
+        # that became V-017 at 15:11; the V-016 Saveiro parked half out of frame 08:35, between its
+        # 07:10 and 09:09 sightings — 03/12/2026)
+        if any(d == desc and a - VEIC_MESMO_S <= r["inicio"] <= b + VEIC_MESMO_S for d, a, b in vistos):
             continue
-        vistos.append((desc, r["inicio"]))
+        vistos.append((desc, r["inicio"], max(r["inicio"], fim.get(k, 0.0))))
         cerca = _na_cerca(r)
         l2 = [("do outro lado da rua, na cerca" if cerca else "empresa desconhecida", AMBER)]
         foto = VEIC_DIR / "veiculos" / "crops" / f"{k}.jpg"

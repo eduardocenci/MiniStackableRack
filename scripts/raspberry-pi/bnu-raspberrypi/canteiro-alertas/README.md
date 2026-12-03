@@ -211,6 +211,16 @@ their own domain (`camera: fixa`): never compared with the ids learned on the PT
 (`nova`), same `V-NNN` sequence. Two events in the same direction ≤ `TRAVESSIA_GAP_S` (30 s)
 apart are one crossing.
 
+Since 03/12/2026 17:29 (home-ara decision 0011, addendum 3): when the recording has a hole in the
+crossing (the iM9 drops the fixed lens's main video — 07:09 that day, 21 s), the crop falls back to
+the event's own Frigate snapshot (`recorte: snapshot` in the line). A car **cut by the frame edge**
+but recognisable (descriptor trait `reconhecivel`) goes to the gallery and may be recognised —
+it never creates a `V-NNN` nor becomes a reference; a crop with no vehicle (`ha_veiculo`) ends
+`sem_veiculo`. A second observation of the same event (the fence rule re-reads it after 3 min)
+never overwrites a good `crops/<event>.jpg` — only a bad one (ignorado / sem veículo); on
+`promover.json` the visit's first good line is the one promoted. The gallery recognises at
+`P_CONHECIDO` = 0.7 (0.8 until 03/12/2026).
+
 | file (`/var/lib/canteiro-alertas/veiculos/`) | |
 |---|---|
 | `veiculos.json` | operational registry — descriptors + reference ids, **no identity** (seeded from the home-ara backfill, same `V-NNN` sequence) |

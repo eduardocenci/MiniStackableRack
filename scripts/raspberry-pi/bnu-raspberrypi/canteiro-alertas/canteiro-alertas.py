@@ -857,6 +857,18 @@ CADASTRO: Cadastro | None = None
 PENDENTES: dict[str, float] = {}       # carro/van visto com < 20 s, ainda em curso
 CERCA_FEITAS: dict[str, str | None] = {}   # evento parado na cerca já aprendido → V-NNN (ou None)
 REVER: dict[str, dict] = {}            # travessia cuja gravação ainda não existe: tenta nas próximas rodadas
+CROP_RUIM: dict[str, bool] = {}        # recorte gravado em crops/ veio de uma observação ignorada/sem veículo
+RUINS = ("ignorado", "sem_veiculo")
+
+
+def recorte_snapshot(eid: str) -> bytes | None:
+    """Último recurso quando a GRAVAÇÃO tem buraco no trecho (a iM9 corta o vídeo do principal da
+    fixa — 03/12/2026 07:09, a Saveiro cruzou num buraco de 21 s): o snapshot do próprio evento,
+    recortado pelo Frigate em volta da caixa (stream de detecção, 640×480 — pouca resolução)."""
+    try:
+        return http_bytes(f"{FRIGATE_URL}/api/events/{eid}/snapshot.jpg?crop=1&quality=95", timeout=30)
+    except Exception:  # noqa: BLE001
+        return None
 ULTIMA_TRAVESSIA: dict = {}            # {"fim", "direcao", "veiculo"} da última travessia aprendida
 
 
@@ -880,6 +892,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     global CADASTRO
     CADASTRO = CADASTRO or Cadastro()
     travessia = trilha is not None           # lente da entrada: recorte pela trilha, sem os 20 s
+    fonte_recorte = None
     if travessia:
         u = ULTIMA_TRAVESSIA
         if u and u.get("direcao") == direcao and 0 <= start - u["fim"] <= TRAVESSIA_GAP_S and tentativa == 0:
@@ -902,6 +915,8 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
             REVER[eid] = {"start": start, "last": last, "box": box, "direcao": direcao,
                           "trilha": trilha, "n": tentativa}
             return None
+        if raw is None:                          # a gravação nunca veio (buraco no vídeo): o snapshot
+            raw, fonte_recorte = recorte_snapshot(eid), "snapshot"
     else:
         vis, nova = CADASTRO.abertas.observar(eid, start, last, box)
         if not nova:
@@ -910,11 +925,12 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         if zona:
             vis["zona"] = zona
         raw = recorte_alta(FRIGATE_URL, VEICULOS_LENTE, start, last - start, box)
-    if raw is None:                          # sem gravação: não aprende (só log)
-        log(f"{eid}: sem quadro da gravação — visita não aprendida")
+        if raw is None:
+            raw, fonte_recorte = recorte_snapshot(eid), "snapshot"
+    if raw is None:                          # nem gravação nem snapshot: não aprende (só log)
+        log(f"{eid}: sem quadro da gravação nem snapshot — visita não aprendida")
         CADASTRO.salvar()
         return None
-    (CROPS / f"{eid}.jpg").write_bytes(raw)  # item 1 (decisão 0011): guarda TODA visita
     podar_crops()
     url_novo = _img_url(raw)
     ans = classify.call(payload_descricao(url_novo, crop=True))      # descrição V2
@@ -942,6 +958,18 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         return dict(q.probabilities)
 
     vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, P_NOVO) if desc else (None, "indeterminado")
+    # item 1 (decisão 0011): guarda o recorte de TODA visita — mas uma 2ª observação do MESMO evento
+    # (a regra da cerca relê o evento 3 min depois) não grava por cima de um recorte bom: em 03/12/2026
+    # 06:38 o pedestre da cerca apagou o carro das 06:35 (visita 819sq4) — o card passou a mostrar o
+    # pedestre. Só um recorte bom substitui um ruim; depois de um restart, o que já existe fica.
+    crop = CROPS / f"{eid}.jpg"
+    if not crop.exists() or (CROP_RUIM.get(eid) and desfecho not in RUINS):
+        crop.write_bytes(raw)
+        CROP_RUIM[eid] = desfecho in RUINS
+        while len(CROP_RUIM) > 500:
+            CROP_RUIM.pop(next(iter(CROP_RUIM)))
+    else:
+        log(f"{eid}: recorte da 1ª observação mantido ({desfecho} agora)")
     if vid and any(eid in x.referencias for x in CADASTRO.reg.veiculos):
         (REFS / f"{eid}.jpg").write_bytes(raw)
     vis["veiculo"] = vid
@@ -954,6 +982,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
                              "novo": novo_veiculo, "desfecho": desfecho, "galeria": probs_log,
                              "desc": desc.to_json() if desc else None,
                              "lente": VEICULOS_LENTE, **({"dom": v.dom} if v.dom else {}),
+                             **({"recorte": fonte_recorte} if fonte_recorte else {}),
                              **({"zona": zona} if zona else {}),
                              **({"direcao": direcao} if direcao else {}),
                              **({"fim": last} if travessia else {})}, ensure_ascii=False) + "\n")
@@ -1015,8 +1044,9 @@ def promover_pedidos(now: float) -> bool:
                 r = json.loads(ln)
             except ValueError:
                 continue
-            if r.get("visita") and r.get("desc") and not r.get("tipo"):
-                linhas[r["visita"]] = r
+            if r.get("visita") and r.get("desc") and not r.get("tipo") and (
+                    r["visita"] not in linhas or linhas[r["visita"]].get("desfecho") in RUINS):
+                linhas[r["visita"]] = r          # a 1ª observação boa da visita (não a da cerca por cima)
     feitos = []
     with VEIC_LOG.open("a", encoding="utf-8") as fh:
         for p in pedidos:
