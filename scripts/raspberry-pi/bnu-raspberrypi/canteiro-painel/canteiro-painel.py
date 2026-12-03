@@ -2344,7 +2344,8 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
             continue
         vistos.append((desc, r["inicio"], max(r["inicio"], fim.get(k, 0.0))))
         cerca = _na_cerca(r)
-        l2 = [("do outro lado da rua, na cerca" if cerca else "desconhecido", AMBER)]
+        # no "desconhecido": the SEM IDENTIFICAÇÃO chip already says it (Eduardo 03/12/2026)
+        l2 = [("do outro lado da rua, na cerca", AMBER)] if cerca else []
         foto = VEIC_DIR / "veiculos" / "crops" / f"{k}.jpg"
         out.append({"key": "u-" + k, "tipo": "carro", "inicio": r["inicio"], "chegada": r["inicio"],
                     "voltou": False, "hora": _faixa(r["inicio"], fim.get(k, 0.0)),
