@@ -2239,6 +2239,13 @@ def _desc_txt(vs: list[dict]) -> tuple[str, str]:
     return (f"{nome} {cor[1 if gen == 'f' else 0]}" if cor else nome), tipo
 
 
+def _faixa(t0: float, t1: float) -> str:
+    """"06:35 – 08:35" (first – last sighting); one time when both fall in the same minute."""
+    a = dt.datetime.fromtimestamp(t0, TZ).strftime("%H:%M")
+    b = dt.datetime.fromtimestamp(max(t0, t1), TZ).strftime("%H:%M")
+    return a if a == b else f"{a} – {b}"
+
+
 def _na_cerca(r: dict) -> bool:
     return r.get("zona") == "cerca" or r.get("dom") == "cerca"
 
@@ -2286,8 +2293,10 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
                 chegadas.append(r["inicio"])
             fora = r.get("direcao") == "saindo"
         fora = vs[-1].get("direcao") == "saindo"
-        hm = [dt.datetime.fromtimestamp(r["inicio"], TZ).strftime("%H:%M") for r in vs]
-        hora = f"{hm[0]} – {hm[-1]}" if fora and len(vs) > 1 else hm[0]
+        # first – last sighting of the day (pedido Eduardo 03/12/2026): the last is the latest of the
+        # visits' last sightings ("fim" rows) and observations
+        ult = max(max(r["inicio"], fim.get(r["visita"], 0.0)) for r in vs)
+        hora = _faixa(vs[0]["inicio"], ult)
         if vs[0].get("novo"):
             l2 = [("1ª vez no canteiro", AMBER)]
         elif vid in antes:
@@ -2297,12 +2306,7 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
         if any(_na_cerca(r) for r in vs):
             l2.append(("parado na cerca", DIM))
         if fora:
-            l2.append((f"saiu {hm[-1]}", DIM))
-        elif len(set(hm)) > 1:
-            vistos = sorted(set(hm))
-            l2.append(("vista " + (" e ".join(vistos) if len(vistos) <= 3 else f"{vistos[0]} a {vistos[-1]}"), DIM))
-        elif _na_cerca(vs[-1]) and fim.get(vs[-1]["visita"], 0) - vs[-1]["inicio"] >= 60:
-            l2.append((f"visto até {dt.datetime.fromtimestamp(fim[vs[-1]['visita']], TZ):%H:%M}", DIM))
+            l2.append(("saiu", DIM))
         # the card of 03/12/2026: [company] · name in the cadastro; how it was recognised (chip, from the
         # day's first visit); the PT2 photo when one was accepted for any of the day's visits
         info = cad_v.get(vid) or {}
@@ -2315,19 +2319,15 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
             chip = ("LIGADO · " + lig.split()[0].upper(), BLUE)
         else:
             chip = CHIP_COMO.get(primeira, ("RECONHECIDO", GREEN))
-        if chip[1] == BLUE:
-            l2.insert(0, (f"ligado sozinho · {lig.split()[0]}", BLUE))
         pt2 = next((VEIC_DIR / "veiculos" / "painel" / cad_k[r["visita"]]["pt2"] for r in vs
                     if (cad_k.get(r["visita"]) or {}).get("pt2")
                     and (VEIC_DIR / "veiculos" / "painel" / cad_k[r["visita"]]["pt2"]).exists()), None)
-        if pt2:
-            l2.append(("vista na fixa e na PT2", DIM))
         l2.append((vid, DIM))
         foto = pt2 or next((VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg" for r in vs
                             if (VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg").exists()), None)
         out.append({"key": "v-" + vid, "tipo": "carro", "inicio": vs[0]["inicio"], "chegada": chegadas[-1],
                     "voltou": len(chegadas) > 1, "hora": hora, "l1": l1, "desc": desc, "l2": l2,
-                    "chip": chip, "fonte": "PT2" if pt2 else "FIXA", "inteira": bool(pt2),
+                    "chip": chip, "inteira": bool(pt2),
                     "foto": str(foto) if foto else None, "foto_ts": vs[0]["inicio"]})
     vistos = [(i["desc"], i["inicio"]) for i in out]
     for k, r in sorted(sem_id.items(), key=lambda kv: kv[1]["inicio"]):
@@ -2343,12 +2343,10 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
         vistos.append((desc, r["inicio"]))
         cerca = _na_cerca(r)
         l2 = [("do outro lado da rua, na cerca" if cerca else "empresa desconhecida", AMBER)]
-        if fim.get(k, 0) - r["inicio"] >= 60:
-            l2.append((f"visto até {dt.datetime.fromtimestamp(fim[k], TZ):%H:%M}", DIM))
         foto = VEIC_DIR / "veiculos" / "crops" / f"{k}.jpg"
         out.append({"key": "u-" + k, "tipo": "carro", "inicio": r["inicio"], "chegada": r["inicio"],
-                    "voltou": False, "hora": dt.datetime.fromtimestamp(r["inicio"], TZ).strftime("%H:%M"),
-                    "l1": [(desc, FG, "")], "desc": desc, "l2": l2, "chip": ("SEM IDENTIFICAÇÃO", DIM), "fonte": "FIXA",
+                    "voltou": False, "hora": _faixa(r["inicio"], fim.get(k, 0.0)),
+                    "l1": [(desc, FG, "")], "desc": desc, "l2": l2, "chip": ("SEM IDENTIFICAÇÃO", DIM),
                     "foto": str(foto) if foto.exists() else None, "foto_ts": r["inicio"]})
     return out
 
@@ -2696,11 +2694,6 @@ def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: flo
     tw = od.textlength(hora, font=f_p)
     od.rounded_rectangle((fx0 + 8, fy1 - 38, fx0 + 22 + tw, fy1 - 10), radius=5, fill=(0, 0, 0, 175))
     od.text((fx0 + 15, fy1 - 37), hora, font=f_p, fill=FG + (255,))
-    if cur.get("fonte") and cur["tipo"] != "live":
-        sw = od.textlength(cur["fonte"], font=f_b)
-        x0 = fx0 + 28 + tw
-        od.rounded_rectangle((x0, fy1 - 38, x0 + 14 + sw, fy1 - 10), radius=5, fill=(0, 0, 0, 175))
-        od.text((x0 + 7, fy1 - 36), cur["fonte"], font=f_b, fill=DIM + (255,))
     if cur.get("chip") and cur["tipo"] != "live":
         txt, cor = cur["chip"]
         bw = od.textlength(txt, font=f_b)
@@ -2801,8 +2794,7 @@ def veic_json() -> dict:
     n = (w - 2 * TH_X0 + TH_GAP) // (TH_W + TH_GAP)
     snap.update(x=x, y=y, w=w, h=h, pw=W, ph=H, foto=list(FOTO_BOX), tira_box=[TH_X0, TH_Y0, TH_W, TH_H, TH_GAP, n], pt2=pt2,
                 itens=[{"key": i["key"], "tipo": i["tipo"], "hora": i["hora"], "l1": _l1_txt(i),
-                        "l2": " · ".join(t for t, _ in i["l2"]), "chip": (i.get("chip") or ("",))[0],
-                        "fonte": i.get("fonte"), "novo": _novo(i, agora)} for i in itens])
+                        "l2": " · ".join(t for t, _ in i["l2"]), "chip": (i.get("chip") or ("",))[0], "novo": _novo(i, agora)} for i in itens])
     return snap
 
 

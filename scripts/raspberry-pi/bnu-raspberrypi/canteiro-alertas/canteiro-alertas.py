@@ -151,7 +151,7 @@ P_CARRO = float(E("P_CARRO", "0.3"))               # P(caminhão) abaixo disso n
 ENVIO_MAX_PX = int(E("ENVIO_MAX_PX", "1600"))      # lado maior da imagem do alerta no WhatsApp
 APRENDER = E("APRENDER_VEICULOS", "1") == "1"      # cadastro de carros/vans (decisão 0011)
 DESCONHECIDOS = E("DESCONHECIDOS", "0") == "1"     # aviso de veículo nunca visto — desligado
-P_CONHECIDO = float(E("P_CONHECIDO", "0.8"))       # galeria: P(id) para "conhecido"
+P_CONHECIDO = float(E("P_CONHECIDO", "0.7"))       # galeria: P(id) para "conhecido" (0.8 até 03/12/2026 — Eduardo)
 P_NOVO = float(E("P_NOVO", "0.8"))                 # galeria: P(nenhum) para "novo"; o resto = indeterminado
 CROPS_DIAS = int(E("CROPS_DIAS", "60"))            # recortes de toda visita guardados por N dias
 P_MESMO_CAMINHAO = float(E("P_MESMO_CAMINHAO", "0.8"))  # galeria do dia: P(id) para "o mesmo caminhão" (ou P(nenhum) ≤ 1 − isto)

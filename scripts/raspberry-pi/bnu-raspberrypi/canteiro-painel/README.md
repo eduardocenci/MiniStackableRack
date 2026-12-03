@@ -79,9 +79,10 @@ rotation as soon as they are known.
   Eduardo): line 1 = the COMPANY in amber + the name in the cadastro ("**Superbeton** · Volkswagen
   Saveiro, branca") — never a person; the V-NNN closes line 2. A chip at the bottom right of the
   photo says how it was recognised, from the day's first visit: RECONHECIDO (gallery), NOVO,
-  CONFIRMADO (promoted by Eduardo on the vehicles page), LIGADO · CONTINUAÇÃO / LIGADO · LETREIRO
-  (linked on its own) or SEM IDENTIFICAÇÃO; a chip next to the hour says the lens of the photo
-  (FIXA · PT2). Photo = the PT2 crop accepted for any of the day's visits (whole, over a blurred
+  CONFIRMADO (promoted by Eduardo on the vehicles page), LIGADO · CONTINUAÇÃO / LETREIRO / GALERIA
+  (linked on its own) or SEM IDENTIFICAÇÃO; the hour box says when it was seen, first – last
+  sighting of the day ("06:35 – 08:35"; the last = the latest of the observations and of each
+  visit's end) — no lens is named (Eduardo 03/12/2026). Photo = the PT2 crop accepted for any of the day's visits (whole, over a blurred
   fill of itself), else the fixed lens' crop. All of it comes from
   `/var/lib/canteiro-alertas/veiculos/painel/cadastro.json` (+ `painel/pt2/<visit>.jpg`), written by
   home-ara `python scripts/veiculos_pagina.py painel` (end of `ligar`, and the weekly round); re-read
