@@ -95,6 +95,14 @@ LISTENER_URL, LISTENER_TOKEN, OBRA_JID = E("LISTENER_URL").rstrip("/"), E("LISTE
 REDE_AVISO = E("REDE_AVISO", "off").lower()
 REDE_AVISO_FORA = {t.strip().lower() for t in E("REDE_AVISO_FORA", "Eduardo,Jorge,Ênio,Ariane").split(",") if t.strip()}
 WAHA_URL, WAHA_KEY, WAHA_SESSION, TEST_JID = E("WAHA_URL").rstrip("/"), E("WAHA_KEY"), E("WAHA_SESSION", "default"), E("TEST_JID")
+# supplier VEHICLE notice (pedido Eduardo 03/12/2026: "da mesma maneira que mandamos quando um fornecedor
+# entra no wifi"): the camera recognised a V-NNN whose company is confirmed in the cadastro -> one message
+# with the photo, sharing the day's list with the Wi-Fi notice (one notice per company per day).
+VEIC_AVISO = E("VEIC_AVISO", REDE_AVISO).lower()                 # off | teste | live (default: as REDE_AVISO)
+VEIC_AVISO_FORA = {t.strip().lower() for t in E("VEIC_AVISO_FORA", "Ariane,Arquipolis").split(",") if t.strip()}
+VEIC_AVISO_P = float(E("VEIC_AVISO_P", "0.85"))                  # gallery confidence for the GROUP (the card: 0.7)
+VEIC_AVISO_MAX_S = int(E("VEIC_AVISO_MAX_S", "900"))             # only a recognition of the last 15 min
+AVISO_LOCK = threading.Lock()                                    # rede-hoje.json: network + vehicle threads
 HOJE_DIA = E("PAINEL_HOJE")            # YYYY-MM-DD: read that day's trucks instead of today's (tests)
 DIARIO_N = int(E("DIARIO_N", "3"))     # diaries read: the newest is "the" Diário, the others only list what was concluded
 HOJE_CONF = int(E("HOJE_CONF", "60"))  # below this Claudinho's answer is "provável" and gives no automatic baixa
@@ -218,6 +226,11 @@ def src_rede() -> dict:
 def _rede_hoje(dia: str, novos: dict[str, dict]) -> dict[str, dict]:
     """The people's devices seen on the site Wi-Fi today: {mac: {nome, ts of the last sighting}},
     kept in STATE_DIR so that a restart of the container does not forget the morning."""
+    with AVISO_LOCK:
+        return _rede_hoje_grava(dia, novos)
+
+
+def _rede_hoje_grava(dia: str, novos: dict[str, dict]) -> dict[str, dict]:
     f = STATE_DIR / "rede-hoje.json"
     try:
         st = json.loads(f.read_text(encoding="utf-8"))
@@ -286,6 +299,11 @@ def _avisar_rede(agora: dt.datetime, novos: dict[str, dict]) -> list[str]:
     chat = TEST_JID if REDE_AVISO == "teste" else OBRA_JID
     if not (WAHA_URL and WAHA_KEY and chat):
         raise RuntimeError("WAHA_URL / WAHA_KEY / chat not set")
+    with AVISO_LOCK:
+        return _avisar_rede_envia(agora, novos, chat)
+
+
+def _avisar_rede_envia(agora: dt.datetime, novos: dict[str, dict], chat: str) -> list[str]:
     f = STATE_DIR / "rede-hoje.json"
     st = json.loads(f.read_text(encoding="utf-8"))
     if st.get("dia") != agora.date().isoformat():
@@ -297,7 +315,7 @@ def _avisar_rede(agora: dt.datetime, novos: dict[str, dict]) -> list[str]:
             presentes[t] = presentes.get(t, 0) + 1
     enviados = []
     for t, n in sorted(presentes.items()):
-        if t in st.get("avisados", []):
+        if t.lower() in {a.lower() for a in st.get("avisados", [])}:   # also announced by the camera
             continue
         body = json.dumps({"session": WAHA_SESSION, "chatId": chat, "text": aviso_texto(t, f"{agora:%H:%M}", n)}).encode()
         req = urllib.request.Request(f"{WAHA_URL}/api/sendText", data=body,
@@ -2219,6 +2237,72 @@ def _cadastro() -> dict:
     return VEIC_CAD["doc"]
 
 
+def aviso_veic_texto(empresa: str, hora: str) -> str:
+    return (f"\U0001F697 *{empresa} no canteiro* — {hora}\n"
+            f"_Aviso automático · veículo da {empresa} visto pela câmera da obra_")
+
+
+def _avisar_veiculos(agora: float) -> list[str]:
+    """One message (text + photo) the first time in the day the camera RECOGNISES a vehicle whose
+    company is confirmed in the cadastro (cadastro.json ``empresa``) — like the Wi-Fi notice, and
+    sharing its list (rede-hoje.json ``avisados``): a company announced by the network is not
+    announced again by the camera, and vice versa. Only a live recognition: ``conhecido`` with the
+    gallery ≥ VEIC_AVISO_P, read in the last VEIC_AVISO_MAX_S, not a car leaving; never a visit
+    linked later on the page, never one without identification, never the companies in
+    VEIC_AVISO_FORA (Ariane, Arquipolis — on site every day)."""
+    if VEIC_AVISO not in ("teste", "live") or VEIC_AGORA:
+        return []
+    chat = TEST_JID if VEIC_AVISO == "teste" else OBRA_JID
+    if not (WAHA_URL and WAHA_KEY and chat):
+        raise RuntimeError("WAHA_URL / WAHA_KEY / chat not set")
+    cad_v = _cadastro().get("veiculos") or {}
+    novos = []
+    for r in _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"):
+        vid = r.get("veiculo")
+        if (not vid or r.get("desfecho") != "conhecido" or r.get("direcao") == "saindo"
+                or agora - (r.get("ts") or 0) > VEIC_AVISO_MAX_S
+                or max((r.get("galeria") or {}).values(), default=0.0) < VEIC_AVISO_P):
+            continue
+        emp = ((cad_v.get(vid) or {}).get("empresa") or "").strip()
+        if emp and emp.lower() not in VEIC_AVISO_FORA:
+            novos.append((r, emp))
+    if not novos:
+        return []
+    enviados = []
+    with AVISO_LOCK:
+        f = STATE_DIR / "rede-hoje.json"
+        hoje = dt.datetime.fromtimestamp(agora, TZ).date().isoformat()
+        try:
+            st = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            st = {}
+        if st.get("dia") != hoje:
+            st = {"dia": hoje, "vistos": {}, "avisados": []}
+        for r, emp in sorted(novos, key=lambda x: x[0]["inicio"]):
+            if emp.lower() in {a.lower() for a in st.get("avisados", [])}:
+                continue
+            hora = f"{dt.datetime.fromtimestamp(r['inicio'], TZ):%H:%M}"
+            foto = VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg"
+            if foto.exists():
+                ep, body = "sendImage", {"session": WAHA_SESSION, "chatId": chat, "caption": aviso_veic_texto(emp, hora),
+                                         "file": {"mimetype": "image/jpeg", "filename": "canteiro.jpg",
+                                                  "data": base64.b64encode(foto.read_bytes()).decode()}}
+            else:
+                ep, body = "sendText", {"session": WAHA_SESSION, "chatId": chat, "text": aviso_veic_texto(emp, hora)}
+            req = urllib.request.Request(f"{WAHA_URL}/api/{ep}", data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json", "X-Api-Key": WAHA_KEY})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                resp.read()
+            st.setdefault("avisados", []).append(emp)
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(f)
+            enviados.append(emp)
+            log(f"aviso veículo ({VEIC_AVISO}): {emp} {hora} ({r['veiculo']}, {r['visita'][-6:]})")
+    return enviados
+
+
 CHIP_COMO = {"conhecido": ("RECONHECIDO", GREEN), "novo": ("NOVO", AMBER), "promovido": ("CONFIRMADO", GREEN)}
 
 
@@ -2447,6 +2531,10 @@ def veic_refresh() -> None:
         VEIC["dia"] = dia
     with VEIC_LOCK:
         VEIC["itens"], VEIC["ts"], VEIC["erro"] = itens, time.time(), "; ".join(erros) or None
+    try:
+        _avisar_veiculos(agora)
+    except Exception as ex:  # noqa: BLE001 — a notice that fails must never take the card down
+        log(f"aviso veículo: {ex.__class__.__name__}: {ex}")
 
 
 def pt2_refresh() -> None:

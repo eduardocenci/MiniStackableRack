@@ -166,6 +166,27 @@ Wi-Fi in the day (a device of that tag online now, tag not announced today):
   renaming a device there is all it takes to make it announce.
 - Sent through WAHA `sendText` (`WAHA_URL`/`WAHA_KEY`/`WAHA_SESSION` from the env file).
 
+## Supplier-VEHICLE notice (added 2026-12-03)
+
+Pedido Eduardo 2026-12-03: when the camera recognises a supplier's vehicle, the same notice as the
+Wi-Fi one, with the vehicle's photo:
+
+    🚗 *Superbeton no canteiro* — 13:25
+    _Aviso automático · veículo da Superbeton visto pela câmera da obra_
+
+- Source: `veiculos.jsonl` of `canteiro-alertas` (a `conhecido` line, gallery ≥ `VEIC_AVISO_P`
+  0.85 — the card shows from 0.7 —, read in the last `VEIC_AVISO_MAX_S` 15 min, not *saindo*) and
+  the company of that `V-NNN` in `veiculos/painel/cadastro.json` (only companies confirmed in
+  home-ara `docs/diario/veiculos.yaml`). Never a visit linked later on the page, never one without
+  identification, never the snapshot of a recording hole (those stay unidentified).
+- Photo = the fixed lens' crop of that visit (`crops/<visit>.jpg`), WAHA `sendImage`.
+- `VEIC_AVISO`: `off` · `teste` · `live`; unset = the same as `REDE_AVISO` (live since 2026-12-03
+  18:51). `VEIC_AVISO_FORA` (default `Ariane,Arquipolis` — on site every day) never announce.
+- **One notice per company per day across both channels**: it shares `avisados` in
+  `rede-hoje.json` with the Wi-Fi notice (compared without case), under one lock.
+- The waha-listener `caminhao` rule matches any `*… no canteiro* — HH:MM`; Claudinho discards it
+  (`parse_alerta` only takes truck names) — same as the 📶 notice.
+
 ## Tall band and the ENERGIA E INTERNET card (2026-11-28)
 
 - `PAINEL_H` (720 in the compose file; default 540): the band under the three-lens mosaic is
