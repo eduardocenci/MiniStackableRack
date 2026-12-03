@@ -213,7 +213,9 @@ apart are one crossing.
 
 Since 03/12/2026 17:29 (home-ara decision 0011, addendum 3): when the recording has a hole in the
 crossing (the iM9 drops the fixed lens's main video — 07:09 that day, 21 s), the crop falls back to
-the event's own Frigate snapshot (`recorte: snapshot` in the line). A car **cut by the frame edge**
+the event's own clean Frigate snapshot (`snapshot-clean.webp`, cropped here around the event box —
+`crop=1` does not crop a finished event), `recorte: snapshot` in the line. 640×480 tells THAT a car
+came, not WHICH: a snapshot crop never matches nor creates a vehicle, it stays `indeterminado`. A car **cut by the frame edge**
 but recognisable (descriptor trait `reconhecivel`) goes to the gallery and may be recognised —
 it never creates a `V-NNN` nor becomes a reference; a crop with no vehicle (`ha_veiculo`) ends
 `sem_veiculo`. A second observation of the same event (the fence rule re-reads it after 3 min)
