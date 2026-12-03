@@ -17,3 +17,4 @@ services:
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
       - ./offline.mp4:/offline.mp4:ro   # alwaysAvailable card (make-offline-card.sh)
+      - ./offline-h264.mp4:/offline-h264.mp4:ro   # H264 card, `canteiro-fixa` only (2026-12-03)

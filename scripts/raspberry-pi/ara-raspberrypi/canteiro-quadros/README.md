@@ -1,0 +1,100 @@
+# canteiro-quadros — frames lost and stutters of the canteiro streams, at both ends of the uplink
+
+Request: Eduardo, 2026-12-01 ("os frames das câmeras têm bastante drops — implemente um
+monitoramento; posso mudar de plano da Starlink agora para você diagnosticar se melhora").
+In production since 2026-12-01 14:53 BRT on two hosts:
+
+| Unit | Host | Reads from | What it sees |
+|---|---|---|---|
+| `canteiro-quadros@ara` | ara-raspberrypi2 | `canteiro-relay` (mediamtx, `127.0.0.1:8554`) | camera → relay over the site Wi-Fi only |
+| `canteiro-quadros@bnu` | bnu-raspberrypi | `go2rtc` (`127.0.0.1:8554`) | the same streams after Starlink + Tailscale |
+
+Same lens labels on both (`pt`, `fixa`, `pt2`, `fixa2` and their `_sub`), so the two records
+diff directly: **a drop seen on both = the camera / site Wi-Fi; a drop seen only at bnu = the
+uplink path**. A stutter that hits ≥ 6 of the 8 streams in the same second cannot be one
+camera — at bnu it is the path.
+
+The code lives here (next to `canteiro-relay-vigia`) for both hosts: one template unit,
+`--hop` selects the preset.
+
+## What it measures
+
+[`canteiro-quadros.py`](canteiro-quadros.py) (stdlib Python). One
+`ffmpeg -c copy -map 0:v:0 -f framecrc -flush_packets 1` reader per stream — video only, no
+decoding (~1 % CPU each) — and every packet is timestamped on arrival. Once a minute one JSON
+line per host goes to `/var/lib/canteiro-quadros/quadros-YYYY-MM.jsonl`, per stream:
+
+| Field | Meaning |
+|---|---|
+| `n`, `fps` | frames received in the window |
+| `nominal` | frame step (trimmed mean of the dts steps — the iM9 stamps 15 fps as alternating 0.044/0.089 s, so the median lies) |
+| `perdidos` | frames that never arrived: dts steps > 2 × nominal |
+| `trav_05`, `trav_1`, `trav_2` | arrival gaps > 0.5 / 1 / 2 s (what a viewer sees as a stutter) |
+| `trav_s` | seconds of stutter (Σ gap − nominal for gaps > 0.5 s) |
+| `gap_max`, `aberto_s` | largest gap; open gap at the window's end (frozen but connected) |
+| `ev` | `[epoch_end, gap]` for every gap > 1 s — for simultaneity across streams |
+| `quedas`, `fora_s` | reader restarts (ffmpeg exit / 10 s RTSP timeout) and seconds without a reader |
+
+Plus counts of `docker logs -f` lines of the relay / go2rtc (`descartes` = mediamtx
+"reader is too slow / discarding", `fechou` = session errors).
+
+**Read-only**: it is one more consumer of producers that are already up (Frigate's record
+and detect keep all 8 pulled on bnu), so it adds no upload over the Starlink.
+
+## Report — antes × depois
+
+```bash
+scp eduardocenci@ara-raspberrypi2:/var/lib/canteiro-quadros/quadros-2026-12.jsonl q-ara.jsonl
+python scripts/devtool.py run bnu-raspberrypi "cat /var/lib/canteiro-quadros/quadros-2026-12.jsonl" | grep '^{' > q-bnu.jsonl
+scp eduardocenci@ara-raspberrypi2:/var/lib/canteiro-relay-vigia/amostras-2026-12.jsonl antena.jsonl
+python canteiro-quadros-relatorio.py q-ara.jsonl q-bnu.jsonl --corte 2026-12-01T15:30 \
+    [--desde …] [--ate …] --antena antena.jsonl [--mosaico eventos.jsonl]
+```
+
+Per period and hop: fps, frames lost/h, stutters/h, % of time stuttering, simultaneous
+stutters (≥ 6 streams) per hour with their duration, antenna upload/latency/loss
+(`canteiro-relay-vigia` samples) and the mosaic's `principal_parou` count
+(`/var/lib/canteiro-mosaico/eventos-*.jsonl` in LXC 105). Compare like hours: the uplink is
+worse in the working day (phones, timelapse uploads) — a before/after split inside one
+afternoon is a first read; the same hours on the following days settle it.
+
+## Experiment — H.264 on the fixed lens of camera 1 (since 2026-12-03 18:24:55 BRT)
+
+The long stops of the fixed lenses (main video stops 20 s – 6,5 min while the audio and the
+substream keep flowing, the session stays open, reopening does not help) are the camera's —
+they show up already at the `ara` hop. On 2026-12-03 the encode config of both iM9 was read
+over RPC2 (`scripts/raspberry-pi/ara-raspberrypi/im9-encode/`): identical — fixed main
+H.265 2304×1296 15 fps, GOP 60, VBR 1280 kbps, SmartEncode off, ROI off; same firmware
+2.800.00IB00N.0.R (2026-03-18). One variable, camera against camera:
+
+| arm | camera | stream here | fixed-lens main |
+|---|---|---|---|
+| test | 1 (`192.168.1.56`, …9411) | `fixa` | **H.264 Main** (everything else unchanged) |
+| control | 2 (`192.168.1.106`, …3974) | `fixa2` | H.265, as before |
+
+Before the switch (2026-12-01 15:30 → 12-03): camera 1's fixed main had 110 stops ≥ 20 s,
+camera 2's 62 — compare each camera with ITSELF before/after, and the two over the same hours.
+At the switch camera 1 was in one such stop (no frame since 18:23:15; closed by the
+reconnect at 18:26:12). Read after ≥ 24 h, at the `ara` hop: `ev` gaps ≥ 20 s of `fixa` and
+`fixa2` per hour, before × after.
+
+Downstream needs the codec in ONE place: the `canteiro-fixa` path of bnu `canteiro-hls`
+plays `offline-h264.mp4` as its offline card (mediamtx refuses a source whose tracks differ
+from the card). Revert = `im9-encode.py set 192.168.1.56 1 '{"Compression":"H.265","Profile":"Baseline"}'`
+on ara, then `/offline.mp4` back in that path + `docker compose up -d --force-recreate`
+on bnu. A codec change does not reach a running relay session: the relay kept announcing
+H.265 until the `canteiro-alt` path was reopened (runtime
+`PATCH /v3/config/paths/patch/canteiro-alt` with any changed field — `sourceOnDemandCloseAfter`
+went 10s → 11s; the file is unchanged, a relay restart resets it).
+
+## Install / update
+
+```bash
+# files in /tmp of the host first (scp / devtool push), then:
+sh instala.sh ara     # or bnu
+```
+
+`instala.sh` installs `/usr/local/bin/canteiro-quadros.py` and the template unit, enables
+`canteiro-quadros@<hop>`, and carries over a hand-started record from `~/canteiro-quadros/dados`.
+
+Tests: `python -m pytest scripts/raspberry-pi/ara-raspberrypi/canteiro-quadros/ -q`.

@@ -686,6 +686,87 @@ cameras:
         enabled: false
     motion:
       improve_contrast: true
+  # --- Backup record of the 4 canteiro lenses from their 640x480 H264 SUBSTREAMS (2026-12-01, Eduardo:
+  # "de todas lentes intelbras da obra (as 4)"). The iM9 sometimes stops sending VIDEO on a main
+  # stream for 30 s to 6 min while the sub keeps going (audio too): detection (on the sub) still opens
+  # the alert, but the record process (on the main) only writes segments "without video stream" that
+  # Frigate discards - 2026-12-01 16:27:35-16:33:30 canteiro_fixa: alert + "car" at 16:30:25 (a mixer
+  # truck), no recording 16:27:13-16:31:34. canteiro-quadros saw the same hole at the canteiro relay
+  # itself (before the Starlink), so it is the camera. In 111 min that afternoon: fixa 8 stalls >= 20 s,
+  # fixa2 4, PT and PT2 none - but all four get a backup. Detect off (no events, no detector load; the
+  # detect role is just the decoder Frigate requires), continuous 1 day: ~40-50 kB/s per sub = ~4 GB/day
+  # each, ~16 GB for the four. Pulls the same restream as the main cameras' detect = no extra upload.
+  canteiro_reserva:
+    enabled: true
+    friendly_name: Canteiro ARA — reserva PT (sub)
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect: &reserva_detect
+      enabled: false
+      width: 640
+      height: 480
+      fps: 1
+    record: &reserva_record
+      enabled: true
+      continuous:
+        days: 1
+      motion:
+        days: 0
+    birdseye:
+      enabled: false
+    review: &reserva_review
+      genai:
+        enabled: false
+  canteiro_fixa_reserva:
+    enabled: true
+    friendly_name: Canteiro ARA — reserva lente fixa (sub)
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro_fixa_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect: *reserva_detect
+    record: *reserva_record
+    birdseye:
+      enabled: false
+    review: *reserva_review
+  canteiro2_pt_reserva:
+    enabled: true
+    friendly_name: Canteiro ARA 2 — reserva PT (sub)
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro2_pt_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect: *reserva_detect
+    record: *reserva_record
+    birdseye:
+      enabled: false
+    review: *reserva_review
+  canteiro2_fixa_reserva:
+    enabled: true
+    friendly_name: Canteiro ARA 2 — reserva lente fixa (sub)
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro2_fixa_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect: *reserva_detect
+    record: *reserva_record
+    birdseye:
+      enabled: false
+    review: *reserva_review
 objects:
   track:
     - person
