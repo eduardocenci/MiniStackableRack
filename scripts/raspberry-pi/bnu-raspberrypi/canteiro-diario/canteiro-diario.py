@@ -28,18 +28,24 @@ Pack layout (Drive CeuAzul/Diario/<D>/pack/, all files public "anyone with the l
   sheets/hour_HH.jpg contact sheets (6 cols) of every Frigate snapshot, per hour
   snaps.zip          every event snapshot (snaps/<id>.jpg, 640×480) in one object — Drive
                      creates files one API call at a time, ~500 loose files took 20 min
-  vehicles_sheet.jpg / people_sheet.jpg   quick-scan sheets (car events ≥20 s / person close-ups)
+  vehicles_sheet.jpg (+ _p2, _p3… when long) / vehicles.json   EVERY car/truck the lens identified,
+                     one row per vehicle: a frame at the first identification, +5 s, then every 20 s
+                     while Frigate keeps tracking it, a ring on the tracked vehicle (pedido Eduardo
+                     04/12/2026; until then: car events ≥ 20 s, one snapshot each)
+  people_sheet.jpg   person close-ups
   frames/<D>_HHMM.jpg (1152×648) + frames_sheet.jpg   timelapse frames of the day (PT lens)
   frames_fixa/<D>_HHMM.jpg + frames_fixa_sheet.jpg    same instants, fixed lens (street/entrance)
   frames_fixa2/<D>_HHMM.jpg + frames_fixa2_sheet.jpg  same instants, fixed lens of the 2nd iM9 (looks at
                      the building — the best view of progress; Timelapse/trabalho-fixa2/ since 28/11/2026)
   montage.jpg        Timelapse/DiaDeTrabalho/<D>.jpg (ontem × hoje; 2×3 [fixa | PT | fixa 2] since 28/11/2026) when present
   sunset_fixa.jpg / sunset_pt.jpg / sunset_fixa2.jpg  the sunset frames of the three lenses
-  events_pt2.json, hist15_pt2.json, sheets_pt2/hour_HH.jpg, vehicles_sheet_pt2.jpg, people_sheet_pt2.jpg
+  events_pt2.json, hist15_pt2.json, sheets_pt2/hour_HH.jpg, vehicles_sheet_pt2.jpg, vehicles_pt2.json,
+  people_sheet_pt2.jpg (and the same with _fixa)
                      the same Frigate evidence for each FRIGATE_EXTRA lens — by default the PT lens of the
                      2nd iM9 (`canteiro2_pt`, parked on the gravel access behind the shed; pedido Eduardo
-                     30/11/2026). Its snapshots go into the same snaps.zip (event ids are unique).
-                     vehicles_sheet_pt2.jpg keeps EVERY car event (the access sees few, often short).
+                     30/11/2026) and the fixed lens of the 1st iM9 (`canteiro_fixa`, the entrance — the
+                     only lens of the vehicle alerts since 04/12/2026). Their snapshots go into the same
+                     snaps.zip (event ids are unique).
 
 Env (env/canteiro-diario.env — see canteiro-diario.env.example). Failures (rc≠0) are
 posted to ALERT_JID (Casa SmokeTests) — regra Eduardo 04/09/2026.
@@ -81,8 +87,9 @@ ALERT_JID = E("ALERT_JID", TEST_JID)
 FRIGATE_URL = E("FRIGATE_URL", "http://bnu-frigate:5000")
 FRIGATE_CAMERA = E("FRIGATE_CAMERA", "canteiro")
 # extra lenses in the pack, "camera:suffix,…" — files get the suffix (events_pt2.json, sheets_pt2/…);
-# empty = only FRIGATE_CAMERA (pedido Eduardo 30/11/2026: detections of the 2nd iM9's PT lens)
-FRIGATE_EXTRA = [tuple(x.split(":", 1)) for x in E("FRIGATE_EXTRA", "canteiro2_pt:pt2").replace(" ", "").split(",")
+# empty = only FRIGATE_CAMERA (pedido Eduardo 30/11/2026: detections of the 2nd iM9's PT lens;
+# 04/12/2026: + the fixed lens of the 1st iM9, the one the vehicle alerts use)
+FRIGATE_EXTRA = [tuple(x.split(":", 1)) for x in E("FRIGATE_EXTRA", "canteiro2_pt:pt2,canteiro_fixa:fixa").replace(" ", "").split(",")
                  if ":" in x]
 ARA_NTO_URL = E("ARA_NTO_URL", "http://ara-raspberrypi2:5000")
 LISTENER_URL = E("LISTENER_URL", "")
@@ -205,6 +212,145 @@ def contact_sheet(items: list[tuple[str, Path | bytes, bool]], out: Path, cols: 
     sheet.save(out, quality=quality)
 
 
+# ---------------------------------------------------------------- vehicle tracks (04/12/2026)
+# Every car/truck the lens identifies, followed for as long as Frigate keeps tracking it (one Frigate
+# event = one tracked vehicle): a frame at the first identification, one 5 s later, then one every
+# 20 s until the track ends (pedido Eduardo 04/12/2026 — the sheet used to keep only events ≥ 20 s,
+# with one snapshot each). Frames come from the recording at that instant: the lens's own recording
+# (main stream), else its continuous sub-stream twin `<lens>_reserva` (640×480, 1 day); the first
+# frame falls back to the event snapshot. A ring marks the tracked vehicle (Frigate path_data).
+VEH_LABELS = {x for x in E("VEH_LABELS", "car,bus,truck").replace(" ", "").split(",") if x}
+VEH_PRIMEIRO_S = float(E("VEH_PRIMEIRO_S", "5"))
+VEH_CICLO_S = float(E("VEH_CICLO_S", "20"))
+VEH_MAX_FRAMES = int(E("VEH_MAX_FRAMES", "400"))      # safety cap per vehicle (≈ 2 h 13 min)
+VEH_COLS, VEH_TW, VEH_TH, VEH_ROWS_PAGE = 6, 320, 180, 10
+RESERVA_SFX = E("FRIGATE_RESERVA_SFX", "_reserva")
+
+
+def track_times(st: float, en: float) -> list[float]:
+    """First identification, +5 s, then every 20 s while the vehicle is tracked."""
+    ts = [st]
+    if en - st >= VEH_PRIMEIRO_S:
+        ts.append(st + VEH_PRIMEIRO_S)
+    t = st + VEH_PRIMEIRO_S + VEH_CICLO_S
+    while t <= en and len(ts) < VEH_MAX_FRAMES:
+        ts.append(t)
+        t += VEH_CICLO_S
+    return ts
+
+
+def rec_frame(camera: str, t: float) -> tuple[bytes | None, str]:
+    for cam, src in ((camera, "rec"), (camera + RESERVA_SFX, "sub")):
+        try:
+            return http_bytes(f"{FRIGATE_URL}/api/{cam}/recordings/{t:.3f}/snapshot.jpg?height={VEH_TH * 2}", 30), src
+        except Exception:  # noqa: BLE001
+            continue
+    return None, ""
+
+
+def path_point(e: dict, t: float) -> tuple[float, float] | None:
+    """Last centroid Frigate recorded for the vehicle up to t (path_data: [[x, y], ts], normalized)."""
+    pts = [p for p in (e.get("data", {}).get("path_data") or []) if isinstance(p, list) and len(p) == 2]
+    best = None
+    for (xy, ts) in pts:
+        if ts <= t + 0.5:
+            best = xy
+    if best is None and pts:
+        best = pts[0][0]
+    return tuple(best) if best else None
+
+
+def vehicle_tracks(ev: list[dict], camera: str, tag: str, pack: Path, snaps: Path) -> dict:
+    Image, ImageDraw, font = pil()
+    veh = [e for e in ev if e["label"] in VEH_LABELS]
+    if not veh:
+        return {"vehicles": 0, "frames": 0, "pages": 0}
+    jobs = []
+    for n, e in enumerate(veh, 1):
+        en = e["end_time"] or dt.datetime.now(TZ).timestamp()
+        for t in track_times(e["start_time"], en):
+            jobs.append((n, e, t))
+    with cf.ThreadPoolExecutor(4) as ex:
+        got = list(ex.map(lambda j: rec_frame(camera, j[2]), jobs))
+    tiles, index = [], []      # tiles: (vehicle n, PIL image, label, highlight)
+    cur = None
+    for (n, e, t), (raw, src) in zip(jobs, got):
+        off = t - e["start_time"]
+        im = None
+        if raw:
+            try:
+                im = Image.open(io.BytesIO(raw)).convert("RGB")
+            except Exception:  # noqa: BLE001
+                im = None
+        if im is None and off == 0 and (snaps / f"{e['id']}.jpg").exists():
+            im, src = Image.open(snaps / f"{e['id']}.jpg").convert("RGB"), "snap"
+        if im is None:
+            im, src = Image.new("RGB", (VEH_TW, VEH_TH), (70, 70, 70)), ""
+        im = im.resize((VEH_TW, VEH_TH))       # the 640×480 sub-stream is the same 16:9 view, squeezed
+        p = path_point(e, t) if src in ("rec", "sub") else None
+        if p:
+            dr = ImageDraw.Draw(im)
+            cx, cy = p[0] * VEH_TW, p[1] * VEH_TH
+            for r_, w_, c_ in ((15, 5, (0, 0, 0)), (14, 3, (255, 220, 0))):
+                dr.ellipse([cx - r_, cy - r_, cx + r_, cy + r_], outline=c_, width=w_)
+        hhmmss = dt.datetime.fromtimestamp(t, TZ).strftime("%H:%M:%S")
+        if off == 0:
+            label = f"V{n} {hhmmss} {e['label']}"
+        else:
+            label = f"V{n} +{off:.0f}s {hhmmss[:8]}"
+        if src == "sub":
+            label += " ·sub"
+        elif not src:
+            label += " ·sem gravação"
+        tiles.append((n, im, label, off == 0))
+        if cur is None or cur["v"] != n:
+            en = e["end_time"]
+            cur = {"v": n, "event_id": e["id"], "label": e["label"],
+                   "start": dt.datetime.fromtimestamp(e["start_time"], TZ).strftime("%H:%M:%S"),
+                   "end": dt.datetime.fromtimestamp(en, TZ).strftime("%H:%M:%S") if en else None,
+                   "dur_s": round((en or e["start_time"]) - e["start_time"]), "frames": []}
+            index.append(cur)
+        cur["frames"].append({"t": hhmmss, "off_s": round(off), "src": src or None})
+    # lay out: each vehicle starts on a new row; pages of VEH_ROWS_PAGE rows
+    rows, row, last = [], [], None
+    for n, im, label, hl in tiles:
+        if row and (n != last or len(row) == VEH_COLS):
+            rows.append(row); row = []
+        row.append((n, im, label, hl)); last = n
+    if row:
+        rows.append(row)
+    names = []
+    for pg in range(0, len(rows), VEH_ROWS_PAGE):
+        chunk = rows[pg:pg + VEH_ROWS_PAGE]
+        sheet = Image.new("RGB", (VEH_COLS * VEH_TW, len(chunk) * VEH_TH), "black")
+        dr = ImageDraw.Draw(sheet)
+        for ri, r in enumerate(chunk):
+            for ci, (n, im, label, hl) in enumerate(r):
+                x, y = ci * VEH_TW, ri * VEH_TH
+                sheet.paste(im, (x, y))
+                dr.rectangle([x, y, x + min(VEH_TW, len(label) * 12 + 6), y + 26], fill=(0, 0, 0))
+                dr.text((x + 3, y + 1), label, fill=(255, 255, 0) if hl else (255, 255, 255), font=font)
+                if ci == 0 and not hl:      # continuation row of a long track
+                    dr.line([x + 1, y, x + 1, y + VEH_TH], fill=(255, 220, 0), width=3)
+        name = f"vehicles_sheet{tag}.jpg" if pg == 0 else f"vehicles_sheet{tag}_p{pg // VEH_ROWS_PAGE + 1}.jpg"
+        sheet.save(pack / name, quality=80)
+        names.append(name)
+        page_no = len(names)
+        for r in chunk:
+            for n, *_ in r:
+                index[n - 1].setdefault("pages", [])
+                if page_no not in index[n - 1]["pages"]:
+                    index[n - 1]["pages"].append(page_no)
+    (pack / f"vehicles{tag}.json").write_text(json.dumps(
+        {"camera": camera, "rule": f"first identification, +{VEH_PRIMEIRO_S:.0f} s, then every {VEH_CICLO_S:.0f} s while tracked",
+         "sheets": names, "vehicles": index}, ensure_ascii=False, indent=0), encoding="utf-8")
+    nframes = len(tiles)
+    log(f"vehicles {camera}: {len(veh)} vehicles, {nframes} frames, {len(names)} pages, "
+        f"{sum(1 for _, s in got if s == 'sub')} from the sub-stream, {sum(1 for _, s in got if not s)} missing")
+    return {"vehicles": len(veh), "frames": nframes, "pages": len(names),
+            "frames_sub": sum(1 for _, s in got if s == "sub"), "frames_missing": sum(1 for _, s in got if not s)}
+
+
 # ---------------------------------------------------------------- stage 1: collect
 def collect_frigate(d: dt.date, pack: Path, camera: str = "", sfx: str = "") -> dict:
     """Frigate evidence of one lens. The main lens (FRIGATE_CAMERA) writes events.json, hist15.json,
@@ -259,13 +405,8 @@ def collect_frigate(d: dt.date, pack: Path, camera: str = "", sfx: str = "") -> 
             dur = (e["end_time"] or e["start_time"]) - e["start_time"]
             items.append((f"{st:%H:%M:%S} {e['label'][:3]} {dur:.0f}s", snaps / f"{e['id']}.jpg", e["label"] == "car"))
         contact_sheet(items, pack / f"sheets{tag}" / f"hour_{hr:02d}.jpg")
-    # vehicles (car events >= 20 s on the main lens; every car event on an extra lens — the access
-    # behind the shed sees few vehicles, often passing in less than 20 s) and people close-ups (tall boxes)
-    veh_min = 0 if sfx else 20
-    veh = [e for e in ev if e["label"] == "car" and ((e["end_time"] or e["start_time"]) - e["start_time"]) >= veh_min]
-    if veh:
-        contact_sheet([(f"{dt.datetime.fromtimestamp(e['start_time'], TZ):%H:%M:%S} car {(e['end_time'] or e['start_time']) - e['start_time']:.0f}s",
-                        snaps / f"{e['id']}.jpg", True) for e in veh], pack / f"vehicles_sheet{tag}.jpg", cols=4, tw=400, th=300)
+    # vehicles: every car/truck, followed while tracked (vehicle_tracks) — and people close-ups (tall boxes)
+    vt = vehicle_tracks(ev, camera, tag, pack, snaps)
     ppl = [e for e in ev if e["label"] == "person" and (e.get("data", {}).get("box") or [0, 0, 0, 0])[3] >= 0.45]
     if ppl:
         contact_sheet([(f"{dt.datetime.fromtimestamp(e['start_time'], TZ):%H:%M:%S} per", snaps / f"{e['id']}.jpg", False)
@@ -274,7 +415,9 @@ def collect_frigate(d: dt.date, pack: Path, camera: str = "", sfx: str = "") -> 
     return {"events": len(ev), "person_events": len(persons), "car_events": sum(e["label"] == "car" for e in ev),
             "first_person": dt.datetime.fromtimestamp(persons[0]["start_time"], TZ).strftime("%H:%M") if persons else None,
             "last_person": dt.datetime.fromtimestamp(persons[-1]["start_time"], TZ).strftime("%H:%M") if persons else None,
-            "snapshots": ok, ("vehicle_events" if sfx else "vehicle_events_20s"): len(veh)}
+            "snapshots": ok, "vehicle_events": vt["vehicles"], "vehicle_frames": vt["frames"],
+            "vehicle_sheets": vt["pages"], "vehicle_frames_sub": vt.get("frames_sub", 0),
+            "vehicle_frames_missing": vt.get("frames_missing", 0)}
 
 
 def zip_snaps(pack: Path) -> dict:

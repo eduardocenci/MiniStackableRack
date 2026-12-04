@@ -37,9 +37,21 @@ printed in MIA; the Friday `semana.jpg` still goes as an image.
 looks at the building, comes in as `frames_fixa2/` + `frames_fixa2_sheet.jpg` (from
 `Timelapse/trabalho-fixa2/`, every 15 min) and `sunset_fixa2.jpg`; the detections of its PT lens
 (`canteiro2_pt`, the gravel access behind the shed) come in as `events_pt2.json`,
-`hist15_pt2.json`, `sheets_pt2/hour_HH.jpg`, `vehicles_sheet_pt2.jpg` (every car event, not just
-≥20 s) and `people_sheet_pt2.jpg`, with the snapshots in the same `snaps.zip`. More lenses:
-`FRIGATE_EXTRA=camera:suffix,…`; empty = the main lens only.
+`hist15_pt2.json`, `sheets_pt2/hour_HH.jpg`, `vehicles_sheet_pt2.jpg` and `people_sheet_pt2.jpg`,
+with the snapshots in the same `snaps.zip`. Since 04/12/2026 the fixed lens of the 1st iM9
+(`canteiro_fixa`, the entrance — the only lens of the vehicle alerts) comes in the same way with the
+suffix `_fixa`. More lenses: `FRIGATE_EXTRA=camera:suffix,…`; empty = the main lens only.
+
+**Vehicle sheets (pedido Eduardo 04/12/2026).** `vehicles_sheet[_sfx].jpg` (+ `_p2`, `_p3`… when
+long) shows EVERY car/truck the lens identified — no minimum duration — one row per vehicle (one
+Frigate event = one tracked vehicle): a frame at the first identification, one 5 s later, then one
+every 20 s for as long as Frigate keeps tracking it, with a yellow ring on the tracked vehicle
+(Frigate `path_data`). Tiles: `V3 12:44:22 car` (first, yellow), `V3 +25s 12:44:47`; `·sub` = taken
+from the lens's continuous sub-stream twin `<lens>_reserva` (640×480, kept 1 day) because the main
+recording has no segment at that instant; `·sem gravação` = neither. `vehicles[_sfx].json` lists
+each vehicle with its event id, start/end, frames and pages. Knobs: `VEH_LABELS`, `VEH_PRIMEIRO_S`,
+`VEH_CICLO_S`, `VEH_MAX_FRAMES` (safety cap per vehicle). Until 04/12/2026 the main lens kept only
+car events ≥ 20 s, one snapshot each.
 
 Weekdays only (`1-5` in every crontab). A weekday holiday still produces a page;
 the routine marks it "sem atividade" and `publish` skips WhatsApp/print when the
