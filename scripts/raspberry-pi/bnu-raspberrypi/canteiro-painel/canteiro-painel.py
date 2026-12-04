@@ -654,7 +654,22 @@ def src_venc() -> dict:
             "agendados_fora_n": agend_n, "agendados_fora_total": round(agend_total, 2)}
 
 
-ALERTA_RE = re.compile(r"^(?:\U0001F69A|\U0001F6A7)\s*\*?Caminh[ãa]o\s*(?:de\s+)?(.*?)\s*no canteiro\*?\s*—\s*(\d{1,2}:\d{2})(.*)")
+# Every truck alert canteiro-alertas sends (canteiro/alertas.py NOMES): 🚚 munck/carroceria/tipo incerto,
+# 🚧 betoneira, 🚛 caçamba/poliguindaste, 🚜 prancha, 🏗️ bomba de concreto. Until 04/12/2026 only 🚚/🚧
+# "Caminhão …" matched - the pump of that day's pour (07:41-09:16, Superbeton) never reached the cards.
+ALERTA_RE = re.compile(r"^(?:\U0001F69A|\U0001F6A7|\U0001F69B|\U0001F69C|\U0001F3D7️?)\s*\*?(.*?)\s*no canteiro\*?"
+                       r"\s*—\s*(\d{1,2}:\d{2})(.*)")
+
+
+def _veic_alerta(titulo: str) -> str:
+    """The truck kind of an alert title: "Caminhão de carroceria" -> "carroceria", "Caminhão" -> "",
+    "Bomba de concreto" -> "bomba", "Poliguindaste com caçamba (para retirar entulho)" -> "poliguindaste"."""
+    t = titulo.strip(" *")
+    m = re.match(r"Caminh[ãa]o\b\s*(?:de\s+)?(.*)", t, re.I)
+    if m:
+        return m.group(1).strip()
+    t = re.sub(r"\s*\(.*\)\s*$", "", t).strip()
+    return t.split()[0].lower() if t else ""
 CLAUD_RE = re.compile(r"^\U0001FAE1\s*(\d{1,3})\s*%\s*confiante\s*—\s*([^·]+?)\s*·\s*(.+?)\s*\((CON-\d+\w?)[^)]*\)\s*:\s*(.*)", re.S)
 CLAUD2_RE = re.compile(r"^\U0001FAE1\s*(\d{1,3})\s*%\s*confiante\s*—\s*([^·]+?)\s*·\s*([^:(]+?)\s*[:(](.*)", re.S)
 SAIU_RE = re.compile(r"^\U0001FAE1\s*Saiu às (\d{1,2}:\d{2})\s*—\s*o caminhão das (\d{1,2}:\d{2})")
@@ -838,7 +853,7 @@ def _caminhoes(msgs: list[dict]) -> list[dict]:
         head = b.split("\n", 1)[0]
         a = ALERTA_RE.match(head)
         if a:
-            veic, hora, resto = a.group(1).strip(" *"), a.group(2), a.group(3)
+            veic, hora, resto = _veic_alerta(a.group(1)), a.group(2), a.group(3)
             if "saindo" in resto:                       # 2nd and last message of the same truck
                 ch = re.search(r"chegou às (\d{1,2}:\d{2})", resto)
                 alvo = next((r for r in rows if ch and ch.group(1) in r["horas"]), None)
@@ -2534,10 +2549,9 @@ def _alertas_do_dia(t0: float, t1: float) -> dict[str, dict]:
             continue
         for m in r["mensagens"]:
             txt = m.get("texto", "") if isinstance(m, dict) else str(m)
-            if (not isinstance(m, dict) or m.get("destino") == "grupo") and txt.startswith(("\U0001F69A", "\U0001F6A7")):
-                h = re.search(r"—\s*(\d{1,2}:\d{2})", txt)
-                if h:
-                    out.setdefault(h.group(1).zfill(5), r)
+            # every truck emoji (ALERTA_RE), not only 🚚/🚧: the pump's 🏗️ alert had no photo (04/12/2026)
+            if (not isinstance(m, dict) or m.get("destino") == "grupo") and (h := ALERTA_RE.match(txt)):
+                out.setdefault(h.group(2).zfill(5), r)
     return out
 
 
@@ -2585,11 +2599,16 @@ def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
             l2.append((f"saiu {t['saiu']}", DIM))
         ev = (s if (t.get("saiu") and s) else a) or a
         foto = None
-        if ev:
-            for nome in (f"{ev['id']}.jpg", f"saida-{ev['id']}.jpg"):
+        # the exit's photo once it left, else the arrival's (04/12/2026: the pump's exit had no photo -
+        # the fixa lens had no recording - and the card showed "sem foto" with the arrival's on disk)
+        for e in (ev, a):
+            for nome in ((f"{e['id']}.jpg", f"saida-{e['id']}.jpg") if e else ()):
                 if (VEIC_DIR / "caminhoes" / nome).exists():
                     foto = str(VEIC_DIR / "caminhoes" / nome)
+                    ev = e
                     break
+            if foto:
+                break
         out.append({"key": "c-" + ch.replace(":", ""), "tipo": "caminhao", "inicio": chegada,
                     "chegada": chegada if not t.get("so_saida") else 0, "voltou": False, "hora": hora,
                     "l1": l1, "l2": l2, "foto": foto, "evento": ev["id"] if ev else None,
