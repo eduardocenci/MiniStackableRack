@@ -30,8 +30,9 @@ Pack layout (Drive CeuAzul/Diario/<D>/pack/, all files public "anyone with the l
                      creates files one API call at a time, ~500 loose files took 20 min
   vehicles_sheet.jpg (+ _p2, _p3… when long) / vehicles.json   EVERY car/truck the lens identified,
                      one row per vehicle: a frame at the first identification, +5 s, then every 20 s
-                     while Frigate keeps tracking it, a ring on the tracked vehicle (pedido Eduardo
-                     04/12/2026; until then: car events ≥ 20 s, one snapshot each)
+                     while it moves; while Frigate has it stationary, one frame when it stops and one
+                     every 15 min; a ring on the tracked vehicle (pedido Eduardo 04/12/2026; until
+                     then: car events ≥ 20 s, one snapshot each)
   people_sheet.jpg   person close-ups
   frames/<D>_HHMM.jpg (1152×648) + frames_sheet.jpg   timelapse frames of the day (PT lens)
   frames_fixa/<D>_HHMM.jpg + frames_fixa_sheet.jpg    same instants, fixed lens (street/entrance)
@@ -223,20 +224,63 @@ VEH_LABELS = {x for x in E("VEH_LABELS", "car,bus,truck").replace(" ", "").split
 VEH_PRIMEIRO_S = float(E("VEH_PRIMEIRO_S", "5"))
 VEH_CICLO_S = float(E("VEH_CICLO_S", "20"))
 VEH_MAX_FRAMES = int(E("VEH_MAX_FRAMES", "400"))      # safety cap per vehicle (≈ 2 h 13 min)
+# a vehicle Frigate marks STATIONARY (its own lifecycle: `stationary` / `active` in /api/timeline) gets
+# one frame when it stops and then one every 15 min until it moves again (pedido Eduardo 04/12/2026);
+# a stop shorter than VEH_PARADO_MIN_S counts as moving (Frigate flaps on a truck manoeuvring)
+VEH_PARADO_S = float(E("VEH_PARADO_S", "900"))
+VEH_PARADO_MIN_S = float(E("VEH_PARADO_MIN_S", "60"))
 VEH_COLS, VEH_TW, VEH_TH, VEH_ROWS_PAGE = 6, 320, 180, 10
 RESERVA_SFX = E("FRIGATE_RESERVA_SFX", "_reserva")
 
 
-def track_times(st: float, en: float) -> list[float]:
-    """First identification, +5 s, then every 20 s while the vehicle is tracked."""
-    ts = [st]
-    if en - st >= VEH_PRIMEIRO_S:
-        ts.append(st + VEH_PRIMEIRO_S)
-    t = st + VEH_PRIMEIRO_S + VEH_CICLO_S
-    while t <= en and len(ts) < VEH_MAX_FRAMES:
-        ts.append(t)
-        t += VEH_CICLO_S
-    return ts
+def stationary_spans(event_id: str, st: float, en: float) -> list[tuple[float, float]]:
+    """[(from, to)] the vehicle stood still, from Frigate's lifecycle of the event (`stationary` →
+    `active`/`gone`); stops shorter than VEH_PARADO_MIN_S are dropped. [] when the timeline is missing."""
+    try:
+        tl = http_json(f"{FRIGATE_URL}/api/timeline?source_id={urllib.parse.quote(event_id)}&limit=1000", 30)
+    except Exception:  # noqa: BLE001
+        return []
+    spans, since = [], None
+    for x in sorted(tl, key=lambda x: x.get("timestamp") or 0):
+        ct, ts = x.get("class_type"), x.get("timestamp") or 0
+        if ct == "stationary" and since is None:
+            since = ts
+        elif ct in ("active", "gone") and since is not None:
+            spans.append((since, ts)); since = None
+    if since is not None:
+        spans.append((since, en))
+    return [(a, min(b, en)) for a, b in spans if min(b, en) - a >= VEH_PARADO_MIN_S]
+
+
+def track_times(st: float, en: float, parado: list[tuple[float, float]] | None = None) -> list[tuple[float, bool]]:
+    """(t, stationary): first identification, +5 s, then every 20 s while the vehicle moves; while
+    Frigate has it stationary, one frame when it stops and one every 15 min; when it moves again, a
+    frame at that instant and the 20 s cycle restarts from there."""
+    out: list[tuple[float, bool]] = []
+    segs, t = [], st                      # (from, to, stationary)
+    for a, b in sorted(parado or []):
+        if a > t:
+            segs.append((t, a, False))
+        segs.append((max(a, t), b, True)); t = b
+    if t < en or not segs:
+        segs.append((t, en, False))
+    for i, (a, b, still) in enumerate(segs):
+        if still:
+            k = a
+            while k < b:
+                out.append((k, True)); k += VEH_PARADO_S
+            continue
+        cand = [a, a + VEH_PRIMEIRO_S] if i == 0 else [a]
+        k = cand[-1] + VEH_CICLO_S
+        while k <= b:
+            cand.append(k); k += VEH_CICLO_S
+        out += [(c, False) for c in cand if c <= b or c == a]
+    ded: list[tuple[float, bool]] = []
+    for t, still in sorted(out):
+        if ded and t - ded[-1][0] < 3:      # a stop/move right on a cycle frame: keep one
+            continue
+        ded.append((t, still))
+    return ded[:VEH_MAX_FRAMES]
 
 
 def rec_frame(camera: str, t: float) -> tuple[bytes | None, str]:
@@ -262,19 +306,25 @@ def path_point(e: dict, t: float) -> tuple[float, float] | None:
 
 def vehicle_tracks(ev: list[dict], camera: str, tag: str, pack: Path, snaps: Path) -> dict:
     Image, ImageDraw, font = pil()
+    try:                                   # smaller than the hour sheets: "V12 08:47:32 parado ·sub" fits a tile
+        from PIL import ImageFont  # noqa: WPS433
+        font = ImageFont.truetype(FONT, 17)
+    except Exception:  # noqa: BLE001
+        pass
     veh = [e for e in ev if e["label"] in VEH_LABELS]
     if not veh:
         return {"vehicles": 0, "frames": 0, "pages": 0}
     jobs = []
     for n, e in enumerate(veh, 1):
         en = e["end_time"] or dt.datetime.now(TZ).timestamp()
-        for t in track_times(e["start_time"], en):
-            jobs.append((n, e, t))
+        parado = stationary_spans(e["id"], e["start_time"], en)
+        for t, still in track_times(e["start_time"], en, parado):
+            jobs.append((n, e, t, still))
     with cf.ThreadPoolExecutor(4) as ex:
         got = list(ex.map(lambda j: rec_frame(camera, j[2]), jobs))
     tiles, index = [], []      # tiles: (vehicle n, PIL image, label, highlight)
     cur = None
-    for (n, e, t), (raw, src) in zip(jobs, got):
+    for (n, e, t, still), (raw, src) in zip(jobs, got):
         off = t - e["start_time"]
         im = None
         if raw:
@@ -296,6 +346,8 @@ def vehicle_tracks(ev: list[dict], camera: str, tag: str, pack: Path, snaps: Pat
         hhmmss = dt.datetime.fromtimestamp(t, TZ).strftime("%H:%M:%S")
         if off == 0:
             label = f"V{n} {hhmmss} {e['label']}"
+        elif still:
+            label = f"V{n} {hhmmss} parado"
         else:
             label = f"V{n} +{off:.0f}s {hhmmss[:8]}"
         if src == "sub":
@@ -310,7 +362,7 @@ def vehicle_tracks(ev: list[dict], camera: str, tag: str, pack: Path, snaps: Pat
                    "end": dt.datetime.fromtimestamp(en, TZ).strftime("%H:%M:%S") if en else None,
                    "dur_s": round((en or e["start_time"]) - e["start_time"]), "frames": []}
             index.append(cur)
-        cur["frames"].append({"t": hhmmss, "off_s": round(off), "src": src or None})
+        cur["frames"].append({"t": hhmmss, "off_s": round(off), "src": src or None, "parado": still})
     # lay out: each vehicle starts on a new row; pages of VEH_ROWS_PAGE rows
     rows, row, last = [], [], None
     for n, im, label, hl in tiles:
@@ -328,7 +380,7 @@ def vehicle_tracks(ev: list[dict], camera: str, tag: str, pack: Path, snaps: Pat
             for ci, (n, im, label, hl) in enumerate(r):
                 x, y = ci * VEH_TW, ri * VEH_TH
                 sheet.paste(im, (x, y))
-                dr.rectangle([x, y, x + min(VEH_TW, len(label) * 12 + 6), y + 26], fill=(0, 0, 0))
+                dr.rectangle([x, y, x + min(VEH_TW, int(dr.textlength(label, font=font)) + 6), y + 22], fill=(0, 0, 0))
                 dr.text((x + 3, y + 1), label, fill=(255, 255, 0) if hl else (255, 255, 255), font=font)
                 if ci == 0 and not hl:      # continuation row of a long track
                     dr.line([x + 1, y, x + 1, y + VEH_TH], fill=(255, 220, 0), width=3)
@@ -342,7 +394,8 @@ def vehicle_tracks(ev: list[dict], camera: str, tag: str, pack: Path, snaps: Pat
                 if page_no not in index[n - 1]["pages"]:
                     index[n - 1]["pages"].append(page_no)
     (pack / f"vehicles{tag}.json").write_text(json.dumps(
-        {"camera": camera, "rule": f"first identification, +{VEH_PRIMEIRO_S:.0f} s, then every {VEH_CICLO_S:.0f} s while tracked",
+        {"camera": camera, "rule": f"first identification, +{VEH_PRIMEIRO_S:.0f} s, then every {VEH_CICLO_S:.0f} s while it moves; "
+                                   f"stationary (Frigate) ≥ {VEH_PARADO_MIN_S:.0f} s: one frame when it stops, then every {VEH_PARADO_S / 60:.0f} min",
          "sheets": names, "vehicles": index}, ensure_ascii=False, indent=0), encoding="utf-8")
     nframes = len(tiles)
     log(f"vehicles {camera}: {len(veh)} vehicles, {nframes} frames, {len(names)} pages, "
