@@ -134,6 +134,21 @@ First 30 min of experiment 3 (13:24–13:54): camera 1 one stop (≈ 13:43, 6 mi
 three. **~14:00 BRT Eduardo formatted camera 1's SD card** (Mibo app) — one more stacked change;
 expect a short interruption around it, and read experiment 3 from after the format.
 
+## Experiment 4 — post-event recording 10 s → 60 s on camera 1 (since 2026-12-04 15:01:13 BRT)
+
+The first stall stamped by `../im9-sonda/` (14:30:56, 380 s, ended by a camera reboot) began at
+the END of an event recording: human detection on the PT 14:30:11–14:30:40, both lenses recorded
+14:30:06–14:30:51 (`RecordLatch` 10 s), fixed main silent from 14:30:46–56, and the fixed-lens
+file of that event never appeared on the card. Eduardo approved moving the end ("muda"):
+`RecordLatch` 10 → 60 s on `MotionDetect[0]` and `[1]` of camera 1 (the PT's human detection
+records through that handler; `SmartMotionDetect` has no record fields). Read back 60 on both.
+Tool: `python3 ~/im9-encode/im9-latch.py get|set <ip> [s]` (`../im9-encode/im9-latch.py`, one
+login, backup `~/im9-encode/latch-<ip>-antes-*.json`; revert = `set 192.168.1.56 10`).
+
+**Read the timing, not the rate:** if camera 1's stalls now start ~60 s after the event's `Stop`
+(instead of ~10 s), closing the recording is the trigger. Camera 2 keeps 10 s (control).
+Stacked on experiments 2 and 3 (detection off on the fixed lens, SD on events).
+
 ## Install / update
 
 ```bash
