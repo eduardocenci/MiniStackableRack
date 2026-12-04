@@ -177,7 +177,10 @@ def eventos(cam, parar):
     dec, buf = json.JSONDecoder(), ""
     try:
         while not parar.is_set():
-            d = s.recv(65536)
+            try:
+                d = s.recv(65536)
+            except socket.timeout:   # the stream sends nothing between events: keep listening
+                continue
             if not d:
                 break
             buf += d.decode("utf-8", "replace")

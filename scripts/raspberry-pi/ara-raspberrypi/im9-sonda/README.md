@@ -60,3 +60,21 @@ ten refused logins lock an iM9). Nothing is ever written to the cameras.
 scp im9-sonda.py im9-sonda.service instala.sh eduardocenci@ara-raspberrypi2:/tmp/
 ssh eduardocenci@ara-raspberrypi2 'sh /tmp/instala.sh'
 ```
+
+## First findings (2026-12-04)
+
+**Stall of 14:30:56 (camera 1, 380 s):** the camera's human detection on the PT ran
+14:30:11–14:30:40 and its event recording (both lenses) 14:30:06–14:30:51; the fixed main stopped
+at 14:30:46–56, right at the end of that recording. The fresh RTSP session 20 s in got **0
+frames in 30 s** — the camera itself had no fixed-main video for any client. RPC2 stayed
+healthy (≈ 120 ms) and events kept flowing: the camera was alive, only that main had stopped.
+The fixed-lens SD file of that event **is missing** (the PT one exists); a 1 s / 628 KB fixed
+file appeared at 14:32:14 inside the stall. At 14:37:15 the camera dropped off the network,
+rejoined Wi-Fi 31 s later and the RPC2 session was invalid — **the camera rebooted**, and the
+video came back with it.
+
+**Every long stall ends in a reboot** (relay-vigia journal since 2026-12-01, camera 1): all 13
+fixed-main stalls ≥ 360 s ended with the camera rejoining Wi-Fi (350–430 s long, i.e. a ~6 min
+watchdog plus boot); none of the 179 stalls of 20–300 s did. The 6–7 min ceiling of the stalls is
+the camera's own watchdog, not a timeout of ours. A stall that ends by itself under ~5 min is
+the same hang recovering without a reboot.
