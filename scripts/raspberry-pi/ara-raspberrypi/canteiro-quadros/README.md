@@ -164,6 +164,16 @@ fixed main's encoder delivers nothing to anyone; the end of the recording releas
 does not within ~5 min, the camera reboots. Next test (needs Eduardo's OK): camera 1 with no SD
 recording at all (Mibo app), camera 2 unchanged.
 
+## Experiment 5 — camera 1 with NO SD recording (since 2026-12-04 ~15:11 BRT)
+
+Eduardo switched off camera 1's SD recording in the Mibo app ("desligado"). Read back over RPC2 at
+15:13:18: `RecordMode[0].Mode = 2` (stop; the camera has a single `Record`/`RecordMode` entry, so it
+covers both lenses), `Record` mask unchanged (393222); `im9-sonda` shows the card's used bytes frozen
+since 15:11:14. Camera 2 keeps recording events (control). Still in place: detection off on camera
+1's fixed lens (exp. 2); codec H.265; `RecordLatch` back at 10. If the fixed main stops stalling, the
+camera's own event recorder holding the channel is the cause (see experiment 4's 15:03 stall).
+Copies of the tables: `~/im9-encode/Record*-192.168.1.56-sem-sd.json` on ara.
+
 ## Install / update
 
 ```bash
