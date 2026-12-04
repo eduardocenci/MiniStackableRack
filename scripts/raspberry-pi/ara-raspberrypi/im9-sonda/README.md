@@ -1,0 +1,62 @@
+# im9-sonda — the camera's own side of the fixed-lens stalls (read-only)
+
+Request: Eduardo, 2026-12-04 ("vamos implementar as leituras"), after the research report
+*Paradas da iM9 no hardware Dahua* (home-ara worktree `reports/`). The fixed-lens main of the
+two canteiro iM9 stops for 20 s – 6,5 min while audio and the substream keep flowing; the
+monitor `../canteiro-quadros/` measures it from the relay. This probe stamps each stall from the
+**camera's** side, so the next experiment can be chosen on evidence. In production since
+2026-12-04 14:18 BRT on `ara-raspberrypi2` (`im9-sonda.service`).
+
+## What the iM9 exposes (explored 2026-12-04, firmware 2.800.00IB00N.0.R, hw 1.70, type iM9-M)
+
+The Intelbras build answers only part of the Dahua RPC2 surface (`explora.py`, `explora2.py`,
+`explora3.py` here; raw answers in `~/im9-sonda/explora*.json` on the Pi):
+
+| Works | Not there (`InterfaceNotFound`) |
+|---|---|
+| `global.getCurrentTime`, `global.keepAlive` | the camera log (`log.*` under any name) |
+| `eventManager.attach` + `GET /SubscribeNotify.cgi?sessionId=<session>` (event stream) | `magicBox.getUpTime` / `getCPUUsage` / `getMemoryInfo` / `getProcessInfo` / `getSystemInfo` |
+| `userManager.getActiveUserInfoAll` (logged-in clients) | `netApp.getNetDataStat`, `WlanManager.getSTAInfo` |
+| `Nat.getTurnStatus` (cloud P2P: `Online`, `IsTurnChannel`) | `encode.getConfigCaps` (`encode.getCaps` works) |
+| `storage.getDeviceAllInfo` (SD used / total / error) | config tables `T2UServer`, `VSP_PaaS`, `Nat` |
+| `mediaFileFind.*` (SD recording files per lens, start/end/bytes/events) | `system.listService`; `system.listMethod` lists only `system.*` |
+| `configManager.getConfig` (Encode, Record, MediaGlobal, NetAbort, RTSP, AutoMaintain…) | |
+
+Found on the way: **one event records BOTH lenses** — the SD files of channel 0 (PT) and 1 (fixed)
+have the same start/end, flagged `VideoMotion`, even with the fixed lens' own detection off
+(camera 1 since 2026-12-04). Both cameras report the cloud P2P `Online` over a TURN relay.
+
+## What it records
+
+`/var/lib/im9-sonda/sonda-YYYY-MM.jsonl`, one JSON line per fact, `cam` = `cam1` (192.168.1.56,
+relay `canteiro-alt`) or `cam2` (192.168.1.106, relay `canteiro2-alt`):
+
+| `tipo` | When | Fields |
+|---|---|---|
+| `evento` | every camera event | `code`, `action` (Start/Stop/Pulse), `index` (0 = PT, 1 = fixed), `dados` |
+| `estado` | every 30 s | `rtt_ms` of an RPC2 call, camera clock, `clientes`, `turn`, `sd_usado` |
+| `arquivo` | every 5 min (new files only) | `lente`, `ini`, `fim`, `dur`, `bytes`, `eventos` |
+| `parada_ini` / `parada_fim` | relay inbound bytes of the fixed main < 6 KB/s for ≥ 10 s (audio only) | `desde`, `dur_s` |
+| `sessao_nova` | once per stall, 20 s in (≤ 6/h per camera, TCP and UDP alternating) | `quadros` received in 8 s on a FRESH RTSP session straight to the camera's fixed main |
+| `login`, `erro`, `sessao_expirou`, `eventos_erro`, `login_recusado` | housekeeping | |
+
+How to read a stall: `sessao_nova.quadros = 0` → the camera's encoder/buffer of that main is
+stuck (any client gets nothing); `> 0` → only the relay's session is stuck. `estado.rtt_ms`
+normal and events still flowing during the stall → the camera as a whole is alive, only that
+main stopped. `arquivo` / `sd_usado` around the stall → was the camera writing the card then.
+Compare cam1 with cam2 (control).
+
+## Login safety
+
+Credentials come from the relay's live `~/canteiro-relay/mediamtx.yml` (never typed). One RPC2
+session per camera, kept alive; a re-login only when the session expired, ≥ 10 min apart, ≤ 12
+per day. A refused login writes `login_recusado`, creates `/var/lib/im9-sonda/BLOQUEADO-<cam>`
+and that camera is never tried again until a human deletes the file (rule of 2026-11-28: about
+ten refused logins lock an iM9). Nothing is ever written to the cameras.
+
+## Install / update
+
+```bash
+scp im9-sonda.py im9-sonda.service instala.sh eduardocenci@ara-raspberrypi2:/tmp/
+ssh eduardocenci@ara-raspberrypi2 'sh /tmp/instala.sh'
+```

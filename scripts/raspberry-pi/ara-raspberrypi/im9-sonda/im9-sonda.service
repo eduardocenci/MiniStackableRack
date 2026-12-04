@@ -1,0 +1,22 @@
+# Authoritative copy: scripts/raspberry-pi/ara-raspberrypi/im9-sonda/
+# Live copy:          ara-raspberrypi2:/etc/systemd/system/im9-sonda.service
+# Read-only probe of the two canteiro iM9 (RPC2 events, clients, SD files, cloud P2P) plus a
+# fresh-session check of the fixed main during each stall the relay sees (see README).
+[Unit]
+Description=im9-sonda - camera-side read of the canteiro iM9 fixed-lens stalls
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/im9-sonda.py
+# eduardocenci: reads the relay's ~/canteiro-relay/mediamtx.yml (camera credentials).
+User=eduardocenci
+StateDirectory=im9-sonda
+StateDirectoryMode=0755
+Nice=10
+Restart=on-failure
+RestartSec=600
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target
