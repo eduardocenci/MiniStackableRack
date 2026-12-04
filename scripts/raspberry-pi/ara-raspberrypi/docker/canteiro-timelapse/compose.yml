@@ -26,3 +26,5 @@ services:
       # camera creds at the exact path canteiro-ptz reads (moved from /etc
       # on the host; chmod 600 eduardocenci)
       - ./env/canteiro-ptz.env:/etc/canteiro-ptz.env:ro
+      # crontab montado (03/12/2026): mudar a agenda = editar + `docker compose up -d`, sem build
+      - ./crontab-timelapse:/app/crontab-timelapse:ro
