@@ -149,6 +149,21 @@ login, backup `~/im9-encode/latch-<ip>-antes-*.json`; revert = `set 192.168.1.56
 (instead of ~10 s), closing the recording is the trigger. Camera 2 keeps 10 s (control).
 Stacked on experiments 2 and 3 (detection off on the fixed lens, SD on events).
 
+**Result: no effect, reverted 2026-12-04 15:10:10.** The setting read back 60 but the camera kept
+closing the event files ~11 s after the human event's `Stop` (event 15:05:07–15:05:38 → files end
+15:05:49): the PT's human detection does not use `MotionDetect[].EventHandler.RecordLatch` on this
+firmware. Its post-event time is not reachable through the documented tables.
+
+**But the stall of 15:03:55 (45 s) tied it to the recorder.** Human event 15:03:50–15:04:20.
+Both lenses' recordings started 15:03:49 and were CUT after 1 s (files 15:03:49–15:03:50, the
+fixed one 814 KB); the PT recording restarted in a new file 15:03:56–15:04:30, the fixed one never
+did — and the fixed main was silent exactly from 15:03:55 until 15:04:40, i.e. ~10 s after the
+event recording ended (fresh session: 0 frames). The 14:30 stall also lost its fixed-lens file.
+Reading: while an event recording of the fixed channel is open but its writer has failed, the
+fixed main's encoder delivers nothing to anyone; the end of the recording releases it — or, if it
+does not within ~5 min, the camera reboots. Next test (needs Eduardo's OK): camera 1 with no SD
+recording at all (Mibo app), camera 2 unchanged.
+
 ## Install / update
 
 ```bash
