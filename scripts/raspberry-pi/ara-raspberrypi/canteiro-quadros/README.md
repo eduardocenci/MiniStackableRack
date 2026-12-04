@@ -183,6 +183,18 @@ stalls stamped so far all sit within ~15 s of a PT human event: 14:30 (Stop + 16
 the main, cloud clip / push, or the detection itself), not writing the card. Camera 2: no events
 and no stalls in that hour.
 
+## Experiment 6 — camera 1 vehicle detection off (2026-12-04, reported ~16:47 BRT)
+
+Eduardo switched off, in the Mibo app, camera 1's VEHICLE detection, which was on (human detection
+on the PT stays on). It is not visible over RPC2: `SmartMotionDetect[0]` reads the same before and
+after (`ObjectTypes: {"Human": true}`), and in 2 h 30 of `im9-sonda` the camera never pushed a
+vehicle event — only `SmartMotionHuman` (camera 1 on index 0 = PT, 41; camera 2 on index 1 = its
+fixed lens, 8). So vehicle detection runs in a part of the firmware (or the Imou/Mibo cloud) the
+local API does not show — a candidate for the "event pipeline" trigger of experiment 5. Still in
+place: no SD recording on camera 1 (exp. 5), its fixed lens' own detection off (exp. 2), H.265.
+Snapshot `~/im9-encode/eventos-192.168.1.56-sem-veiculo.json`. Read like experiment 5: stalls of
+camera 1's fixed main per hour and per PT human event, against camera 2.
+
 ## Install / update
 
 ```bash
