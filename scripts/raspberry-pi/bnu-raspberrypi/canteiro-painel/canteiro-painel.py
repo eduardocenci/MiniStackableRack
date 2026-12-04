@@ -2985,6 +2985,7 @@ def veic_json() -> dict:
 # photos to veiculos/painel/; this adds the visits learned live since then, with their crops.
 VCK_IMG_RE = re.compile(r"^V-\d{3}/[A-Za-z0-9._-]+\.jpg$")
 VCK_QUADROS = STATE_DIR / "veic-quadros"
+VCK_JUNTA_S = 600                                               # live observations this close = one visit
 _VCK = {"mtime": 0.0, "data": None}
 
 
@@ -3001,26 +3002,48 @@ def veic_cockpit() -> dict:
         if r.get("tipo") == "fim" and r.get("visita"):
             fim[r["visita"]] = max(fim.get(r["visita"], 0.0), float(r.get("fim") or 0.0))
     crops = VEIC_DIR / "veiculos" / "crops"
+    # The register's `horarios` already folds the raw observations of a camera id into visits up to the
+    # last weekly round: older rows only lend their event id (crop, whole frame) to the visit they belong
+    # to; newer rows are the visits learned live since — observations ≤ VCK_JUNTA_S apart are one visit.
+    corte: dict[str, float] = {}
+    for v in doc["veiculos"]:
+        for x in v["visitas"]:
+            corte[x["vid"]] = max(corte.get(x["vid"], 0.0), x["t"])
     vistos: set[str] = set()
-    for r in rows:
-        k, vid = r.get("visita"), r.get("veiculo")
-        if not k or not vid or "inicio" not in r or r.get("tipo") or k in vistos or vid not in card:
+    aberta: dict[str, dict] = {}                                  # vid -> the live visit being extended
+    for r in sorted((r for r in rows if r.get("visita") and "inicio" in r and not r.get("tipo")),
+                    key=lambda r: r["inicio"]):
+        k, vid = r["visita"], r.get("veiculo")
+        if not vid or k in vistos or vid not in card:
             continue
         vistos.add(k)
         v = card[vid]
         if k in (v.get("fora") or []):
             continue
-        d = dt.datetime.fromtimestamp(r["inicio"], TZ)
-        t1 = dt.datetime.fromtimestamp(max(r["inicio"], fim.get(k, 0.0), float(r.get("fim") or 0.0)), TZ)
+        t0 = float(r["inicio"])
+        t1 = max(t0, fim.get(k, 0.0), float(r.get("fim") or 0.0))
         info = {"visita": k, "dir": r.get("direcao"), "conf": max((r.get("galeria") or {}).values(), default=None),
                 "como": r.get("desfecho"), "crop": (crops / f"{k}.jpg").exists()}
-        hit = next((x for x in v["visitas"] if x["dia"] == f"{d:%Y-%m-%d}" and x["ini"] == f"{d:%H:%M}"), None)
-        if hit:
-            hit.update(info)
-        else:
-            v["visitas"].append({"dia": f"{d:%Y-%m-%d}", "ini": f"{d:%H:%M}", "fim": f"{t1:%H:%M}", "t": r["inicio"],
-                                 "vid": vid, "cam": r.get("dom") or "nova", "pi": True, **info})
+        if t0 <= corte.get(vid, 0.0) + 60:
+            hit = next((x for x in v["visitas"] if x["vid"] == vid and not x.get("visita") and abs(x["t"] - t0) <= 120), None)
+            if hit:
+                hit.update(info)
+            continue
+        a = aberta.get(vid)
+        if a and t0 - a["_t1"] <= VCK_JUNTA_S:
+            a["_t1"] = max(a["_t1"], t1)
+            a["fim"] = f"{dt.datetime.fromtimestamp(a['_t1'], TZ):%H:%M}"
+            if not a["crop"] and info["crop"]:
+                a.update(info)
+            continue
+        d = dt.datetime.fromtimestamp(t0, TZ)
+        a = {"dia": f"{d:%Y-%m-%d}", "ini": f"{d:%H:%M}", "fim": f"{dt.datetime.fromtimestamp(t1, TZ):%H:%M}", "t": t0,
+             "vid": vid, "cam": r.get("dom") or "nova", "ao_vivo": True, **info, "_t1": t1}
+        aberta[vid] = a
+        v["visitas"].append(a)
     for v in doc["veiculos"]:
+        for x in v["visitas"]:
+            x.pop("_t1", None)
         v["visitas"].sort(key=lambda x: x["t"])
     doc["servido"] = dt.datetime.now(TZ).isoformat(timespec="seconds")
     return doc
