@@ -75,6 +75,18 @@ rotation as soon as they are known.
   arrival and exit together), photo = the alert's (`caminhoes/<event>.jpg`, the exit photo once it
   left), zoomed to the truck at the point of its Frigate path nearest the photo. The whole folder is
   mounted read-only at `/alertas` (compose).
+- **What a car item says** (since 2026-12-03, home-ara decision 0011 addendum 3, mockup approved by
+  Eduardo): line 1 = the COMPANY in amber + the name in the cadastro ("**Superbeton** · Volkswagen
+  Saveiro, branca") — never a person; the V-NNN closes line 2. A chip at the bottom right of the
+  photo says how it was recognised, from the day's first visit: RECONHECIDO (gallery), NOVO,
+  CONFIRMADO (promoted by Eduardo on the vehicles page), LIGADO · CONTINUAÇÃO / LETREIRO / GALERIA
+  (linked on its own) or SEM IDENTIFICAÇÃO; the hour box says when it was seen, first – last
+  sighting of the day ("06:35 – 08:35"; the last = the latest of the observations and of each
+  visit's end) — no lens is named (Eduardo 03/12/2026). Photo = the PT2 crop accepted for any of the day's visits (whole, over a blurred
+  fill of itself), else the fixed lens' crop. All of it comes from
+  `/var/lib/canteiro-alertas/veiculos/painel/cadastro.json` (+ `painel/pt2/<visit>.jpg`), written by
+  home-ara `python scripts/veiculos_pagina.py painel` (end of `ligar`, and the weekly round); re-read
+  when it changes; missing = the camera's description and the fixed lens' crop, as before.
 - **Priority** — a vehicle that arrived less than 10 min ago (`VEIC_NOVO_S`) gets an amber frame and
   "CHEGOU · HÁ N MIN" ("VOLTOU" when it left and came back) and comes back every other slide. The
   **PT lens of the 2nd camera** (`canteiro2_pt`, the brita access behind the shed — in no lens of the
@@ -153,6 +165,59 @@ Wi-Fi in the day (a device of that tag online now, tag not announced today):
 - A tag is the text in the last parentheses of the device nickname in the ara netoverview —
   renaming a device there is all it takes to make it announce.
 - Sent through WAHA `sendText` (`WAHA_URL`/`WAHA_KEY`/`WAHA_SESSION` from the env file).
+
+## Supplier-VEHICLE notice (added 2026-12-03)
+
+Pedido Eduardo 2026-12-03: when the camera recognises a supplier's vehicle, the same notice as the
+Wi-Fi one, with the vehicle's photo:
+
+    🚗 *Superbeton no canteiro* — 13:25
+    _Aviso automático · veículo da Superbeton visto pela câmera da obra_
+
+- Source: `veiculos.jsonl` of `canteiro-alertas` (a `conhecido` line, gallery ≥ `VEIC_AVISO_P`
+  0.7 — the same as the card; 0.85 until 2026-12-03 19:10 —, read in the last `VEIC_AVISO_MAX_S` 15 min, not *saindo*) and
+  the company of that `V-NNN` in `veiculos/painel/cadastro.json` (only companies confirmed in
+  home-ara `docs/diario/veiculos.yaml`). Never a visit linked later on the page, never one without
+  identification, never the snapshot of a recording hole (those stay unidentified).
+- Photo = the fixed lens' crop of that visit (`crops/<visit>.jpg`), WAHA `sendImage`.
+- `VEIC_AVISO`: `off` · `teste` · `live`; unset = the same as `REDE_AVISO` (live since 2026-12-03
+  18:51). `VEIC_AVISO_FORA` (default `Ariane,Arquipolis,EBC,Condomínio` — the first two on site every
+  day, EBC the owners, Condomínio a neighbour) never announce.
+- **One notice per company per day across both channels**: it shares `avisados` in
+  `rede-hoje.json` with the Wi-Fi notice (compared without case), under one lock.
+- The waha-listener `caminhao` rule matches any `*… no canteiro* — HH:MM`; Claudinho discards it
+  (`parse_alerta` only takes truck names) — same as the 📶 notice.
+
+### …and the rest to SmokeTests (added 2026-12-03 19:38)
+
+Pedido Eduardo 2026-12-03: "send to the smoketest group the vehicles that are not identified".
+Every car of the VEÍCULOS NA OBRA card that the obra group never hears about goes to the Casa
+SmokeTests group (`TEST_JID`), one message per card item per day, with its photo:
+
+    🚗 *Veículo sem identificação no canteiro* — 16:33
+    _SUV prata · câmera da obra · só neste grupo de teste_
+
+- a visit without identification (`u-…`, also the car parked at the fence);
+- a `V-NNN` without a confirmed company ("Veículo sem empresa confirmada", with the V-NNN);
+- a `V-NNN` of a company in `VEIC_AVISO_FORA` ("Arquipolis no canteiro … não avisa no grupo da obra").
+
+A V-NNN of any other company is the group's notice and never repeats here. State
+`smoke-veic.json` (keys of the day's items); `VEIC_SMOKE=0` turns it off, `VEIC_SMOKE_MAX` (5) caps
+the messages per refresh.
+
+## `/veiculos/*` — the cockpit's Veículos view (2026-12-03)
+
+globalnet's house cockpit (`/house/ara#veiculos`, globalnet#99) reads the vehicle register here:
+a contact opens its vehicles, their visit dates and the evidence frames (pedido Eduardo 2026-12-03).
+
+- `GET /veiculos/cockpit.json` — home-ara's export `veiculos/painel/cockpit.json` (pushed by
+  `scripts/veiculos_pagina.py painel` with the page's photos under `veiculos/painel/img/`) plus the
+  visits the fixed lens learned since, from `veiculos.jsonl` (`fora` visits left out;
+  `ao_vivo: true` = not in the register yet).
+- `GET /veiculos/img/<V-NNN>/<file>.jpg`, `/veiculos/crop/<visita>.jpg`, `/veiculos/quadro/<visita>.jpg`
+  (Frigate's snapshot of the event, kept in `veic-quadros/` after the first ask).
+- Callers: `PAINEL_ALLOW` as before, plus `VEIC_COCKPIT_ALLOW` (default `172.16.0.0/12` — the
+  globalnet container's docker bridge on this Pi) for `/veiculos/*` only.
 
 ## Tall band and the ENERGIA E INTERNET card (2026-11-28)
 

@@ -37,6 +37,7 @@ import base64
 import datetime as dt
 import http.server
 import io
+import ipaddress
 import json
 import os
 import re
@@ -52,7 +53,7 @@ import zlib
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 TZ = ZoneInfo("America/Sao_Paulo")
 
@@ -63,6 +64,20 @@ def E(k: str, d: str = "") -> str:
 
 PORT = int(E("PAINEL_PORT", "8557"))
 ALLOW = {s.strip() for s in E("PAINEL_ALLOW", "127.0.0.1,10.1.1.160").split(",") if s.strip()}
+# /veiculos/* (the cockpit's Veículos view) also answers these blocks: the globalnet container on this
+# Pi reaches us from its docker bridge (03/12/2026).
+VCK_ALLOW = [ipaddress.ip_network(s.strip()) for s in E("VEIC_COCKPIT_ALLOW", "172.16.0.0/12").split(",") if s.strip()]
+
+
+def _permitido(ip: str, path: str) -> bool:
+    if ip in ALLOW:
+        return True
+    if "/veiculos/" in path:
+        try:
+            return any(ipaddress.ip_address(ip) in n for n in VCK_ALLOW)
+        except ValueError:
+            return False
+    return False
 STATE_DIR = Path(E("STATE_DIR", "/var/lib/canteiro-painel"))
 ARA_NTO_URL = E("ARA_NTO_URL", "http://ara-raspberrypi2:5000")
 # ENERGIA E INTERNET card (28/11/2026): the canteiro's power station (ups-monitor), the antenna's
@@ -95,6 +110,20 @@ LISTENER_URL, LISTENER_TOKEN, OBRA_JID = E("LISTENER_URL").rstrip("/"), E("LISTE
 REDE_AVISO = E("REDE_AVISO", "off").lower()
 REDE_AVISO_FORA = {t.strip().lower() for t in E("REDE_AVISO_FORA", "Eduardo,Jorge,Ênio,Ariane").split(",") if t.strip()}
 WAHA_URL, WAHA_KEY, WAHA_SESSION, TEST_JID = E("WAHA_URL").rstrip("/"), E("WAHA_KEY"), E("WAHA_SESSION", "default"), E("TEST_JID")
+# supplier VEHICLE notice (pedido Eduardo 03/12/2026: "da mesma maneira que mandamos quando um fornecedor
+# entra no wifi"): the camera recognised a V-NNN whose company is confirmed in the cadastro -> one message
+# with the photo, sharing the day's list with the Wi-Fi notice (one notice per company per day).
+VEIC_AVISO = E("VEIC_AVISO", REDE_AVISO).lower()                 # off | teste | live (default: as REDE_AVISO)
+VEIC_AVISO_FORA = {t.strip().lower() for t in E("VEIC_AVISO_FORA", "Ariane,Arquipolis,EBC,Condomínio").split(",") if t.strip()}
+VEIC_AVISO_P = float(E("VEIC_AVISO_P", "0.7"))                   # gallery confidence, the same as the card (0.85 until 03/12 19:10 — Eduardo)
+VEIC_AVISO_MAX_S = int(E("VEIC_AVISO_MAX_S", "900"))             # only a recognition of the last 15 min
+# ...and every car of the card that does NOT go to the obra group goes to SmokeTests (pedido Eduardo
+# 03/12/2026: "send to the smoketest group the vehicles that are not identified"): a visit without
+# identification, a V-NNN without a confirmed company, a company in VEIC_AVISO_FORA. One message per
+# card item per day, with its photo.
+VEIC_SMOKE = E("VEIC_SMOKE", "1") == "1"
+VEIC_SMOKE_MAX = int(E("VEIC_SMOKE_MAX", "5"))                   # at most this many per refresh (no flood)
+AVISO_LOCK = threading.Lock()                                    # rede-hoje.json: network + vehicle threads
 HOJE_DIA = E("PAINEL_HOJE")            # YYYY-MM-DD: read that day's trucks instead of today's (tests)
 DIARIO_N = int(E("DIARIO_N", "3"))     # diaries read: the newest is "the" Diário, the others only list what was concluded
 HOJE_CONF = int(E("HOJE_CONF", "60"))  # below this Claudinho's answer is "provável" and gives no automatic baixa
@@ -218,6 +247,11 @@ def src_rede() -> dict:
 def _rede_hoje(dia: str, novos: dict[str, dict]) -> dict[str, dict]:
     """The people's devices seen on the site Wi-Fi today: {mac: {nome, ts of the last sighting}},
     kept in STATE_DIR so that a restart of the container does not forget the morning."""
+    with AVISO_LOCK:
+        return _rede_hoje_grava(dia, novos)
+
+
+def _rede_hoje_grava(dia: str, novos: dict[str, dict]) -> dict[str, dict]:
     f = STATE_DIR / "rede-hoje.json"
     try:
         st = json.loads(f.read_text(encoding="utf-8"))
@@ -286,6 +320,11 @@ def _avisar_rede(agora: dt.datetime, novos: dict[str, dict]) -> list[str]:
     chat = TEST_JID if REDE_AVISO == "teste" else OBRA_JID
     if not (WAHA_URL and WAHA_KEY and chat):
         raise RuntimeError("WAHA_URL / WAHA_KEY / chat not set")
+    with AVISO_LOCK:
+        return _avisar_rede_envia(agora, novos, chat)
+
+
+def _avisar_rede_envia(agora: dt.datetime, novos: dict[str, dict], chat: str) -> list[str]:
     f = STATE_DIR / "rede-hoje.json"
     st = json.loads(f.read_text(encoding="utf-8"))
     if st.get("dia") != agora.date().isoformat():
@@ -297,7 +336,7 @@ def _avisar_rede(agora: dt.datetime, novos: dict[str, dict]) -> list[str]:
             presentes[t] = presentes.get(t, 0) + 1
     enviados = []
     for t, n in sorted(presentes.items()):
-        if t in st.get("avisados", []):
+        if t.lower() in {a.lower() for a in st.get("avisados", [])}:   # also announced by the camera
             continue
         body = json.dumps({"session": WAHA_SESSION, "chatId": chat, "text": aviso_texto(t, f"{agora:%H:%M}", n)}).encode()
         req = urllib.request.Request(f"{WAHA_URL}/api/sendText", data=body,
@@ -2196,6 +2235,162 @@ def _jsonl(path: Path) -> list[dict]:
     return rows
 
 
+VEIC_CAD = {"mtime": 0.0, "doc": {}}
+
+
+def _cadastro() -> dict:
+    """``veiculos/painel/cadastro.json`` — written by home-ara ``scripts/veiculos_pagina.py painel``
+    (regra Eduardo 03/12/2026): per V-NNN the name in the cadastro ("Volkswagen Saveiro, branca")
+    and the COMPANY ("Superbeton") — never a person; per visit how it was linked on its own
+    ("continuação", "letreiro") and the PT2 photo accepted for it. Missing = the card falls back to
+    the camera's description and the fixed lens' crop."""
+    f = VEIC_DIR / "veiculos" / "painel" / "cadastro.json"
+    try:
+        mt = f.stat().st_mtime
+    except OSError:
+        return {}
+    if mt != VEIC_CAD["mtime"]:
+        try:
+            VEIC_CAD["doc"] = json.loads(f.read_text(encoding="utf-8"))
+            VEIC_CAD["mtime"] = mt
+        except ValueError:
+            pass
+    return VEIC_CAD["doc"]
+
+
+def aviso_veic_texto(empresa: str, hora: str) -> str:
+    return (f"\U0001F697 *{empresa} no canteiro* — {hora}\n"
+            f"_Aviso automático · veículo da {empresa} visto pela câmera da obra_")
+
+
+def _avisar_veiculos(agora: float) -> list[str]:
+    """One message (text + photo) the first time in the day the camera RECOGNISES a vehicle whose
+    company is confirmed in the cadastro (cadastro.json ``empresa``) — like the Wi-Fi notice, and
+    sharing its list (rede-hoje.json ``avisados``): a company announced by the network is not
+    announced again by the camera, and vice versa. Only a live recognition: ``conhecido`` with the
+    gallery ≥ VEIC_AVISO_P, read in the last VEIC_AVISO_MAX_S, not a car leaving; never a visit
+    linked later on the page, never one without identification, never the companies in
+    VEIC_AVISO_FORA (Ariane, Arquipolis — on site every day; EBC — the owners; Condomínio — a neighbour)."""
+    if VEIC_AVISO not in ("teste", "live") or VEIC_AGORA:
+        return []
+    chat = TEST_JID if VEIC_AVISO == "teste" else OBRA_JID
+    if not (WAHA_URL and WAHA_KEY and chat):
+        raise RuntimeError("WAHA_URL / WAHA_KEY / chat not set")
+    cad_v = _cadastro().get("veiculos") or {}
+    novos = []
+    for r in _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"):
+        vid = r.get("veiculo")
+        if (not vid or r.get("desfecho") != "conhecido" or r.get("direcao") == "saindo"
+                or agora - (r.get("ts") or 0) > VEIC_AVISO_MAX_S
+                or max((r.get("galeria") or {}).values(), default=0.0) < VEIC_AVISO_P):
+            continue
+        emp = ((cad_v.get(vid) or {}).get("empresa") or "").strip()
+        if emp and emp.lower() not in VEIC_AVISO_FORA:
+            novos.append((r, emp))
+    if not novos:
+        return []
+    enviados = []
+    with AVISO_LOCK:
+        f = STATE_DIR / "rede-hoje.json"
+        hoje = dt.datetime.fromtimestamp(agora, TZ).date().isoformat()
+        try:
+            st = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            st = {}
+        if st.get("dia") != hoje:
+            st = {"dia": hoje, "vistos": {}, "avisados": []}
+        for r, emp in sorted(novos, key=lambda x: x[0]["inicio"]):
+            if emp.lower() in {a.lower() for a in st.get("avisados", [])}:
+                continue
+            hora = f"{dt.datetime.fromtimestamp(r['inicio'], TZ):%H:%M}"
+            foto = VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg"
+            if foto.exists():
+                ep, body = "sendImage", {"session": WAHA_SESSION, "chatId": chat, "caption": aviso_veic_texto(emp, hora),
+                                         "file": {"mimetype": "image/jpeg", "filename": "canteiro.jpg",
+                                                  "data": base64.b64encode(foto.read_bytes()).decode()}}
+            else:
+                ep, body = "sendText", {"session": WAHA_SESSION, "chatId": chat, "text": aviso_veic_texto(emp, hora)}
+            req = urllib.request.Request(f"{WAHA_URL}/api/{ep}", data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json", "X-Api-Key": WAHA_KEY})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                resp.read()
+            st.setdefault("avisados", []).append(emp)
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(f)
+            enviados.append(emp)
+            log(f"aviso veículo ({VEIC_AVISO}): {emp} {hora} ({r['veiculo']}, {r['visita'][-6:]})")
+    return enviados
+
+
+def aviso_smoke_texto(item: dict, empresa: str | None) -> str:
+    hora = f"{dt.datetime.fromtimestamp(item['inicio'], TZ):%H:%M}"
+    desc = item.get("desc") or "Veículo"
+    if item["key"].startswith("u-"):
+        cerca = " · do outro lado da rua, na cerca" if any("cerca" in t for t, *_ in item.get("l2") or []) else ""
+        return (f"\U0001F697 *Veículo sem identificação no canteiro* — {hora}\n"
+                f"_{desc}{cerca} · câmera da obra · só neste grupo de teste_")
+    vid = item["key"][2:]
+    if empresa:
+        return (f"\U0001F697 *{empresa} no canteiro* — {hora}\n"
+                f"_{desc} ({vid}) · {empresa} não avisa no grupo da obra · só neste grupo de teste_")
+    return (f"\U0001F697 *Veículo sem empresa confirmada no canteiro* — {hora}\n"
+            f"_{desc} ({vid}) · câmera da obra · só neste grupo de teste_")
+
+
+def _avisar_smoke(itens: list[dict], agora: float) -> list[str]:
+    """The cars of the card that the obra group never hears about go to SmokeTests (TEST_JID), one
+    message per card item per day, oldest first: unidentified visits (u-…), V-NNN without a
+    confirmed company, and companies in VEIC_AVISO_FORA (Ariane, Arquipolis, EBC, Condomínio).
+    A V-NNN of any other company is the group's notice (_avisar_veiculos), never repeated here.
+    Internal test group: the V-NNN may be named; still never a person."""
+    if not VEIC_SMOKE or VEIC_AGORA or not (WAHA_URL and WAHA_KEY and TEST_JID):
+        return []
+    cad_v = _cadastro().get("veiculos") or {}
+    hoje = dt.datetime.fromtimestamp(agora, TZ).date().isoformat()
+    f = STATE_DIR / "smoke-veic.json"
+    try:
+        st = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = {}
+    if st.get("dia") != hoje:
+        st = {"dia": hoje, "avisados": []}
+    feitos = set(st["avisados"])
+    enviados = []
+    for it in sorted((i for i in itens if i.get("tipo") == "carro"), key=lambda i: i["inicio"]):
+        if it["key"] in feitos or len(enviados) >= VEIC_SMOKE_MAX:
+            continue
+        emp = None
+        if it["key"].startswith("v-"):
+            emp = ((cad_v.get(it["key"][2:]) or {}).get("empresa") or "").strip() or None
+            if emp and emp.lower() not in VEIC_AVISO_FORA:
+                continue                                   # the group's notice
+        txt = aviso_smoke_texto(it, emp)
+        foto = Path(it["foto"]) if it.get("foto") else None
+        if foto and foto.exists():
+            ep, body = "sendImage", {"session": WAHA_SESSION, "chatId": TEST_JID, "caption": txt,
+                                     "file": {"mimetype": "image/jpeg", "filename": "canteiro.jpg",
+                                              "data": base64.b64encode(foto.read_bytes()).decode()}}
+        else:
+            ep, body = "sendText", {"session": WAHA_SESSION, "chatId": TEST_JID, "text": txt}
+        req = urllib.request.Request(f"{WAHA_URL}/api/{ep}", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "X-Api-Key": WAHA_KEY})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            resp.read()
+        st["avisados"].append(it["key"])
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(f)
+        enviados.append(it["key"])
+        log(f"aviso veículo (smoke): {it['key']} {emp or ''}")
+    return enviados
+
+
+CHIP_COMO = {"conhecido": ("RECONHECIDO", GREEN), "novo": ("NOVO", AMBER), "promovido": ("CONFIRMADO", GREEN)}
+
+
 def _top(d: dict) -> str:
     return max(d, key=d.get) if d else ""
 
@@ -2213,6 +2408,13 @@ def _desc_txt(vs: list[dict]) -> tuple[str, str]:
     return (f"{nome} {cor[1 if gen == 'f' else 0]}" if cor else nome), tipo
 
 
+def _faixa(t0: float, t1: float) -> str:
+    """"06:35 – 08:35" (first – last sighting); one time when both fall in the same minute."""
+    a = dt.datetime.fromtimestamp(t0, TZ).strftime("%H:%M")
+    b = dt.datetime.fromtimestamp(max(t0, t1), TZ).strftime("%H:%M")
+    return a if a == b else f"{a} – {b}"
+
+
 def _na_cerca(r: dict) -> bool:
     return r.get("zona") == "cerca" or r.get("dom") == "cerca"
 
@@ -2224,6 +2426,8 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
     and the Naport hatch were seen and never reached the card). A doubt about WHO never hides
     that someone came; the owner of a V-NNN still never comes here."""
     rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
+    cad = _cadastro()
+    cad_v, cad_k = cad.get("veiculos") or {}, cad.get("visitas") or {}
     antes: dict[str, float] = {}       # V-NNN -> last visit before today
     hoje: dict[str, list[dict]] = {}
     fim: dict[str, float] = {}         # visit -> last sighting (the visit closed 20 min after it)
@@ -2258,8 +2462,10 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
                 chegadas.append(r["inicio"])
             fora = r.get("direcao") == "saindo"
         fora = vs[-1].get("direcao") == "saindo"
-        hm = [dt.datetime.fromtimestamp(r["inicio"], TZ).strftime("%H:%M") for r in vs]
-        hora = f"{hm[0]} – {hm[-1]}" if fora and len(vs) > 1 else hm[0]
+        # first – last sighting of the day (pedido Eduardo 03/12/2026): the last is the latest of the
+        # visits' last sightings ("fim" rows) and observations
+        ult = max(max(r["inicio"], fim.get(r["visita"], 0.0)) for r in vs)
+        hora = _faixa(vs[0]["inicio"], ult)
         if vs[0].get("novo"):
             l2 = [("1ª vez no canteiro", AMBER)]
         elif vid in antes:
@@ -2269,37 +2475,50 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
         if any(_na_cerca(r) for r in vs):
             l2.append(("parado na cerca", DIM))
         if fora:
-            l2.append((f"saiu {hm[-1]}", DIM))
-        elif len(set(hm)) > 1:
-            vistos = sorted(set(hm))
-            l2.append(("vista " + (" e ".join(vistos) if len(vistos) <= 3 else f"{vistos[0]} a {vistos[-1]}"), DIM))
-        elif _na_cerca(vs[-1]) and fim.get(vs[-1]["visita"], 0) - vs[-1]["inicio"] >= 60:
-            l2.append((f"visto até {dt.datetime.fromtimestamp(fim[vs[-1]['visita']], TZ):%H:%M}", DIM))
-        foto = next((VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg" for r in vs
-                     if (VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg").exists()), None)
+            l2.append(("saiu", DIM))
+        # the card of 03/12/2026: [company] · name in the cadastro; how it was recognised (chip, from the
+        # day's first visit); the PT2 photo when one was accepted for any of the day's visits
+        info = cad_v.get(vid) or {}
+        l1 = ([(info["empresa"], AMBER, "b"), (" · ", FG, ""), (info.get("nome") or desc, FG, "")] if info.get("empresa")
+              else [(info.get("nome") or desc, FG, "")])
+        lig = next(((cad_k.get(r["visita"]) or {}).get("ligado") for r in vs
+                     if r.get("desfecho") == "promovido" and (cad_k.get(r["visita"]) or {}).get("ligado")), None)
+        primeira = vs[0].get("desfecho") or ""
+        if primeira == "promovido" and (cad_k.get(vs[0]["visita"]) or {}).get("ligado"):
+            chip = ("LIGADO · " + lig.split()[0].upper(), BLUE)
+        else:
+            chip = CHIP_COMO.get(primeira, ("RECONHECIDO", GREEN))
+        pt2 = next((VEIC_DIR / "veiculos" / "painel" / cad_k[r["visita"]]["pt2"] for r in vs
+                    if (cad_k.get(r["visita"]) or {}).get("pt2")
+                    and (VEIC_DIR / "veiculos" / "painel" / cad_k[r["visita"]]["pt2"]).exists()), None)
+        l2.append((vid, DIM))
+        foto = pt2 or next((VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg" for r in vs
+                            if (VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg").exists()), None)
         out.append({"key": "v-" + vid, "tipo": "carro", "inicio": vs[0]["inicio"], "chegada": chegadas[-1],
-                    "voltou": len(chegadas) > 1, "hora": hora, "l1": f"{desc} · {vid}", "l2": l2,
+                    "voltou": len(chegadas) > 1, "hora": hora, "l1": l1, "desc": desc, "l2": l2,
+                    "chip": chip, "inteira": bool(pt2), "fim": ult,
                     "foto": str(foto) if foto else None, "foto_ts": vs[0]["inicio"]})
-    vistos = [(i["l1"].split(" · ")[0], i["inicio"]) for i in out]
+    vistos = [(i["desc"], i["inicio"], i["fim"]) for i in out]
     for k, r in sorted(sem_id.items(), key=lambda kv: kv[1]["inicio"]):
         if k in com_id:
             continue                             # promoted to a V-NNN since: it is in the loop above
         desc, tipo = _desc_txt([r])
         if tipo in ("moto", "outro", ""):
             continue
-        # the same description ≤ 30 min from an item already shown = the same car seen again (the
-        # Naport hatch at 10:20 and 10:21; the SUV at 15:09 that became V-017 at 15:11)
-        if any(d == desc and abs(t - r["inicio"]) <= VEIC_MESMO_S for d, t in vistos):
+        # the same description ≤ 30 min from an item already shown, or inside its first – last
+        # sighting, = the same car seen again (the Naport hatch at 10:20 and 10:21; the SUV at 15:09
+        # that became V-017 at 15:11; the V-016 Saveiro parked half out of frame 08:35, between its
+        # 07:10 and 09:09 sightings — 03/12/2026)
+        if any(d == desc and a - VEIC_MESMO_S <= r["inicio"] <= b + VEIC_MESMO_S for d, a, b in vistos):
             continue
-        vistos.append((desc, r["inicio"]))
+        vistos.append((desc, r["inicio"], max(r["inicio"], fim.get(k, 0.0))))
         cerca = _na_cerca(r)
-        l2 = [("do outro lado da rua, na cerca" if cerca else "não identificado", AMBER if cerca else DIM)]
-        if fim.get(k, 0) - r["inicio"] >= 60:
-            l2.append((f"visto até {dt.datetime.fromtimestamp(fim[k], TZ):%H:%M}", DIM))
+        # no "desconhecido": the SEM IDENTIFICAÇÃO chip already says it (Eduardo 03/12/2026)
+        l2 = [("do outro lado da rua, na cerca", AMBER)] if cerca else []
         foto = VEIC_DIR / "veiculos" / "crops" / f"{k}.jpg"
         out.append({"key": "u-" + k, "tipo": "carro", "inicio": r["inicio"], "chegada": r["inicio"],
-                    "voltou": False, "hora": dt.datetime.fromtimestamp(r["inicio"], TZ).strftime("%H:%M"),
-                    "l1": f"{desc} · sem identificação", "l2": l2,
+                    "voltou": False, "hora": _faixa(r["inicio"], fim.get(k, 0.0)),
+                    "l1": [(desc, FG, "")], "desc": desc, "l2": l2, "chip": ("SEM IDENTIFICAÇÃO", DIM),
                     "foto": str(foto) if foto.exists() else None, "foto_ts": r["inicio"]})
     return out
 
@@ -2397,6 +2616,14 @@ def veic_refresh() -> None:
         VEIC["dia"] = dia
     with VEIC_LOCK:
         VEIC["itens"], VEIC["ts"], VEIC["erro"] = itens, time.time(), "; ".join(erros) or None
+    try:
+        _avisar_veiculos(agora)
+    except Exception as ex:  # noqa: BLE001 — a notice that fails must never take the card down
+        log(f"aviso veículo: {ex.__class__.__name__}: {ex}")
+    try:
+        _avisar_smoke(itens, agora)
+    except Exception as ex:  # noqa: BLE001
+        log(f"aviso veículo (smoke): {ex.__class__.__name__}: {ex}")
 
 
 def pt2_refresh() -> None:
@@ -2582,6 +2809,16 @@ TH_X0, TH_Y0, TH_W, TH_H, TH_GAP = 16, 326, 56, 32, 6       # filmstrip, in card
 FOTO_BOX = (16, 58, 424, 262)                                # photo, in card pixels
 
 
+def _inteira(im: Image.Image, w: int, h: int) -> Image.Image:
+    """The whole picture over a darkened, blurred fill of itself: the PT2 crop is nearly square and
+    a cover crop would cut the car at the door (card of 03/12/2026)."""
+    fundo = ImageEnhance.Brightness(_cover(im, w, h).filter(ImageFilter.GaussianBlur(14))).enhance(0.55)
+    r = min(w / im.width, h / im.height)
+    p = im.resize((max(1, round(im.width * r)), max(1, round(im.height * r))), Image.LANCZOS)
+    fundo.paste(p, ((w - p.width) // 2, (h - p.height) // 2))
+    return fundo
+
+
 def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: float) -> tuple[Image.Image, list[str]]:
     """The card (VEIC_GEO size) and the keys of the filmstrip, left to right (/live's click map)."""
     _, _, w, h = VEIC_GEO
@@ -2619,7 +2856,7 @@ def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: flo
             ph = _cover(src, fw, fh)
         else:
             if k not in _VCACHE:
-                _VCACHE[k] = _cover(src, fw, fh, 0.5, 0.45)
+                _VCACHE[k] = _inteira(src, fw, fh) if cur.get("inteira") and src.width / src.height < 1.6                     else _cover(src, fw, fh, 0.5, 0.45)
             ph = _VCACHE[k]
         img.paste(ph, (fx0, fy0))
     else:
@@ -2637,6 +2874,11 @@ def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: flo
     tw = od.textlength(hora, font=f_p)
     od.rounded_rectangle((fx0 + 8, fy1 - 38, fx0 + 22 + tw, fy1 - 10), radius=5, fill=(0, 0, 0, 175))
     od.text((fx0 + 15, fy1 - 37), hora, font=f_p, fill=FG + (255,))
+    if cur.get("chip") and cur["tipo"] != "live":
+        txt, cor = cur["chip"]
+        bw = od.textlength(txt, font=f_b)
+        od.rounded_rectangle((fx1 - 22 - bw, fy1 - 38, fx1 - 8, fy1 - 10), radius=5, fill=tuple(cor) + (235,))
+        od.text((fx1 - 15 - bw, fy1 - 36), txt, font=f_b, fill=(16, 20, 26, 255))
     cnt = "PT2" if cur["tipo"] == "live" else f"{itens.index(cur) + 1}/{len(itens)}" if cur in itens else ""
     if cnt:
         cw = od.textlength(cnt, font=f_p)
@@ -2655,8 +2897,18 @@ def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: flo
         od.text((fx0 + 15 + dot, fy0 + 9), txt, font=f_b, fill=fg + (255,))
     img = Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
     dr = ImageDraw.Draw(img)
-    f_1, f_2 = font(F_BODY, 23), font(F_BODY, 18)
-    dr.text((16, 266), fit(dr, cur["l1"], f_1, w - 32), font=f_1, fill=FG)
+    f_1, f_1b, f_2 = font(F_BODY, 23), font(F_SEMI, 26), font(F_BODY, 18)
+    if isinstance(cur["l1"], str):
+        dr.text((16, 266), fit(dr, cur["l1"], f_1, w - 32), font=f_1, fill=FG)
+    else:                                              # [(company, AMBER, "b"), (" · ", FG, ""), (name, FG, "")]
+        x = 16
+        for txt, c, peso in cur["l1"]:
+            f = f_1b if peso == "b" else f_1
+            if x + dr.textlength(txt, font=f) > w - 16:
+                dr.text((x, 264 if peso == "b" else 266), fit(dr, txt, f, int(w - 16 - x)), font=f, fill=c)
+                break
+            dr.text((x, 264 if peso == "b" else 266), txt, font=f, fill=c)
+            x += dr.textlength(txt, font=f)
     x, y2, lim = 16, 296, w - 16
     for i, (txt, c) in enumerate(cur["l2"]):          # the second line: coloured pieces, cut at the edge
         sep = " · " if i else ""
@@ -2708,6 +2960,10 @@ def veic_foto_grande(key: str) -> bytes | None:
     return b.getvalue()
 
 
+def _l1_txt(it: dict) -> str:
+    return it["l1"] if isinstance(it["l1"], str) else "".join(t for t, *_ in it["l1"])
+
+
 def veic_json() -> dict:
     agora = veic_agora()
     with VEIC_LOCK:
@@ -2717,9 +2973,97 @@ def veic_json() -> dict:
     x, y, w, h = VEIC_GEO
     n = (w - 2 * TH_X0 + TH_GAP) // (TH_W + TH_GAP)
     snap.update(x=x, y=y, w=w, h=h, pw=W, ph=H, foto=list(FOTO_BOX), tira_box=[TH_X0, TH_Y0, TH_W, TH_H, TH_GAP, n], pt2=pt2,
-                itens=[{"key": i["key"], "tipo": i["tipo"], "hora": i["hora"], "l1": i["l1"],
-                        "l2": " · ".join(t for t, _ in i["l2"]), "novo": _novo(i, agora)} for i in itens])
+                itens=[{"key": i["key"], "tipo": i["tipo"], "hora": i["hora"], "l1": _l1_txt(i),
+                        "l2": " · ".join(t for t, _ in i["l2"]), "chip": (i.get("chip") or ("",))[0], "novo": _novo(i, agora)} for i in itens])
     return snap
+
+
+# ------------------------------------------------------------------ cockpit Veículos (03/12/2026)
+# globalnet's house cockpit (/house/ara#veiculos) shows every vehicle of the cadastro with its contact,
+# visit dates and evidence frames (pedido Eduardo 03/12/2026: "quando acesso um contato, navegar ao
+# veículo, às datas das visitas, às fotos"). home-ara's weekly round pushes cockpit.json + the page's
+# photos to veiculos/painel/; this adds the visits learned live since then, with their crops.
+VCK_IMG_RE = re.compile(r"^V-\d{3}/[A-Za-z0-9._-]+\.jpg$")
+VCK_QUADROS = STATE_DIR / "veic-quadros"
+VCK_JUNTA_S = 600                                               # live observations this close = one visit
+_VCK = {"mtime": 0.0, "data": None}
+
+
+def veic_cockpit() -> dict:
+    f = VEIC_DIR / "veiculos" / "painel" / "cockpit.json"
+    mt = f.stat().st_mtime
+    if _VCK["mtime"] != mt:
+        _VCK["data"], _VCK["mtime"] = json.loads(f.read_text(encoding="utf-8")), mt
+    doc = json.loads(json.dumps(_VCK["data"]))                   # a copy: the live visits go in below
+    card = {m["id"]: v for v in doc["veiculos"] for m in v["ids"]}
+    rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
+    fim: dict[str, float] = {}
+    for r in rows:
+        if r.get("tipo") == "fim" and r.get("visita"):
+            fim[r["visita"]] = max(fim.get(r["visita"], 0.0), float(r.get("fim") or 0.0))
+    crops = VEIC_DIR / "veiculos" / "crops"
+    # The register's `horarios` already folds the raw observations of a camera id into visits up to the
+    # last weekly round: older rows only lend their event id (crop, whole frame) to the visit they belong
+    # to; newer rows are the visits learned live since — observations ≤ VCK_JUNTA_S apart are one visit.
+    corte: dict[str, float] = {}
+    for v in doc["veiculos"]:
+        for x in v["visitas"]:
+            corte[x["vid"]] = max(corte.get(x["vid"], 0.0), x["t"])
+    vistos: set[str] = set()
+    aberta: dict[str, dict] = {}                                  # vid -> the live visit being extended
+    for r in sorted((r for r in rows if r.get("visita") and "inicio" in r and not r.get("tipo")),
+                    key=lambda r: r["inicio"]):
+        k, vid = r["visita"], r.get("veiculo")
+        if not vid or k in vistos or vid not in card:
+            continue
+        vistos.add(k)
+        v = card[vid]
+        if k in (v.get("fora") or []):
+            continue
+        t0 = float(r["inicio"])
+        t1 = max(t0, fim.get(k, 0.0), float(r.get("fim") or 0.0))
+        info = {"visita": k, "dir": r.get("direcao"), "conf": max((r.get("galeria") or {}).values(), default=None),
+                "como": r.get("desfecho"), "crop": (crops / f"{k}.jpg").exists()}
+        if t0 <= corte.get(vid, 0.0) + 60:
+            hit = next((x for x in v["visitas"] if x["vid"] == vid and not x.get("visita") and abs(x["t"] - t0) <= 120), None)
+            if hit:
+                hit.update(info)
+            continue
+        a = aberta.get(vid)
+        if a and t0 - a["_t1"] <= VCK_JUNTA_S:
+            a["_t1"] = max(a["_t1"], t1)
+            a["fim"] = f"{dt.datetime.fromtimestamp(a['_t1'], TZ):%H:%M}"
+            if not a["crop"] and info["crop"]:
+                a.update(info)
+            continue
+        d = dt.datetime.fromtimestamp(t0, TZ)
+        a = {"dia": f"{d:%Y-%m-%d}", "ini": f"{d:%H:%M}", "fim": f"{dt.datetime.fromtimestamp(t1, TZ):%H:%M}", "t": t0,
+             "vid": vid, "cam": r.get("dom") or "nova", "ao_vivo": True, **info, "_t1": t1}
+        aberta[vid] = a
+        v["visitas"].append(a)
+    for v in doc["veiculos"]:
+        for x in v["visitas"]:
+            x.pop("_t1", None)
+        v["visitas"].sort(key=lambda x: x["t"])
+    doc["servido"] = dt.datetime.now(TZ).isoformat(timespec="seconds")
+    return doc
+
+
+def veic_quadro(k: str) -> Path | None:
+    """The whole frame of one visit: Frigate's snapshot of the event, kept on disk after the first
+    ask (Frigate drops it after its retention)."""
+    f = VCK_QUADROS / f"{k}.jpg"
+    if f.exists():
+        return f
+    try:
+        body = _frigate(f"/api/events/{k}/snapshot.jpg?bbox=1&quality=85", timeout=20)
+    except Exception:  # noqa: BLE001 — gone from Frigate: no frame
+        return None
+    if not body:
+        return None
+    VCK_QUADROS.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(body)
+    return f
 
 
 # ------------------------------------------------------------------ serve
@@ -2735,7 +3079,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0].rstrip("/")
         # /health carries no names (timestamps + error text) and feeds the globalnet LED: open.
-        if self.client_address[0] not in ALLOW and not path.endswith("/health"):
+        if not _permitido(self.client_address[0], path) and not path.endswith("/health"):
             self.send_error(403)
             return
         if path.endswith("/painel.png"):
@@ -2777,6 +3121,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path.rsplit("/", 1)[1] != k + ".yuv":
                 body = b""                          # an older key: the composer asks tv.json again
             ctype = "application/octet-stream"
+        elif "/veiculos/" in path:
+            self._veiculos(path.split("/veiculos/", 1)[1])
+            return
         elif VEIC_ON and "/veic/foto/" in path:
             body, ctype = veic_foto_grande(urllib.parse.unquote(path.rsplit("/", 1)[1]).removesuffix(".jpg")) or b"", "image/jpeg"
         else:
@@ -2791,6 +3138,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _manda(self, body: bytes, ctype: str, cache: str = "no-store") -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _veiculos(self, name: str) -> None:
+        """The cockpit's Veículos view (globalnet /house/ara#veiculos, proxied by globalnet):
+        cockpit.json = home-ara's export + this week's live visits; img/<V-NNN>/<f>.jpg = the photos
+        the page chose; crop/<visita>.jpg = the fixed lens' crop of a visit; quadro/<visita>.jpg = the
+        whole frame, Frigate's snapshot of that event (only while Frigate keeps it)."""
+        try:
+            if name == "cockpit.json":
+                self._manda(json.dumps(veic_cockpit(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
+            kind, _, rest = name.partition("/")
+            if kind == "img" and VCK_IMG_RE.match(rest):
+                f = VEIC_DIR / "veiculos" / "painel" / "img" / rest
+            elif kind == "crop" and rest.endswith(".jpg") and DET_ID_RE.match(rest[:-4]):
+                f = VEIC_DIR / "veiculos" / "crops" / rest
+            elif kind == "quadro" and rest.endswith(".jpg") and DET_ID_RE.match(rest[:-4]):
+                f = veic_quadro(rest[:-4])
+            else:
+                f = None
+            if not f or not f.exists():
+                self.send_error(404)
+                return
+            self._manda(f.read_bytes(), "image/jpeg", "private, max-age=86400")
+        except FileNotFoundError:
+            self.send_error(404)
+        except Exception as ex:  # noqa: BLE001
+            log(f"veiculos {name}: {ex.__class__.__name__}: {ex}")
+            self.send_error(503)
 
     def _det(self, name: str) -> None:
         """/det/<id>.gif = Frigate's preview of a listed item; /det/<id>.mp4 = its recording."""

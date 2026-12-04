@@ -122,7 +122,7 @@ from canteiro.decisions import (MAX_SIDE, BudgetExceeded, Client, build_payload,
 from canteiro.questions import CAMINHOES, contexto, question_set  # noqa: E402
 from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
                                Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, dominio, na_cerca,
-                               promover,
+                               promover, sem_veiculo,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
                                registro_from_json, registro_to_json)
 
@@ -151,7 +151,7 @@ P_CARRO = float(E("P_CARRO", "0.3"))               # P(caminhão) abaixo disso n
 ENVIO_MAX_PX = int(E("ENVIO_MAX_PX", "1600"))      # lado maior da imagem do alerta no WhatsApp
 APRENDER = E("APRENDER_VEICULOS", "1") == "1"      # cadastro de carros/vans (decisão 0011)
 DESCONHECIDOS = E("DESCONHECIDOS", "0") == "1"     # aviso de veículo nunca visto — desligado
-P_CONHECIDO = float(E("P_CONHECIDO", "0.8"))       # galeria: P(id) para "conhecido"
+P_CONHECIDO = float(E("P_CONHECIDO", "0.7"))       # galeria: P(id) para "conhecido" (0.8 até 03/12/2026 — Eduardo)
 P_NOVO = float(E("P_NOVO", "0.8"))                 # galeria: P(nenhum) para "novo"; o resto = indeterminado
 CROPS_DIAS = int(E("CROPS_DIAS", "60"))            # recortes de toda visita guardados por N dias
 P_MESMO_CAMINHAO = float(E("P_MESMO_CAMINHAO", "0.8"))  # galeria do dia: P(id) para "o mesmo caminhão" (ou P(nenhum) ≤ 1 − isto)
@@ -857,6 +857,38 @@ CADASTRO: Cadastro | None = None
 PENDENTES: dict[str, float] = {}       # carro/van visto com < 20 s, ainda em curso
 CERCA_FEITAS: dict[str, str | None] = {}   # evento parado na cerca já aprendido → V-NNN (ou None)
 REVER: dict[str, dict] = {}            # travessia cuja gravação ainda não existe: tenta nas próximas rodadas
+CROP_RUIM: dict[str, bool] = {}        # recorte gravado em crops/ veio de uma observação ignorada/sem veículo
+RUINS = ("ignorado", "sem_veiculo")
+
+
+def recorte_snapshot(eid: str, box, pad: float = 0.5, min_side: int = 120) -> bytes | None:
+    """Último recurso quando a GRAVAÇÃO tem buraco no trecho (a iM9 corta o vídeo do principal da
+    fixa e mantém o sub-stream — 03/12/2026 07:09 e 16:33): o snapshot LIMPO do próprio evento
+    (stream de detecção 640×480, o "stream reserva"), recortado aqui em volta da caixa do evento.
+    O ``crop=1`` do Frigate não recorta evento encerrado (devolve o quadro inteiro com a caixa
+    desenhada — o homem de bicicleta em primeiro plano às 16:33 viraria "o veículo")."""
+    import io
+    from PIL import Image
+    if not box:
+        return None
+    im = None
+    for ext in ("webp", "png"):                  # 0.16 guarda .webp; versões antigas, .png
+        try:
+            im = Image.open(io.BytesIO(http_bytes(f"{FRIGATE_URL}/api/events/{eid}/snapshot-clean.{ext}",
+                                                  timeout=30))).convert("RGB")
+            break
+        except Exception:  # noqa: BLE001
+            continue
+    if im is None:                               # sem snapshot limpo: não arrisca o quadro com a caixa desenhada
+        return None
+    W, H = im.size
+    x, y, w, h = box
+    cx, cy = (x + w / 2) * W, (y + h / 2) * H
+    hw, hh = max(w * W * (1 + 2 * pad), min_side) / 2, max(h * H * (1 + 2 * pad), min_side) / 2
+    c = im.crop((int(max(0, cx - hw)), int(max(0, cy - hh)), int(min(W, cx + hw)), int(min(H, cy + hh))))
+    buf = io.BytesIO()
+    c.save(buf, "JPEG", quality=92)
+    return buf.getvalue()
 ULTIMA_TRAVESSIA: dict = {}            # {"fim", "direcao", "veiculo"} da última travessia aprendida
 
 
@@ -880,6 +912,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     global CADASTRO
     CADASTRO = CADASTRO or Cadastro()
     travessia = trilha is not None           # lente da entrada: recorte pela trilha, sem os 20 s
+    fonte_recorte = None
     if travessia:
         u = ULTIMA_TRAVESSIA
         if u and u.get("direcao") == direcao and 0 <= start - u["fim"] <= TRAVESSIA_GAP_S and tentativa == 0:
@@ -902,6 +935,8 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
             REVER[eid] = {"start": start, "last": last, "box": box, "direcao": direcao,
                           "trilha": trilha, "n": tentativa}
             return None
+        if raw is None:                          # a gravação nunca veio (buraco no vídeo): o snapshot
+            raw, fonte_recorte = recorte_snapshot(eid, box), "snapshot"
     else:
         vis, nova = CADASTRO.abertas.observar(eid, start, last, box)
         if not nova:
@@ -910,11 +945,12 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         if zona:
             vis["zona"] = zona
         raw = recorte_alta(FRIGATE_URL, VEICULOS_LENTE, start, last - start, box)
-    if raw is None:                          # sem gravação: não aprende (só log)
-        log(f"{eid}: sem quadro da gravação — visita não aprendida")
+        if raw is None:
+            raw, fonte_recorte = recorte_snapshot(eid, box), "snapshot"
+    if raw is None:                          # nem gravação nem snapshot: não aprende (só log)
+        log(f"{eid}: sem quadro da gravação nem snapshot — visita não aprendida")
         CADASTRO.salvar()
         return None
-    (CROPS / f"{eid}.jpg").write_bytes(raw)  # item 1 (decisão 0011): guarda TODA visita
     podar_crops()
     url_novo = _img_url(raw)
     ans = classify.call(payload_descricao(url_novo, crop=True))      # descrição V2
@@ -941,7 +977,26 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         probs_log.update(sorted(q.probabilities.items(), key=lambda kv: -(kv[1] or 0))[:3])
         return dict(q.probabilities)
 
-    vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, P_NOVO) if desc else (None, "indeterminado")
+    if fonte_recorte == "snapshot":
+        # 640×480 diz QUE veio um carro, não QUAL: em 03/12/2026 o SUV cinza das 16:33 (208×120 px)
+        # casou "V-016 79 %" — a Saveiro. Recorte do snapshot nunca casa nem cria: fica sem
+        # identificação (o card mostra; a página semanal decide).
+        vid, desfecho = None, ("sem_veiculo" if sem_veiculo(desc) else
+                               "ignorado" if desc is None or desc.top("tipo") == "outro" else "indeterminado")
+    else:
+        vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, P_NOVO) if desc else (None, "indeterminado")
+    # item 1 (decisão 0011): guarda o recorte de TODA visita — mas uma 2ª observação do MESMO evento
+    # (a regra da cerca relê o evento 3 min depois) não grava por cima de um recorte bom: em 03/12/2026
+    # 06:38 o pedestre da cerca apagou o carro das 06:35 (visita 819sq4) — o card passou a mostrar o
+    # pedestre. Só um recorte bom substitui um ruim; depois de um restart, o que já existe fica.
+    crop = CROPS / f"{eid}.jpg"
+    if not crop.exists() or (CROP_RUIM.get(eid) and desfecho not in RUINS):
+        crop.write_bytes(raw)
+        CROP_RUIM[eid] = desfecho in RUINS
+        while len(CROP_RUIM) > 500:
+            CROP_RUIM.pop(next(iter(CROP_RUIM)))
+    else:
+        log(f"{eid}: recorte da 1ª observação mantido ({desfecho} agora)")
     if vid and any(eid in x.referencias for x in CADASTRO.reg.veiculos):
         (REFS / f"{eid}.jpg").write_bytes(raw)
     vis["veiculo"] = vid
@@ -954,6 +1009,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
                              "novo": novo_veiculo, "desfecho": desfecho, "galeria": probs_log,
                              "desc": desc.to_json() if desc else None,
                              "lente": VEICULOS_LENTE, **({"dom": v.dom} if v.dom else {}),
+                             **({"recorte": fonte_recorte} if fonte_recorte else {}),
                              **({"zona": zona} if zona else {}),
                              **({"direcao": direcao} if direcao else {}),
                              **({"fim": last} if travessia else {})}, ensure_ascii=False) + "\n")
@@ -1015,8 +1071,9 @@ def promover_pedidos(now: float) -> bool:
                 r = json.loads(ln)
             except ValueError:
                 continue
-            if r.get("visita") and r.get("desc") and not r.get("tipo"):
-                linhas[r["visita"]] = r
+            if r.get("visita") and r.get("desc") and not r.get("tipo") and (
+                    r["visita"] not in linhas or linhas[r["visita"]].get("desfecho") in RUINS):
+                linhas[r["visita"]] = r          # a 1ª observação boa da visita (não a da cerca por cima)
     feitos = []
     with VEIC_LOG.open("a", encoding="utf-8") as fh:
         for p in pedidos:
