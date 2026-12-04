@@ -220,10 +220,13 @@ services:
   canteiro-enquadra:
     # Automatic framing of the 2nd camera's PT lens (canteiro2_pt, the brita access behind the shed)
     # - pedido Eduardo 01/12/2026: while a vehicle is in the lens (Frigate event, or the Decisions API
-    # sees one), move the lens until it fits; re-check at most every 5 min; back home when it leaves.
+    # sees one), move the lens until it fits; re-check at most every 5 min; back home after ENQ_CASA_S
+    # (2 min, pedido Eduardo 03/12/2026) without a Frigate vehicle - home = preset 1 stored in the
+    # camera (Dahua RPC2), hard-stop sweep as fallback. A session opened by the API alone that ends
+    # with the API saying "no vehicle" locks API-only sessions for ENQ_TRAVA_S (2 h).
     # Code: homes/ara/canteiro/enquadra.py (mounted until the next image build copies it in).
     # Moves go over SSH to ara-raspberrypi2 with a key whose authorized_keys line can only run
-    # `move`/`stop` on camera 2 (scripts/raspberry-pi/ara-raspberrypi/ptz/canteiro-ptz2-guard).
+    # `move`/`stop`/`casa`/`marca-casa` on camera 2 (scripts/raspberry-pi/ara-raspberrypi/ptz/canteiro-ptz2-guard).
     # MODE: sombra (decide + log, no move) | live (moves). The Decisions API key is the one
     # canteiro-alertas uses (its env file) - the OpenAI account only accepts calls from this host.
     image: canteiro-jobs:local
@@ -240,6 +243,9 @@ services:
       STATE_DIR: /var/lib/canteiro-enquadra
       PTZ_HOST: ara-raspberrypi2
       PTZ_USER: eduardocenci
+      ENQ_CASA_S: "120"
+      ENQ_TRAVA_S: "7200"
+      ENQ_CASA_MODO: preset
       HOME: /tmp
     volumes:
       - /var/lib/canteiro-enquadra:/var/lib/canteiro-enquadra

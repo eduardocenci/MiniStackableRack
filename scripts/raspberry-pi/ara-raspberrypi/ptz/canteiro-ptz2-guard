@@ -2,8 +2,10 @@
 # canteiro-ptz2-guard — forced command of the canteiro-enquadra key (bnu-raspberrypi) in
 # ~eduardocenci/.ssh/authorized_keys on ara-raspberrypi2:
 #   restrict,command="/usr/local/bin/canteiro-ptz2-guard" ssh-ed25519 AAAA… canteiro-enquadra@bnu
-# The key can only aim the 2nd iM9's PT lens: `move <vx> <vy> <seconds>` (|v| <= 1, 0 < s <= 2)
-# or `stop`. Credentials stay here, in /etc/canteiro-ptz2.env (640 root:eduardocenci).
+# The key can only aim the 2nd iM9's PT lens: `move <vx> <vy> <seconds>` (|v| <= 1, 0 < s <= 2),
+# `stop`, `casa` (go to the preset stored IN the camera, approaching from above) or `marca-casa`
+# (store the current position as that preset) - preset 1 only, via canteiro-ptz-preset (Dahua RPC2,
+# one login per call, capped at 6 calls / 10 min). Pedido Eduardo 03/12/2026. Credentials stay here, in /etc/canteiro-ptz2.env (640 root:eduardocenci).
 # Pedido Eduardo 01/12/2026 (homes/ara canteiro/enquadra.py).
 set -f
 set -- $SSH_ORIGINAL_COMMAND
@@ -22,8 +24,12 @@ case "$1" in
     [ $# -eq 1 ] || exit 2
     CANTEIRO_PTZ_ENV=/etc/canteiro-ptz2.env exec /usr/local/bin/canteiro-ptz stop
     ;;
+  casa|marca-casa)
+    [ $# -eq 1 ] || exit 2
+    CANTEIRO_PTZ_ENV=/etc/canteiro-ptz2.env exec /usr/local/bin/canteiro-ptz-preset "$1" 1
+    ;;
   *)
-    echo "denied: only 'move vx vy s' or 'stop'" >&2
+    echo "denied: only 'move vx vy s', 'stop', 'casa' or 'marca-casa'" >&2
     exit 2
     ;;
 esac
