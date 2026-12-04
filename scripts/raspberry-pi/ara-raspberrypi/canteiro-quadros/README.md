@@ -117,6 +117,19 @@ app; read back over RPC2 at 12:22 BRT: MotionDetect [off, off], SmartMotionDetec
 off]. Codec H.265 on both cameras again, so the only difference vs. before is the detection.
 Control: camera 2 unchanged. Read after ≥ 24 h at the `ara` hop, day/night split.
 
+First 53 min (12:24–13:17): 4 stops of camera 1's fixed main (98–385 s), ~4,4/h against
+3,0/h in the day before — no sign of improvement.
+
+## Experiment 3 — camera 1's SD card on event recording instead of continuous (since 2026-12-04 13:23 BRT)
+
+Eduardo switched camera 1's SD recording from continuous to events in the Mibo app; read back
+over RPC2 at 13:23:44 BRT: `Record` mask 393222 (bit 0 off — same as camera 2), detection of
+experiment 2 still off (MotionDetect [off, off], SmartMotionDetect [PT on, fixed off]), codec
+H.265. Stacked on experiment 2: from here camera 1 differs from its baseline in BOTH the
+detection and the SD mode — a drop now says "one of the two", and the next step separates them.
+Periods for the reading: before 2026-12-01 15:30 → 12-03 18:23; experiment 2 alone
+2026-12-04 12:24 → 13:22; experiment 3 since 13:24.
+
 ## Install / update
 
 ```bash
