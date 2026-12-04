@@ -37,6 +37,7 @@ import base64
 import datetime as dt
 import http.server
 import io
+import ipaddress
 import json
 import os
 import re
@@ -63,6 +64,20 @@ def E(k: str, d: str = "") -> str:
 
 PORT = int(E("PAINEL_PORT", "8557"))
 ALLOW = {s.strip() for s in E("PAINEL_ALLOW", "127.0.0.1,10.1.1.160").split(",") if s.strip()}
+# /veiculos/* (the cockpit's Veículos view) also answers these blocks: the globalnet container on this
+# Pi reaches us from its docker bridge (03/12/2026).
+VCK_ALLOW = [ipaddress.ip_network(s.strip()) for s in E("VEIC_COCKPIT_ALLOW", "172.16.0.0/12").split(",") if s.strip()]
+
+
+def _permitido(ip: str, path: str) -> bool:
+    if ip in ALLOW:
+        return True
+    if "/veiculos/" in path:
+        try:
+            return any(ipaddress.ip_address(ip) in n for n in VCK_ALLOW)
+        except ValueError:
+            return False
+    return False
 STATE_DIR = Path(E("STATE_DIR", "/var/lib/canteiro-painel"))
 ARA_NTO_URL = E("ARA_NTO_URL", "http://ara-raspberrypi2:5000")
 # ENERGIA E INTERNET card (28/11/2026): the canteiro's power station (ups-monitor), the antenna's
@@ -2963,6 +2978,71 @@ def veic_json() -> dict:
     return snap
 
 
+# ------------------------------------------------------------------ cockpit Veículos (03/12/2026)
+# globalnet's house cockpit (/house/ara#veiculos) shows every vehicle of the cadastro with its contact,
+# visit dates and evidence frames (pedido Eduardo 03/12/2026: "quando acesso um contato, navegar ao
+# veículo, às datas das visitas, às fotos"). home-ara's weekly round pushes cockpit.json + the page's
+# photos to veiculos/painel/; this adds the visits learned live since then, with their crops.
+VCK_IMG_RE = re.compile(r"^V-\d{3}/[A-Za-z0-9._-]+\.jpg$")
+VCK_QUADROS = STATE_DIR / "veic-quadros"
+_VCK = {"mtime": 0.0, "data": None}
+
+
+def veic_cockpit() -> dict:
+    f = VEIC_DIR / "veiculos" / "painel" / "cockpit.json"
+    mt = f.stat().st_mtime
+    if _VCK["mtime"] != mt:
+        _VCK["data"], _VCK["mtime"] = json.loads(f.read_text(encoding="utf-8")), mt
+    doc = json.loads(json.dumps(_VCK["data"]))                   # a copy: the live visits go in below
+    card = {m["id"]: v for v in doc["veiculos"] for m in v["ids"]}
+    rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
+    fim: dict[str, float] = {}
+    for r in rows:
+        if r.get("tipo") == "fim" and r.get("visita"):
+            fim[r["visita"]] = max(fim.get(r["visita"], 0.0), float(r.get("fim") or 0.0))
+    crops = VEIC_DIR / "veiculos" / "crops"
+    vistos: set[str] = set()
+    for r in rows:
+        k, vid = r.get("visita"), r.get("veiculo")
+        if not k or not vid or "inicio" not in r or r.get("tipo") or k in vistos or vid not in card:
+            continue
+        vistos.add(k)
+        v = card[vid]
+        if k in (v.get("fora") or []):
+            continue
+        d = dt.datetime.fromtimestamp(r["inicio"], TZ)
+        t1 = dt.datetime.fromtimestamp(max(r["inicio"], fim.get(k, 0.0), float(r.get("fim") or 0.0)), TZ)
+        info = {"visita": k, "dir": r.get("direcao"), "conf": max((r.get("galeria") or {}).values(), default=None),
+                "como": r.get("desfecho"), "crop": (crops / f"{k}.jpg").exists()}
+        hit = next((x for x in v["visitas"] if x["dia"] == f"{d:%Y-%m-%d}" and x["ini"] == f"{d:%H:%M}"), None)
+        if hit:
+            hit.update(info)
+        else:
+            v["visitas"].append({"dia": f"{d:%Y-%m-%d}", "ini": f"{d:%H:%M}", "fim": f"{t1:%H:%M}", "t": r["inicio"],
+                                 "vid": vid, "cam": r.get("dom") or "nova", "pi": True, **info})
+    for v in doc["veiculos"]:
+        v["visitas"].sort(key=lambda x: x["t"])
+    doc["servido"] = dt.datetime.now(TZ).isoformat(timespec="seconds")
+    return doc
+
+
+def veic_quadro(k: str) -> Path | None:
+    """The whole frame of one visit: Frigate's snapshot of the event, kept on disk after the first
+    ask (Frigate drops it after its retention)."""
+    f = VCK_QUADROS / f"{k}.jpg"
+    if f.exists():
+        return f
+    try:
+        body = _frigate(f"/api/events/{k}/snapshot.jpg?bbox=1&quality=85", timeout=20)
+    except Exception:  # noqa: BLE001 — gone from Frigate: no frame
+        return None
+    if not body:
+        return None
+    VCK_QUADROS.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(body)
+    return f
+
+
 # ------------------------------------------------------------------ serve
 LOCK = threading.Lock()
 LAST = {"png": b"", "ts": 0.0}
@@ -2976,7 +3056,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0].rstrip("/")
         # /health carries no names (timestamps + error text) and feeds the globalnet LED: open.
-        if self.client_address[0] not in ALLOW and not path.endswith("/health"):
+        if not _permitido(self.client_address[0], path) and not path.endswith("/health"):
             self.send_error(403)
             return
         if path.endswith("/painel.png"):
@@ -3018,6 +3098,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path.rsplit("/", 1)[1] != k + ".yuv":
                 body = b""                          # an older key: the composer asks tv.json again
             ctype = "application/octet-stream"
+        elif "/veiculos/" in path:
+            self._veiculos(path.split("/veiculos/", 1)[1])
+            return
         elif VEIC_ON and "/veic/foto/" in path:
             body, ctype = veic_foto_grande(urllib.parse.unquote(path.rsplit("/", 1)[1]).removesuffix(".jpg")) or b"", "image/jpeg"
         else:
@@ -3032,6 +3115,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _manda(self, body: bytes, ctype: str, cache: str = "no-store") -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _veiculos(self, name: str) -> None:
+        """The cockpit's Veículos view (globalnet /house/ara#veiculos, proxied by globalnet):
+        cockpit.json = home-ara's export + this week's live visits; img/<V-NNN>/<f>.jpg = the photos
+        the page chose; crop/<visita>.jpg = the fixed lens' crop of a visit; quadro/<visita>.jpg = the
+        whole frame, Frigate's snapshot of that event (only while Frigate keeps it)."""
+        try:
+            if name == "cockpit.json":
+                self._manda(json.dumps(veic_cockpit(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
+            kind, _, rest = name.partition("/")
+            if kind == "img" and VCK_IMG_RE.match(rest):
+                f = VEIC_DIR / "veiculos" / "painel" / "img" / rest
+            elif kind == "crop" and rest.endswith(".jpg") and DET_ID_RE.match(rest[:-4]):
+                f = VEIC_DIR / "veiculos" / "crops" / rest
+            elif kind == "quadro" and rest.endswith(".jpg") and DET_ID_RE.match(rest[:-4]):
+                f = veic_quadro(rest[:-4])
+            else:
+                f = None
+            if not f or not f.exists():
+                self.send_error(404)
+                return
+            self._manda(f.read_bytes(), "image/jpeg", "private, max-age=86400")
+        except FileNotFoundError:
+            self.send_error(404)
+        except Exception as ex:  # noqa: BLE001
+            log(f"veiculos {name}: {ex.__class__.__name__}: {ex}")
+            self.send_error(503)
 
     def _det(self, name: str) -> None:
         """/det/<id>.gif = Frigate's preview of a listed item; /det/<id>.mp4 = its recording."""

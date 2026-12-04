@@ -205,6 +205,20 @@ A V-NNN of any other company is the group's notice and never repeats here. State
 `smoke-veic.json` (keys of the day's items); `VEIC_SMOKE=0` turns it off, `VEIC_SMOKE_MAX` (5) caps
 the messages per refresh.
 
+## `/veiculos/*` — the cockpit's Veículos view (2026-12-03)
+
+globalnet's house cockpit (`/house/ara#veiculos`, globalnet#99) reads the vehicle register here:
+a contact opens its vehicles, their visit dates and the evidence frames (pedido Eduardo 2026-12-03).
+
+- `GET /veiculos/cockpit.json` — home-ara's export `veiculos/painel/cockpit.json` (pushed by
+  `scripts/veiculos_pagina.py painel` with the page's photos under `veiculos/painel/img/`) plus the
+  visits the fixed lens learned since, from `veiculos.jsonl` (`fora` visits left out;
+  `ao_vivo: true` = not in the register yet).
+- `GET /veiculos/img/<V-NNN>/<file>.jpg`, `/veiculos/crop/<visita>.jpg`, `/veiculos/quadro/<visita>.jpg`
+  (Frigate's snapshot of the event, kept in `veic-quadros/` after the first ask).
+- Callers: `PAINEL_ALLOW` as before, plus `VEIC_COCKPIT_ALLOW` (default `172.16.0.0/12` — the
+  globalnet container's docker bridge on this Pi) for `/veiculos/*` only.
+
 ## Tall band and the ENERGIA E INTERNET card (2026-11-28)
 
 - `PAINEL_H` (720 in the compose file; default 540): the band under the three-lens mosaic is
