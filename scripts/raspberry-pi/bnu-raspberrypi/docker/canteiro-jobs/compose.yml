@@ -150,7 +150,8 @@ services:
       STATE_DIR: /var/lib/canteiro-alertas-sombra2
       MODE: shadow
       SOMBRA_MARCA: "SOMBRA PT2"
-      FRIGATE_CAMERAS: "canteiro=10,canteiro_fixa=1,canteiro2_pt=1"
+      # no PT lens of camera 1 since 04/12/2026 (rule Eduardo: never in a vehicle notification)
+      FRIGATE_CAMERAS: "canteiro_fixa=1,canteiro2_pt=1"
       SAIDA_REGRA: v1
       SAIDA_ESPERA_S: "600"
       QUADRO_CRITERIO: enquadramento
