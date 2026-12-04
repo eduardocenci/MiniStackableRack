@@ -130,6 +130,10 @@ detection and the SD mode — a drop now says "one of the two", and the next ste
 Periods for the reading: before 2026-12-01 15:30 → 12-03 18:23; experiment 2 alone
 2026-12-04 12:24 → 13:22; experiment 3 since 13:24.
 
+First 30 min of experiment 3 (13:24–13:54): camera 1 one stop (≈ 13:43, 6 min 04 s), camera 2
+three. **~14:00 BRT Eduardo formatted camera 1's SD card** (Mibo app) — one more stacked change;
+expect a short interruption around it, and read experiment 3 from after the format.
+
 ## Install / update
 
 ```bash
