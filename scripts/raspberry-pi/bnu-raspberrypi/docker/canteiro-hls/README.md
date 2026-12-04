@@ -113,6 +113,16 @@ Since 2026-12-03 camera 1's fixed main is H.264 (codec experiment,
 path plays [`offline-h264.mp4`](offline-h264.mp4) (`make-offline-card.sh h264`)
 — the card follows the camera's codec, path by path.
 
+**Recreating this container leaves the readers on the card (2026-12-04).** The paths start on
+`offline.mp4` and switch to the camera a second later; long-lived readers that connected in
+that second — bnu go2rtc (`canteiro`, `canteiro2_fixa`) and the mosaic feeders in LXC 105 —
+kept the card's parameter sets and showed "Sem sinal" (PT) or a frozen frame (fixa2, 11 min)
+while a fresh reader got live video ("Could not find ref with POC …"). After
+`docker compose up -d --force-recreate` here: `docker restart go2rtc` on bnu, then
+`systemctl restart canteiro-mosaico` in LXC 105, and check the mosaic frame
+(`curl -s -o /tmp/m.jpg 'http://127.0.0.1:1984/api/frame.jpeg?src=canteiro_mosaico'`) —
+the composer's state file says `live` for frames it cannot decode.
+
 **Side effects (accepted):** during a camera or Starlink outage every
 go2rtc consumer of `canteiro`/`canteiro_fixa` gets the card instead of an
 EOF — MSE viewers show it, the mosaic shows it in that half (so `/live` and
