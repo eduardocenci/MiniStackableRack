@@ -45,8 +45,11 @@ suffix `_fixa`. More lenses: `FRIGATE_EXTRA=camera:suffix,…`; empty = the main
 **Vehicle sheets (pedido Eduardo 04/12/2026).** `vehicles_sheet[_sfx].jpg` (+ `_p2`, `_p3`… when
 long) shows EVERY car/truck the lens identified — no minimum duration — one row per vehicle (one
 Frigate event = one tracked vehicle): a frame at the first identification, one 5 s later, then one
-every 20 s for as long as Frigate keeps tracking it, with a yellow ring on the tracked vehicle
-(Frigate `path_data`). Tiles: `V3 12:44:22 car` (first, yellow), `V3 +25s 12:44:47`; `·sub` = taken
+every 20 s while it moves, with a yellow ring on the tracked vehicle (Frigate `path_data`). A vehicle
+standing still (Frigate's own lifecycle: `stationary` → `active`, `/api/timeline?source_id=<event>`,
+stops shorter than 60 s ignored) gets one frame when it stops (`V3 07:53:00 parado`) and then one
+every 15 min; when it moves again, a frame at that instant and the 20 s cycle restarts — today's
+concrete pump, parked 54 min, went from 182 frames to 11 (`VEH_PARADO_S`, `VEH_PARADO_MIN_S`). Tiles: `V3 12:44:22 car` (first, yellow), `V3 +25s 12:44:47`; `·sub` = taken
 from the lens's continuous sub-stream twin `<lens>_reserva` (640×480, kept 1 day) because the main
 recording has no segment at that instant; `·sem gravação` = neither. `vehicles[_sfx].json` lists
 each vehicle with its event id, start/end, frames and pages. Knobs: `VEH_LABELS`, `VEH_PRIMEIRO_S`,
