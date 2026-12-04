@@ -174,6 +174,15 @@ since 15:11:14. Camera 2 keeps recording events (control). Still in place: detec
 camera's own event recorder holding the channel is the cause (see experiment 4's 15:03 stall).
 Copies of the tables: `~/im9-encode/Record*-192.168.1.56-sem-sd.json` on ara.
 
+**First hour (15:12–16:12): the SD recorder is NOT the cause.** Camera 1 still stalled at 15:48:07
+for 375 s and ended in a reboot (rejoined Wi-Fi 15:55:15, RPC2 session invalid), with the card's
+used bytes frozen the whole time and a fresh UDP session getting 0 frames. It began 13 s after a
+human event on the PT ended (15:47:24–15:47:54) — the same timing as with recording on. The three
+stalls stamped so far all sit within ~15 s of a PT human event: 14:30 (Stop + 16 s), 15:03
+(Start + 5 s), 15:48 (Stop + 13 s). The trigger is the camera's EVENT pipeline (alarm snapshot from
+the main, cloud clip / push, or the detection itself), not writing the card. Camera 2: no events
+and no stalls in that hour.
+
 ## Install / update
 
 ```bash
