@@ -28,5 +28,5 @@ python3 ~/im9-encode/im9-encode.py set 192.168.1.56 1 '{"Compression":"H.264","P
 
 State on 2026-12-03 (both cameras identical before the experiment): mains H.265 2304×1296
 15 fps GOP 60 VBR 1280 kbps, subs H.264 640×480 15 fps GOP 60 VBR 512 kbps, AAC audio,
-SmartEncode off, ROI off. Since 2026-12-03 18:24:55 BRT camera 1's fixed main is H.264 Main
-(experiment in `../canteiro-quadros/README.md`).
+SmartEncode off, ROI off. Camera 1's fixed main ran H.264 Main 2026-12-03 18:24 → 2026-12-04
+12:22 BRT (experiment 1 in `../canteiro-quadros/README.md`, no effect); H.265 again since.

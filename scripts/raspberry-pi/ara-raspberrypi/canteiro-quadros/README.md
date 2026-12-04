@@ -58,7 +58,7 @@ stutters (≥ 6 streams) per hour with their duration, antenna upload/latency/lo
 worse in the working day (phones, timelapse uploads) — a before/after split inside one
 afternoon is a first read; the same hours on the following days settle it.
 
-## Experiment — H.264 on the fixed lens of camera 1 (since 2026-12-03 18:24:55 BRT)
+## Experiment 1 — H.264 on the fixed lens of camera 1 (2026-12-03 18:24 → 2026-12-04 12:22 BRT, ended)
 
 The long stops of the fixed lenses (main video stops 20 s – 6,5 min while the audio and the
 substream keep flowing, the session stays open, reopening does not help) are the camera's —
@@ -86,6 +86,36 @@ on bnu. A codec change does not reach a running relay session: the relay kept an
 H.265 until the `canteiro-alt` path was reopened (runtime
 `PATCH /v3/config/paths/patch/canteiro-alt` with any changed field — `sourceOnDemandCloseAfter`
 went 10s → 11s; the file is unchanged, a relay restart resets it).
+
+**Result (17 h, `ara` hop, stops ≥ 20 s per hour):** no effect in the day — camera 1 day
+3,04 → 2,60/h while camera 2 went 0,96 → 0,80/h (same ratio, P ≈ 0,6). Camera 1 improved at
+night (1,02 → 0,36/h), but in the same night the untouched camera 2 doubled (1,47 → 3,12/h).
+Stop lengths unchanged (44–381 s). Reverted to H.265 on 2026-12-04 12:22:26 BRT.
+
+**Codec change = downstream consumers that never recover by themselves.** Long-lived readers
+that negotiated the OLD codec stay connected with audio only and no error: Frigate's `record`
+ffmpeg for `canteiro_fixa` (reads Frigate's own go2rtc in LXC 105) wrote 1 s audio-only
+segments that Frigate discards ("Invalid or missing video stream … Discarding") — the likely
+cause of the 2 h 48 without main recording on 2026-12-04 06:27–09:15 — and the bnu
+`canteiro-quadros@bnu` reader sat 6 h at `n = 0`. After any codec change: kill the record
+ffmpeg (`ps -eo pid,args | grep 'cache/canteiro_fixa@'`, Frigate restarts it) and
+`sudo systemctl restart canteiro-quadros@bnu`; the mosaic feeder restarts itself.
+
+## Experiment 2 — camera 1's own motion + human detection off on its fixed lens (since 2026-12-04, before 12:22 BRT)
+
+Stops start with movement: 62 % of camera 1's stops have a Frigate event on `canteiro_fixa`
+in the 60 s before (35 % for random instants of similar hours); camera 2 16 % × 3 %. RPC2 read
+(`~/im9-encode/dump-<ip>.json` on ara): camera 1 had **MotionDetect on channel 1 (fixed)** and
+off on the PT; camera 2 the opposite; SmartMotionDetect (human, high) on both channels of both;
+alarm snapshots from the main (`MediaGlobal.SnapFormatAs = MainFormat`); camera 1 records the
+SD card continuously (`Record` mask 393223, bit 0), camera 2 on events only (393222).
+Hypothesis: the camera's own event pipeline stalls the main of that channel. The PT mains are
+pulled 24/7 too and never stop, so a continuous main session alone does not explain it.
+
+Eduardo switched off MotionDetect and SmartMotionDetect of camera 1's fixed lens in the Mibo
+app; read back over RPC2 at 12:22 BRT: MotionDetect [off, off], SmartMotionDetect [PT on, fixed
+off]. Codec H.265 on both cameras again, so the only difference vs. before is the detection.
+Control: camera 2 unchanged. Read after ≥ 24 h at the `ara` hop, day/night split.
 
 ## Install / update
 

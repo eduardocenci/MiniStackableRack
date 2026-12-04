@@ -91,14 +91,14 @@ paths:
   # needs BOTH inputs to never drop (hstack stalls when one side stops). Same
   # tracks as the PT lens (H265 2304x1296 + AAC 16 kHz mono), so the same card.
   # go2rtc `canteiro_fixa` (Frigate record, mosaic input) reads 127.0.0.1:8555/canteiro-fixa.
-  # 2026-12-03: camera 1's fixed-lens main switched to H.264 (codec experiment against the
-  # main-video stalls of the fixed lens, canteiro-quadros README) -> the H264 card here.
-  # Back to H.265 at the camera = back to /offline.mp4 here, or the source is refused.
+  # Card codec = camera codec, or the source is refused. 2026-12-03 -> 2026-12-04 camera 1's
+  # fixed main ran H.264 (codec experiment, canteiro-quadros README) with /offline-h264.mp4
+  # here; back to H.265 and /offline.mp4 since 2026-12-04.
   canteiro-fixa:
     source: rtsp://ara-raspberrypi2:8554/canteiro-alt
     rtspTransport: tcp
     alwaysAvailable: yes
-    alwaysAvailableFile: /offline-h264.mp4
+    alwaysAvailableFile: /offline.mp4
   # MOSAICO [lente fixa | lente PT] (2026-11-14): H.264 2560x720 15 fps, PUBLISHED
   # here by canteiro-mosaico.service in the bnu Frigate LXC 105 (10.1.1.160, VAAPI
   # — scripts/proxmox/frigate/bnu-frigate/canteiro-mosaico.sh). THE live view since
