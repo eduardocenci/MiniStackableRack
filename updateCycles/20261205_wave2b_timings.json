@@ -1,0 +1,229 @@
+{
+ "wave": "20261205_wave2b",
+ "date": "2026-12-05",
+ "go": "00:00:21",
+ "finished": "00:32:55",
+ "total_min": 32.6,
+ "steps": [
+  {
+   "id": "bg1",
+   "title": "Backup gate",
+   "status": "done",
+   "start": "00:01:15",
+   "end": "00:02:36",
+   "actual_min": 1.4,
+   "est_min": 3,
+   "note": "backup 8c1da83c + qm snapshot pre-w2b"
+  },
+  {
+   "id": "bg2",
+   "title": "HA Core",
+   "status": "done",
+   "start": "00:02:53",
+   "end": "00:07:18",
+   "actual_min": 4.4,
+   "est_min": 8,
+   "note": "core 2026.11.3; 25/25 loaded, no new failures"
+  },
+  {
+   "id": "bg3",
+   "title": "Tailscale add-on",
+   "status": "done",
+   "start": "00:07:29",
+   "end": "00:09:55",
+   "actual_min": 2.4,
+   "est_min": 3,
+   "note": "Tailscale 0.28.1→0.31.1 (started)"
+  },
+  {
+   "id": "bg4",
+   "title": "NetAlertX",
+   "status": "done",
+   "start": "00:09:55",
+   "end": "00:10:32",
+   "actual_min": 0.6,
+   "est_min": 5,
+   "note": "NetAlertX Full Access 26.8.5→26.11.1 (started)"
+  },
+  {
+   "id": "bg5",
+   "title": "Plex LXC 102",
+   "status": "done",
+   "start": "00:08:31",
+   "end": "00:09:38",
+   "actual_min": 1.1,
+   "est_min": 6,
+   "note": "plex 1.43.3.10896 → 1.43.6.11212; :32400 identity OK (checker regex read the XML header — fixed, verified by hand)"
+  },
+  {
+   "id": "bg6",
+   "title": "Pi: docker-ce + tailscale",
+   "status": "done",
+   "start": "00:03:24",
+   "end": "00:07:24",
+   "actual_min": 4.0,
+   "est_min": 6,
+   "note": "docker-ce 5:29.10.1-1~debian.13~trixie · docker-ce-cli 5:29.10.1-1~debian.13~trixie · containerd.io 2.4.2-4~debian.13~trixie · docker-buildx-plugin 0.39.1-1~debian.13~trixie · docker-compose-plugin 5.8.1-1~debian.13~trixie · docker-ce-rootless-extras 5:29.10.1-1~debian.13~trixie · tailscale 1.106.4"
+  },
+  {
+   "id": "bg7",
+   "title": "Proxmox host apt + reboot",
+   "status": "done",
+   "start": "00:11:28",
+   "end": "00:17:50",
+   "actual_min": 6.4,
+   "est_min": 12,
+   "note": "9.2.11 → 9.3.1; kernel 7.0.14-14-pve → 7.0.14-32-pve; all 4 guests back; HA RUNNING"
+  },
+  {
+   "id": "mia0",
+   "title": "Host DNS fix (apt)",
+   "status": "done",
+   "start": "00:00:36",
+   "end": "00:03:00",
+   "actual_min": 2.4,
+   "est_min": 5,
+   "note": "root cause: /etc/resolv.pre-tailscale-backup.conf still had 192.168.0.1 (pre-09-04 LAN) -> set 192.168.2.1 + restart tailscaled; public + MagicDNS resolve, birdseye proxies active"
+  },
+  {
+   "id": "mia1",
+   "title": "Backup gate",
+   "status": "done",
+   "start": "00:01:15",
+   "end": "00:02:16",
+   "actual_min": 1.0,
+   "est_min": 3,
+   "note": "backup b4d9e5b9 + qm snapshot pre-w2b"
+  },
+  {
+   "id": "mia2",
+   "title": "HA Core",
+   "status": "done",
+   "start": "00:02:53",
+   "end": "00:07:43",
+   "actual_min": 4.8,
+   "est_min": 15,
+   "note": "core 2026.11.3; 40/41 loaded, no new failures"
+  },
+  {
+   "id": "mia3",
+   "title": "Tailscale add-on",
+   "status": "done",
+   "start": "00:08:10",
+   "end": "00:10:25",
+   "actual_min": 2.2,
+   "est_min": 3,
+   "note": "Tailscale 0.28.1→0.31.1 (started)"
+  },
+  {
+   "id": "mia4",
+   "title": "HACS: sonos card",
+   "status": "done",
+   "start": "00:23:16",
+   "end": "00:25:50",
+   "actual_min": 2.6,
+   "est_min": 4,
+   "note": "sonos_card v10.10.3→v10.12.0"
+  },
+  {
+   "id": "mia5",
+   "title": "Pi: tailscale",
+   "status": "done",
+   "start": "00:08:10",
+   "end": "00:09:52",
+   "actual_min": 1.7,
+   "est_min": 4,
+   "note": "docker-ce 5:28.5.2-1~raspbian.11~bullseye · docker-ce-cli 5:28.5.2-1~raspbian.11~bullseye · containerd.io 2.2.1-1~raspbian.11~bullseye · docker-buildx-plugin 0.31.1-1~raspbian.11~bullseye · docker-compose-plugin 5.0.2-1~raspbian.11~bullseye · docker-ce-rootless-extras 5:28.5.2-1~raspbian.11~bullseye · tailscale 1.106.4"
+  },
+  {
+   "id": "mia6",
+   "title": "Proxmox host apt + reboot",
+   "status": "done",
+   "start": "00:16:51",
+   "end": "00:23:02",
+   "actual_min": 6.2,
+   "est_min": 25,
+   "note": "9.2.11 → 9.3.1; kernel 7.0.14-14-pve → 7.0.14-32-pve; all 3 guests back; HA RUNNING"
+  },
+  {
+   "id": "ara1",
+   "title": "Pi: docker-ce + tailscale",
+   "status": "done",
+   "start": "00:03:24",
+   "end": "00:06:55",
+   "actual_min": 3.5,
+   "est_min": 6,
+   "note": "docker-ce 5:29.10.1-1~debian.13~trixie · docker-ce-cli 5:29.10.1-1~debian.13~trixie · containerd.io 2.4.2-4~debian.13~trixie · docker-buildx-plugin 0.39.1-1~debian.13~trixie · docker-compose-plugin 5.8.1-1~debian.13~trixie · docker-ce-rootless-extras 5:29.10.1-1~debian.13~trixie · tailscale 1.106.4"
+  },
+  {
+   "id": "bnu1",
+   "title": "Backup gate",
+   "status": "done",
+   "start": "00:01:15",
+   "end": "00:01:38",
+   "actual_min": 0.4,
+   "est_min": 3,
+   "note": "backup 4c65f1d1 + qm snapshot pre-w2b"
+  },
+  {
+   "id": "bnu2",
+   "title": "HA Core",
+   "status": "done",
+   "start": "00:09:04",
+   "end": "00:13:31",
+   "actual_min": 4.5,
+   "est_min": 8,
+   "note": "core 2026.11.3; 28/31 loaded, no new failures"
+  },
+  {
+   "id": "bnu3",
+   "title": "Tailscale add-on · GWM Brasil",
+   "status": "done",
+   "start": "00:14:12",
+   "end": "00:15:32",
+   "actual_min": 1.3,
+   "est_min": 4,
+   "note": "Tailscale 0.30.7→0.31.1 (started); GWM Brasil com MQTT 1.0.7→1.0.11 (stopped)"
+  },
+  {
+   "id": "bnu4",
+   "title": "HACS: frigate · flightradar24",
+   "status": "done",
+   "start": "00:19:35",
+   "end": "00:22:01",
+   "actual_min": 2.4,
+   "est_min": 5,
+   "note": "frigate v5.15.7→v5.16.0; flightradar24 v2.6.0→v2.8.0"
+  },
+  {
+   "id": "bnu5",
+   "title": "WAHA + SmokeTests",
+   "status": "done",
+   "start": "00:22:01",
+   "end": "00:23:57",
+   "actual_min": 1.9,
+   "est_min": 8,
+   "note": "waha 2026.8.1 → 2026.11.1; session WORKING; SmokeTests delivered (bnu + bg paths)"
+  },
+  {
+   "id": "bnu6",
+   "title": "Pi: docker-ce + tailscale",
+   "status": "done",
+   "start": "00:14:20",
+   "end": "00:22:36",
+   "actual_min": 8.3,
+   "est_min": 6,
+   "note": "docker-ce 5:29.10.1-1~debian.13~trixie · docker-ce-cli 5:29.10.1-1~debian.13~trixie · containerd.io 2.4.2-4~debian.13~trixie · docker-buildx-plugin 0.39.1-1~debian.13~trixie · docker-compose-plugin 5.8.1-1~debian.13~trixie · docker-ce-rootless-extras 5:29.10.1-1~debian.13~trixie · tailscale 1.106.4"
+  },
+  {
+   "id": "bnu7",
+   "title": "Proxmox host apt + reboot",
+   "status": "done",
+   "start": "00:24:01",
+   "end": "00:32:07",
+   "actual_min": 8.1,
+   "est_min": 15,
+   "note": "9.2.11 → 9.3.1; kernel 7.0.14-14-pve → 7.0.14-32-pve; all 4 guests back; HA RUNNING"
+  }
+ ]
+}
