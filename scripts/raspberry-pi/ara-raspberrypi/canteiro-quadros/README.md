@@ -254,6 +254,22 @@ experiment 8 (`SnapFormatAs = ExtraFormat`, kept). PT human tracking stays on. C
 human-event starts at camera 2's rate, the local event chain is exhausted: what is left is the AI
 human detection itself on this firmware → firmware update / Intelbras ticket with these data.
 
+## Experiment 10 — camera 1 with NO detection at all (since 2026-12-05 ~20:31 BRT)
+
+Two minutes into experiment 9, Eduardo also turned off in the Mibo app **all detection on camera 1's
+PT lens**. Read back over RPC2 at 20:32:23: `MotionDetect[0]`/`[1]` `Enable=false`,
+`SmartMotionDetect[0]`/`[1]` `Enable=false`, `SnapshotEnable=false` — camera 1 now runs no
+detection on either lens, no event snapshot (exp. 9, kept), snapshot source `ExtraFormat` (exp. 8,
+kept), no SD recording (exp. 5), no push (exp. 7). Experiment 9 alone lasted ~2 min and cannot be
+read separately. Camera 2 unchanged (control: detection on both lenses, SD by event).
+
+This is the decisive test of the "event pipeline" hypothesis: camera 1 can no longer emit events,
+so stalls are read per hour against camera 2 by time band (day / dusk / night), not per event. If
+camera 1's fixed-main stalls disappear while camera 2 keeps stalling at its human events, the
+camera's own human detection is the trigger; then turning detection back on with the snapshot
+still off separates "detection" from "snapshot". If camera 1 keeps stalling with no detection,
+the hypothesis is wrong and what is left is firmware/hardware of the camera.
+
 ## Install / update
 
 ```bash
