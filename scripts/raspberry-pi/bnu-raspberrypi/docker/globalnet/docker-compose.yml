@@ -10,5 +10,22 @@ services:
     env_file:
       - path: .env
         required: false
+    # Pin the resolver to Tailscale MagicDNS. Docker snapshots the host's
+    # resolv.conf at container creation; on a Pi reboot docker starts the
+    # containers ~2 s BEFORE tailscaled rewrites resolv.conf, so the
+    # container inherits the router (10.1.1.2), which cannot resolve tailnet
+    # names -> every tailnet-probed node shows offline (seen 2026-09-03).
+    dns:
+      - 100.100.100.100
+    dns_search:
+      - woodpecker-shark.ts.net
+    # Memory-pressure history (/api/memory-pressure) — survives the 5-min
+    # pull cron's container re-creates. See globalnet
+    # docs/runbooks/memory-pressure.md.
+    volumes:
+      - globalnet-data:/app/data
     ports:
       - "5001:5050"
+
+volumes:
+  globalnet-data:
