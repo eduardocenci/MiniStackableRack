@@ -31,7 +31,10 @@ H=/home/eduardocenci
 STACKS="canteiro-relay dvrip-bridge starlink-proxy router-proxy netoverview starlink-names canteiro-timelapse ups-monitor"
 # fleet standard line (scripts/raspberry-pi/README.md) — installed only on
 # arming, so its `up -d` can never start netoverview off-site
-CRON='*/5 * * * * cd ~/netoverview && docker compose pull -q && docker compose up -d && docker image prune -f >/dev/null'
+# Since 2026-12-05: the updater of scripts/fleet-image/ (private tailnet
+# registries, bnu first) — /usr/local/bin/fleet-image-update and
+# /etc/fleet-image.conf must be on the unit (scripts/fleet-image/README.md).
+CRON='*/5 * * * * /usr/local/bin/fleet-image-update netoverview /home/eduardocenci/netoverview netoverview'
 # hand-set nicknames that died with the old Pi's netoverview DB (REMOTE_ACCESS.md
 # ARA section, starlink-names/README.md); starlink-names re-derives the rest
 NICKNAMES="74:24:9f:c5:b2:5f|Roteador Starlink
@@ -90,7 +93,7 @@ for s in $STACKS; do
     docker compose -f "$f" up -d || failed="$failed $s"
 done
 
-if ! crontab -u eduardocenci -l 2>/dev/null | grep -qF 'cd ~/netoverview'; then
+if ! crontab -u eduardocenci -l 2>/dev/null | grep -qF 'fleet-image-update netoverview'; then
     { crontab -u eduardocenci -l 2>/dev/null; echo "$CRON"; } | crontab -u eduardocenci -
     log "netoverview update cron installed"
 fi

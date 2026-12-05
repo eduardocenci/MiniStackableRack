@@ -19,29 +19,32 @@ filesystem goes read-only. `python scripts/raspberry-pi/rpi-health/deploy.py
 <site>…` installs or updates it; the folder README has the metric list and
 the rollout log.
 
-## Docker auto-update MUST include a prune
+## Docker auto-update (and why it prunes)
 
-Every rack Pi self-updates its containers with the 5-min pull cron from the
-root `CLAUDE.md`. **Each pull of a new `:latest` untags the previous image,
-and on a 29 GB SD card the dangling layers eventually fill the disk** —
-audited 2026-08-26 after bnu hit 91 %: bnu had 12.15 GB of danglings, bg
-~9 GB (plus no cron at all — installed that day), fln 3.93 GB. The fix is a
-`docker image prune -f` in the same cron line — it removes dangling images
-only, never the tagged `:latest` the running container uses:
+Every rack Pi self-updates its `netoverview` (and, on bnu, `globalnet`)
+container with the 5-min cron from the root `CLAUDE.md`. Since 2026-12-05 that
+cron is [`../fleet-image/`](../fleet-image/)'s `fleet-image-update`, which
+pulls from the two private tailnet registries instead of DockerHub:
 
 ```
-*/5 * * * * cd ~/netoverview && docker compose pull -q && docker compose up -d && docker image prune -f >/dev/null
+*/5 * * * * /usr/local/bin/fleet-image-update netoverview /home/eduardocenci/netoverview netoverview
 ```
 
-Per-site state of that cron (user crontab of `eduardocenci`):
+**Each new image leaves the previous one behind, and on a 29 GB SD card those
+layers eventually fill the disk** — audited 2026-08-26 after bnu hit 91 %: bnu
+had 12.15 GB of danglings, bg ~9 GB, fln 3.93 GB. The updater therefore removes
+the image it just replaced and runs `docker image prune -f` after every update
+(until 2026-12-05 the prune was a suffix of the `docker compose pull` cron line).
 
-| Pi | Update mechanism | Prune since |
+Per-site state (user crontab of `eduardocenci`):
+
+| Pi | Update mechanism | Registry order |
 |---|---|---|
-| `bnu-raspberrypi` | two cron lines (`~/globalnet` + `~/netoverview`) — see [`bnu-raspberrypi/README.md`](bnu-raspberrypi/README.md) | 2026-08-26 |
-| `bg-raspberrypi` | one cron line (`~/netoverview`), exactly as above | 2026-08-26 (cron was missing entirely before) |
-| `fln-raspberrypi` | cron runs `~/netoverview/update.sh` (logs to `update.log`); prune is the script's last line | 2026-08-26 |
-| `mia-raspberrypi` | back online since 2026-08-28 (was off ~2026-08-04→28 during the Plymouth→Miami move); audit + add prune | pending |
-| `ara-raspberrypi2` | one cron line (`~/netoverview`), exactly as above. On the replacement unit it is written by `site-gate` when the Pi arms on the ara LAN, never off-site | 2026-08-26 (deployed with prune from day one) |
+| `bnu-raspberrypi` | two `fleet-image-update` lines (`globalnet`, `netoverview`) — see [`bnu-raspberrypi/README.md`](bnu-raspberrypi/README.md) | bnu, mia |
+| `bg-raspberrypi` | one line (`netoverview`); the old root-cron `/usr/local/bin/netoverview-update.sh` was retired 2026-12-05 | bnu, mia |
+| `mia-raspberrypi` | one line (`netoverview`, arm/v7 image — 32-bit userland); the old root-cron `netoverview-update.sh` was retired 2026-12-05 | mia, bnu |
+| `ara-raspberrypi2` | one line (`netoverview`). On a replacement unit `site-gate` writes this line when the Pi arms on the ara LAN, never off-site (the unit needs `/usr/local/bin/fleet-image-update` and `/etc/fleet-image.conf` first) | bnu, mia |
+| `fln-raspberrypi` | **offline since 09/2026**: still has the old `~/netoverview/update.sh` DockerHub cron; switch it when it is back (`../fleet-image/README.md` § Install) | — |
 
 `docker system df` shows the image bloat; the bytes live under
 `/var/lib/containerd` (containerd image store), not `/var/lib/docker`.

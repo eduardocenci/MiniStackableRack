@@ -17,8 +17,8 @@ removed on 2026-08-29 (decisão Eduardo: camera on the Pi screen not needed).
 
 | Service | What it does |
 |---|---|
-| [`docker/globalnet/`](docker/globalnet/) | Multi-site dashboard container (`cenci/globalnet:latest`, port 5001→5050); its ARA cockpit reads the `house.db` that [`docker/house-sync/`](docker/house-sync/) puts in its data volume |
-| netoverview | LAN discovery container (`cenci/netoverview:latest`, host networking; compose lives on the Pi at `~/netoverview/`, sourced from the netoverview repo) |
+| [`docker/globalnet/`](docker/globalnet/) | Multi-site dashboard container (`tailnet/globalnet:current` — pulled from the private tailnet registries, port 5001→5050); its ARA cockpit reads the `house.db` that [`docker/house-sync/`](docker/house-sync/) puts in its data volume |
+| netoverview | LAN discovery container (`tailnet/netoverview:current` — pulled from the private tailnet registries, host networking; compose lives on the Pi at `~/netoverview/`, sourced from the netoverview repo) |
 | [`docker/go2rtc/`](docker/go2rtc/) | Restream hub of the ARA canteiro camera — one Starlink copy of each stream fanned out to the bnu Frigate NVR (LXC 105); also serves the live **mosaic** `[fixed lens | PT lens]` (`canteiro_mosaico`, composed by `canteiro-mosaico` in the Frigate LXC — [`../../proxmox/frigate/bnu-frigate/`](../../proxmox/frigate/bnu-frigate/)) to the TV cast, and hosts the `/live` page |
 | [`docker/canteiro-hls/`](docker/canteiro-hls/) | mediamtx container: the single puller of both HEVC mains from the ara relay (paths `canteiro`, `canteiro-fixa`, `alwaysAvailable`), receiver of the published mosaic (path `mosaico`, RTSP `:8555`), and the HLS packager (4 s segments, ~35 s window) of the browser `/live` page — which plays `/hls/mosaico` since 2026-11-14. go2rtc's own HLS window (~1 s) kept collapsing (2026-08-29) |
 | [`canteiro-watchdog/`](canteiro-watchdog/) | container, 60 s loop ([`docker/canteiro-jobs/`](docker/canteiro-jobs/)): WhatsApp alert with the last frame when the ARA canteiro relay drops, recovery message when it returns |
@@ -32,13 +32,17 @@ removed on 2026-08-29 (decisão Eduardo: camera on the Pi screen not needed).
 ## Docker auto-update cron (and disk-space guard)
 
 Both containers self-update via the user crontab (`crontab -l` as
-`eduardocenci`) — the standard 5-min pull described in the root `CLAUDE.md`,
-**plus `docker image prune -f`**:
+`eduardocenci`) — the 5-min updater described in the root `CLAUDE.md` and in
+[`../../fleet-image/`](../../fleet-image/), which pulls from the two private
+tailnet registries (bnu first, then mia) and ends with `docker image prune -f`
+after every update:
 
 ```
-*/5 * * * * cd ~/globalnet && docker compose pull -q && docker compose up -d && docker image prune -f >/dev/null
-*/5 * * * * cd ~/netoverview && docker compose pull -q && docker compose up -d
+*/5 * * * * /usr/local/bin/fleet-image-update globalnet $HOME/globalnet
+*/5 * * * * /usr/local/bin/fleet-image-update netoverview /home/eduardocenci/netoverview netoverview
 ```
+
+Until 2026-12-05 these were `docker compose pull` lines against DockerHub.
 
 The prune is not optional on this Pi. Every pull of a new `:latest` untags
 the previous image, and with a 29 GB SD card the dangling layers eventually

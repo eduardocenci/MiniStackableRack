@@ -14,18 +14,20 @@ Root
 │   └── ara/                    Submodule — github.com/eduardocenci/home-ara (private; House Hangar, Araquari SC)
 └── scripts/
     ├── devtool.py              THE entry point for reaching any device (see REMOTE_ACCESS.md)
+    ├── fleet-image/            fleet-image-update: the 5-min cron on every host that pulls globalnet / netoverview from the two tailnet registries (never an older image)
     ├── proxmox/                MiniPC runs Proxmox (hypervisor)
     │   ├── <site>-proxmox/     Host-level config (lxc/, udev/; bnu: gpu-vigia/ — amdgpu hang watcher, systemd timer on the host)
     │   ├── pve-mem-health/     Fleet-wide host service: LXC/container memory-pressure counters → node exporter (globalnet MEM LED)
     │   ├── homeassistant/      Home Assistant OS runs as a VM on Proxmox
     │   │   └── <site>-homeassistant/
     │   ├── docker/             Docker host on Proxmox — one folder per deployment, one subfolder per container
-    │   │   ├── bnu-docker/     LXC 101, tailnet node `bnu-proxmox-docker` (LAN 10.1.1.126): waha, waha-listener, condfy-bridge, netoverview-agent, psvis-tracker, weather-fusion
+    │   │   ├── bnu-docker/     LXC 101, tailnet node `bnu-proxmox-docker` (LAN 10.1.1.126): waha, waha-listener, condfy-bridge, netoverview-agent, psvis-tracker, weather-fusion, registry (private image registry, twin of mia's, since 2026-12-05)
     │   │   ├── bg-docker/      LXC 104, tailnet node `bg-proxmox-docker` (DHCP 192.168.0.134): no containers yet (created 2026-12-05)
-    │   │   └── mia-docker/     LXC 102, tailnet node `mia-proxmox-docker` (LAN 192.168.2.23): senior/ = ONE compose project /opt/senior — senior-waha, -postgres, -n8n, -whisper, -mcp, -agente, -painel, -sync (senior-nocodb planned)
+    │   │   └── mia-docker/     LXC 102, tailnet node `mia-proxmox-docker` (LAN 192.168.2.23): senior/ = ONE compose project /opt/senior — senior-waha, -postgres, -n8n, -whisper, -mcp, -agente, -painel, -sync (senior-nocodb planned); registry/ = private image registry of the fleet (globalnet, netoverview), twin of bnu's, since 2026-12-05
     │   ├── frigate/            Frigate NVR in an LXC (bnu: LXC 105)
     │   ├── ollama/             Ollama LLM host in an LXC (bnu: LXC 106)
     │   ├── plex/               Plex media server in an LXC (bg: LXC 102)
+    │   ├── runner/             GitHub Actions self-hosted runner in an LXC (mia: LXC 103, tailnet node `mia-proxmox-runner`) — builds the globalnet and netoverview images and pushes them to the two tailnet registries
     │   └── win11/              Windows 11 VM (Tailscale node, e.g. bnu-win11) — folder not created yet
     ├── raspberry-pi/           Raspberry Pi — independent rack component (not a VM); runs Docker; serves as network monitoring node (device discovery, traffic analysis via ARP spoofing)
     │   ├── <site>-raspberrypi/
@@ -47,20 +49,32 @@ them is `REMOTE_ACCESS.md`.
 
 ## Deployment
 
-### netoverview (Raspberry Pi Docker container)
+### netoverview and globalnet (containers on the Pis and the bnu docker LXC)
 
-**`git push` to `netoverview/` is the only deployment step needed.**
+**`git push` to `main` of `netoverview/` or `globalnet/` is the only deployment step needed.**
 
-Each Raspberry Pi runs a cron job every 5 minutes that pulls the latest image from DockerHub and restarts the container if it changed:
+Since 2026-12-05 the images are **private** (decisão Eduardo): built by the
+self-hosted GitHub Actions runner at mia (`mia-proxmox-runner`, LXC 103) and
+kept in two registries on the tailnet — `mia-proxmox-docker` and
+`bnu-proxmox-docker` (`https://<site>-proxmox-docker.woodpecker-shark.ts.net/`).
+Nothing goes to DockerHub any more.
+
+Each host runs a cron job every 5 minutes that asks both registries (the nearer
+first), and restarts the container only when one of them holds an image newer
+than the running one:
 
 ```bash
-*/5 * * * * cd ~/netoverview && docker compose pull && docker compose up -d
+*/5 * * * * /usr/local/bin/fleet-image-update netoverview $HOME/netoverview
 ```
 
 Sequence on a code change:
-1. Push commits to `netoverview/` → GitHub Actions builds `cenci/netoverview:latest` (multi-arch: amd64, arm64, arm/v7)
-2. Within ≤5 min, each Pi's cron job detects the new image → pulls → restarts container automatically
-3. No SSH, no `deploy_all.ps1`, no manual intervention required
+1. Push to `main` → the runner at mia builds the image (multi-arch: amd64, arm64, arm/v7) and pushes `<name>:latest` to both registries
+2. Within ≤5 min, each host's cron sees the newer image → pulls → restarts the container automatically
+3. No SSH, no `deploy_all.ps1`, no manual intervention required. A registry or site that is down does not block the others
+
+Details and failure cases: `scripts/fleet-image/README.md`,
+`scripts/proxmox/docker/{mia,bnu}-docker/registry/`,
+`scripts/proxmox/runner/mia-runner/`, globalnet runbook `image-registry`.
 
 > `deploy_all.ps1` is for **first-time setup only** (installing Docker and dropping the compose file on a new Pi). Do not use it as a routine update mechanism — the cron handles that.
 
@@ -80,8 +94,8 @@ not done until, in the same session:
 4. **Verify** — `cd globalnet && make docs && make check && make fleet`;
    `make fleet` diffs every host's live containers against architecture.yaml
    (both directions) and must exit clean.
-5. **Ship** — push globalnet `main` (deploys dashboard + docs via DockerHub →
-   Pi cron), then bump the globalnet submodule pointer in this repo.
+5. **Ship** — push globalnet `main` (deploys dashboard + docs via the runner at
+   mia → tailnet registries → Pi cron), then bump the globalnet submodule pointer in this repo.
 
 6. **Upstream pointer** — the README of every producer the new thing consumes
    (Frigate, WAHA, Home Assistant, go2rtc…) names it as a consumer, and so does

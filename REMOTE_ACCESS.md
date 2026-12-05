@@ -52,6 +52,30 @@ reaches any container port from a tailnet machine. They join with
 containers (`100.x` addresses do route) — a container that must call a tailnet
 name pins `dns: [100.100.100.100]` + `dns_search: [woodpecker-shark.ts.net]`.
 
+**Private image registries and the image builder (since 2026-12-05, decisão
+Eduardo — the DockerHub images `cenci/globalnet` and `cenci/netoverview` were
+public).** Two of the docker LXCs also serve a container registry over
+**Tailscale Serve** (HTTPS with a valid certificate, tailnet only):
+
+- `https://mia-proxmox-docker.woodpecker-shark.ts.net/` and
+  `https://bnu-proxmox-docker.woodpecker-shark.ts.net/` — container `registry`
+  (`/opt/registry`, loopback `:5000`), images `globalnet:latest` and
+  `netoverview:latest`. No login: anyone on the tailnet pulls and pushes.
+  `curl -s https://<site>-proxmox-docker.woodpecker-shark.ts.net/v2/_catalog`;
+  `python scripts/devtool.py run <site>-proxmox-docker "tailscale serve status"`.
+  Folders `scripts/proxmox/docker/{mia,bnu}-docker/registry/`.
+- **`mia-proxmox-runner`** (mia LXC 103, `192.168.2.24`) — the GitHub Actions
+  self-hosted runner that builds both images and pushes them to both
+  registries. Shell: `python scripts/devtool.py guest mia 103 "<cmd>"` (or
+  `ssh root@mia-proxmox-runner`, key). Folder `scripts/proxmox/runner/mia-runner/`.
+- Consumers: every host that runs those images — the four Pis and
+  `bnu-proxmox-docker` (`netoverview-agent`) — through
+  `/usr/local/bin/fleet-image-update` (cron, 5 min; log
+  `/var/log/fleet-image-update.log`; `scripts/fleet-image/`). The docker LXCs
+  and the runner do not resolve tailnet names (`--accept-dns=false`): the two
+  registry names are pinned in their `/etc/hosts`.
+- Runbook: globalnet `docs/runbooks/image-registry.md`.
+
 - Rack sites: **bnu, mia, bg, fln** (four — docs listing only three are stale).
   Home builds use the same naming (`ara-raspberrypi`) but are not rack sites.
   Personal clients (`cenci-surface9`, `cenci-macbook`, `iphone-…`) don't follow
@@ -1400,8 +1424,8 @@ python scripts/devtool.py guest bnu 103 "Get-Process"    # VM   -> QEMU guest ag
   `scripts/proxmox/frigate/bnu-frigate/README.md`.
 - Docker containers live inside LXC 101 on bnu (`bnu-proxmox-docker`: `waha`,
   `waha-listener`, `condfy-bridge`, `netoverview-agent`, `psvis-tracker`,
-  `weather-fusion`), inside LXC 102 on mia (`mia-proxmox-docker`: the `senior-*`
-  stack, since 2026-10-29), inside LXC 104 on bg (`bg-proxmox-docker`, empty
+  `weather-fusion`, `registry`), inside LXC 102 on mia (`mia-proxmox-docker`: the `senior-*`
+  stack, since 2026-10-29, and `registry`), inside LXC 104 on bg (`bg-proxmox-docker`, empty
   since 2026-12-05) — `devtool.py run <site>-proxmox-docker "docker ps"` for any
   of the three — and on each Raspberry Pi.
 
@@ -1410,7 +1434,7 @@ Current guest inventory (2026-07-30; mia 102 added 2026-10-29, bg 104 added 2026
 | Rack | VMs | LXCs |
 |---|---|---|
 | bnu | 100 homeassistant, 102 ubuntu (stopped), 103 Win11 | 101 bnu-proxmox-docker (hostname `docker` until 2026-12-05), 104 watchyourlan (stopped), 105 frigate, 106 ollama (stopped) |
-| mia | 100 mia-homeassistant, 101 Win11 | 102 mia-proxmox-docker (added 2026-10-29; hostname `mia-docker` until 2026-12-05) |
+| mia | 100 mia-homeassistant, 101 Win11 (**stopped since 2026-12-05, onboot off** — Eduardo freed its 4 GB for LXC 102; `mia-win11` is offline on the tailnet until someone starts the VM) | 102 mia-proxmox-docker (added 2026-10-29; hostname `mia-docker` until 2026-12-05; 8 GB + 2 GB swap since 2026-12-05; also runs the private image `registry`), 103 mia-proxmox-runner (added 2026-12-05; GitHub Actions runner / image builder) |
 | bg | 100 haos, 101 ubuntu, 103 Win11 | 102 plex, 104 bg-proxmox-docker (added 2026-12-05; Docker host on the tailnet, no containers yet — `scripts/proxmox/docker/bg-docker/`) |
 | fln | 100 haos, 103 Win11 | — |
 
