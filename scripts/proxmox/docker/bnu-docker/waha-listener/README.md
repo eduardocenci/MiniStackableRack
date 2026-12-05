@@ -26,6 +26,14 @@ the day's CONFIRMED verdicts with `PUT /veredictos/<YYYY-MM-DD>` (the whole day,
 and "confirmado · Ênio 11:41". The listener only stores what it is given — who may confirm is
 decided in Claudinho.
 
+`/rodada` and the long-poll on `/messages` (since 2026-12-05, home-ara decision 0023 — rodadas
+automáticas do /atualiza): the **watcher** on mia-desktop (`python -m finance.atualiza_auto loop`,
+scheduled task `AtualizaAuto`) holds `GET /messages?chat=…&since=…&wait=50` open and is answered the
+moment a message of the obra group is archived — that is how a new message starts the 10-minute
+quiet count without polling. It publishes what it is doing with `PUT /rodada`; `house-sync`
+(bnu-raspberrypi) reads `GET /rodada` every 30 s and hands it to the cockpit `/house/ara`
+("aguardando · rodada em andamento"). Plumbing only: the listener stores what it is given.
+
 ## Where it runs
 
 bnu-proxmox → LXC 101 `docker` → container `waha-listener`, on the
@@ -151,6 +159,8 @@ Media knobs (code defaults; the compose sets none): `MEDIA_BACKFILL_DAYS`
 | `GET /messages?chat=<jid>&since=<unix_ts>&limit=` | archived messages |
 | `GET /veredictos?dia=YYYY-MM-DD` | the truck verdicts the group confirmed that day (`{dia, veredictos: [...], atualizado}`; empty list when none) |
 | `PUT /veredictos/YYYY-MM-DD` | replace that day's list — body `{"veredictos": [{"alerta_id": …, …}]}`, ≤ 256 KB (Claudinho only) |
+| `GET /rodada` | **no token** — state of the automatic /atualiza rounds as the watcher last published it: `estado` (idle · aguardando_silencio · aguardando_intervalo · fora_da_janela · ocupado · rodando · desligado), per-channel counts, `rodando_desde`, `ultima` (last round), `observador_epoch`. Counts, times and states only, never content |
+| `PUT /rodada` | replace that state — body `{"estado": …, …}`, ≤ 16 KB (the watcher only) |
 | `GET /media/{msg_id}` | the media file — `Content-Type` from WhatsApp, `Content-Disposition: attachment; filename*=UTF-8''<name>; filename="<ascii>"` (RFC 6266; the ASCII fallback comes LAST so a naive "text after the last `filename=`" parser still works); one rescue try if not archived yet, else 404 with the reason |
 | `GET /media` | archive health: files stored, media not archived yet (`_failed/` records), last repair pass |
 | `POST /media/backfill?days=30&force=false` | start a repair pass now (409 while one runs) |
@@ -171,6 +181,7 @@ The access log masks the webhook `?token=` and drops the dashboard's
 ```
 data/chats/<jid>/messages.jsonl    message archive
 data/veredictos/<YYYY-MM-DD>.json  confirmed truck verdicts of the day (PUT /veredictos)
+data/rodada.json                   state of the automatic /atualiza rounds (PUT /rodada)
 data/media/<msg_id>.<ext>          media files
 data/media/_meta/<msg_id>.json     sidecar: served filename, mimetype, size, sha256, source
 data/media/_failed/<msg_id>.json   not archived yet: passes, last error

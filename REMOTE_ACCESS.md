@@ -197,6 +197,36 @@ to Casa SmokeTests). After changing the launcher or the clone, restart the task
 and check that the heartbeat `pid` changed: a Start right after a Stop can still
 find the lock held and exit, leaving the task `Ready` with nothing running.
 
+**A second standing consumer on mia-desktop (2026-12-05): the /atualiza watcher**
+(`python -m finance.atualiza_auto loop`, home-ara decision 0023 — *rodadas
+automáticas do /atualiza*: a mensagem do grupo da obra ou o e-mail do ebc.hangar entra
+nos registros sem ninguém digitar `/atualiza`). It holds `GET /messages?chat=<obra
+group>&since=…&wait=50` open on the listener (long-poll, same pattern), checks the
+ebc.hangar inbox with one Graph call every 2 min, and — 10 quiet minutes after the
+newest item, 30 min after the previous round, 06:00–21:00 Brasília, one round at a
+time — starts a headless `claude-opus-5-5` session that runs stage 1 of the
+`atualiza` skill. It publishes what it is doing with `PUT /rodada` on the listener;
+`house-sync` on bnu-raspberrypi reads `GET /rodada` and the cockpit `/house/ara`
+shows "aguardando · rodada em andamento". Scheduled task **`AtualizaAuto`** (at
+logon): `pythonw.exe C:\Users\eduar\wt\atualiza-auto.pyw`, a local launcher (copy
+of home-ara `scripts/atualiza_auto_launcher.pyw`) that pins the code clone
+`C:\Users\eduar\wt\ara-codigo` (kept on `origin/main`; the watcher exits when
+`main` moved and the launcher pulls and restarts it) and `MSR_PARENT_REPO`, and
+hands the same long-lived token to the sessions. Is it alive?
+`gitignore/atualiza-auto/heartbeat.json` (`observador_epoch` within ~60 s) or, from
+the code clone, `python -m finance.atualiza_auto status`; rounds and decisions:
+`python -m finance.atualiza_auto log -n 10` (`gitignore/atualiza-auto/rodadas.jsonl`).
+**Stop it: `python -m finance.atualiza_auto modo off`** (one setting in
+`gitignore/atualiza-auto/config.json`, read every turn; `seco` = log only, `live` =
+back on) — or `Stop-ScheduledTask AtualizaAuto` to stop the process itself. One
+instance only (it binds `127.0.0.1:18791`). Rounds — automatic, manual, the 19:36
+one — share the lock `C:\Users\eduar\wt\ara-atualiza.lock`
+(`python -m finance.atualiza_lock status`). An automatic round cannot send to the
+obra group or answer e-mail (refused in `finance.waha_send` / `finance.hangar_mail`
+under `ATUALIZA_AUTO=1`); the watcher itself writes only to Casa SmokeTests (a
+failed round, or what waits for Eduardo). Runbook: globalnet
+`docs/runbooks/atualiza-auto.md`.
+
 **Auth of the headless sessions (2026-11-23):** the launcher reads
 `ARA_CLAUDE_CODE_OAUTH_TOKEN` from the root `.env` and exports it as
 `CLAUDE_CODE_OAUTH_TOKEN` — a long-lived token from `claude setup-token` (bundled CLI:

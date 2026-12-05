@@ -42,7 +42,13 @@ without rebuilding or redeploying anything.
 4. Renames the folder to `releases/<id>/`, then replaces `current.json`
    atomically — a reader sees the old release or the new one, never half.
 5. Keeps the 3 newest releases on disk, deletes the rest.
-6. Writes `status.json` (heartbeat; `ok`, `error`, `release`, `checked_utc`).
+6. Writes `status.json` (heartbeat; `ok`, `error`, `release`, `checked_utc`, and `rodada` —
+   the state of the automatic /atualiza rounds, read at the start of every round from the
+   waha-listener's `GET /rodada` (home-ara decision 0023, 2026-12-05). Best-effort: a
+   listener that does not answer keeps the last copy, and the copy's own `recebido_epoch`
+   says how old it is. globalnet passes it through as `sync.rodada` of
+   `/api/house/ara/db`, which is where the cockpit page reads "aguardando · rodada em
+   andamento").
 
 Nothing here is a source: delete `house/ara/` and it is fetched again.
 
@@ -88,6 +94,7 @@ the host against `git show origin/main:<path> | md5sum`.
 | `HOUSE_SYNC_INTERVAL_S` | `30` | seconds between checks |
 | `HOUSE_SYNC_KEEP` | `3` | releases kept on disk (about 35 MB each) |
 | `HOUSE_SYNC_PORT` | `8798` | `/health` |
+| `HOUSE_SYNC_RODADA_URL` | `http://10.1.1.126:8788/rodada` in the compose file (empty = off) | waha-listener endpoint with the state of the automatic /atualiza rounds; no token |
 
 ## Tests
 
