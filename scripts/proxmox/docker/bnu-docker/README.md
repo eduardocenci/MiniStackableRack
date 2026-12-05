@@ -3,7 +3,10 @@
 Docker host of the bnu rack and home of the fleet's WhatsApp gateway. Each
 container is its own compose project, deployed to `/opt/<container>/` on the
 LXC, with its own subfolder here (`waha/`, `waha-listener/`, `condfy-bridge/`,
-`netoverview-agent/`, `psvis-tracker/`; `weather-fusion` runs from
+`netoverview-agent/`, `psvis-tracker/`, `registry/` — the private image
+registry of the fleet, twin of mia's, published by Tailscale Serve at
+`https://bnu-proxmox-docker.woodpecker-shark.ts.net/` since 2026-12-05;
+`weather-fusion` runs from
 `/opt/weather-fusion/` and has no folder here yet). New containers go through
 the registration checklist in the root `CLAUDE.md`.
 

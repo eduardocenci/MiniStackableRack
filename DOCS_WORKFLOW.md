@@ -3,7 +3,7 @@
 How to add and maintain documentation for the MiniStackableRack fleet.
 Everything lives in the **globalnet** submodule and is served privately by the
 dashboard container at **`/docs`** (`http://bnu-raspberrypi:5001/docs`) —
-deploying docs is the same `push → merge → DockerHub → Pi cron` flow as code.
+deploying docs is the same `push → merge → runner at mia → tailnet registries → Pi cron` flow as code.
 
 ## Where things live
 
@@ -92,7 +92,8 @@ you review and merge. Two ways to feed it, use either:
 - Manuals and harmless photos → `docs/_static/…` (browsable at `/docs`).
 - Credential/serial **stickers** → `globalnet/vault/<region>/<device>/` —
   git-tracked in the private repo but **excluded from the Docker image**
-  (the image on DockerHub is public; the Dockerfile only copies
+  (the image was public on DockerHub until 2026-12-05 and is still pulled by
+  every tailnet host; the Dockerfile only copies
   `app.py`, `static/`, `devices.json`, `architecture.yaml`). Credential
   *values* are additionally extracted to `.env`; the docs page references the
   `.env` key, never the value.

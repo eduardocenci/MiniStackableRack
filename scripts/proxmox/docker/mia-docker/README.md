@@ -13,11 +13,18 @@ Counterpart of bnu's LXC 101 (`../bnu-docker/`). LAN-only until
 | Host | `mia-proxmox` (PVE node name still `ply-proxmox` — rename deferred, see `REMOTE_ACCESS.md` § MIA site specifics) |
 | Template | Debian 13.6 standard (trixie). Downloaded on **mia-desktop** and pushed to the host, because mia-proxmox cannot resolve public DNS |
 | Type | unprivileged, `features: nesting=1,keyctl=1` (both needed for Docker in an unprivileged LXC) |
-| CPU / RAM | 4 cores · 4096 MB + 1024 MB swap (3072 MB until 2026-11-28) |
+| CPU / RAM | 4 cores · **8192 MB + 2048 MB swap** since 2026-12-05 (4096 MB + 1024 MB until then; 3072 MB until 2026-11-28) |
 | Disk | rootfs `local-lvm:vm-102-disk-0`, 40 GB |
 | Network | `net0` on `vmbr0`, **static `192.168.2.23/24`**, gw + nameserver `192.168.2.1` (UCG Max), MAC `BC:24:11:47:8C:FF` |
 | Devices | `dev0: /dev/net/tun` (added 2026-12-05 for Tailscale, kernel mode) |
 | Boot / TZ | `onboot: 1` · `America/Sao_Paulo` |
+
+**RAM budget since 2026-12-05.** The LXC was full at 4 GB, so Eduardo had the
+Win11 VM (VM 101, 4 GB) **shut down and set `onboot: 0`**; the LXC went to
+8 GB + 2 GB swap. The host then showed 5.4 GB available with the HA VM (4 GB),
+this LXC and the runner LXC 103 (4 GB cap) running. Starting `mia-win11`
+again means giving that memory back first. The paragraph below is the
+history of the earlier budget.
 
 **RAM budget.** mia-proxmox has 16 GB, of which the host sees 13925 MiB
 (`free -m`). The HA VM (4 GB) and the Win11 VM (4 GB — Eduardo: Win11 keeps
@@ -59,6 +66,17 @@ any of them.
   tailnet name (`host: mia-proxmox-docker`, `check_url`s on senior-waha and
   senior-n8n), and the CPU/RAM bar comes from the mia-proxmox API (vmid 102). See the globalnet runbook
   `docs/runbooks/senior-acervo-bot.md`.
+
+## Containers
+
+| Container | Folder | What |
+|---|---|---|
+| `senior-*` (8) | [`senior/`](senior/README.md) | Senior acervo bot — one compose project `/opt/senior` |
+| `registry` | [`registry/`](registry/README.md) | Private image registry of the fleet (`globalnet`, `netoverview`), published on the tailnet by Tailscale Serve at `https://mia-proxmox-docker.woodpecker-shark.ts.net/`; twin at bnu. Since 2026-12-05 |
+
+The image builder is **not** here: it has its own LXC 103
+([`../../runner/mia-runner/`](../../runner/mia-runner/README.md)), so a workflow
+cannot touch the `senior-*` containers.
 
 ## Docker
 

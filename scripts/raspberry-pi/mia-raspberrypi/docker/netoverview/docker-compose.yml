@@ -1,10 +1,11 @@
 # mia-raspberrypi · netoverview — deployed at ~/netoverview/docker-compose.yml on the Pi.
-# Image updates arrive on their own (cron: docker compose pull && up -d every 5 min);
+# Image updates arrive on their own (cron: fleet-image-update every 5 min, from the
+# two private tailnet registries — mia first, then bnu);
 # this file only needs pushing when the environment below changes.
 services:
   netoverview:
     container_name: netoverview
-    image: cenci/netoverview:latest
+    image: tailnet/netoverview:current   # local tag written by fleet-image-update (scripts/fleet-image/)
     restart: unless-stopped
     network_mode: host
     environment:

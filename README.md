@@ -66,7 +66,7 @@ Root
 
 | Submodule | Path | Repository | Visibility |
 |---|---|---|---|
-| Network Overview | `netoverview/` | https://github.com/eduardocenci/netoverview | public |
+| Network Overview | `netoverview/` | https://github.com/eduardocenci/netoverview | private |
 | GlobalNet Dashboard | `globalnet/` | https://github.com/eduardocenci/globalnet | private |
 
 Clone with submodules:
@@ -93,7 +93,7 @@ Credentials are stored locally in `.env` (gitignored). All devices are Tailscale
 | Bnu | bnu-raspberrypi | RealVNC or SSH | |
 | Mia | mia-proxmox | https://mia-proxmox:8006/ | Subnet router for 192.168.0.0/24 |
 | Mia | mia-homeassistant | http://mia-homeassistant:8123/ | VM on mia-proxmox |
-| Mia | mia-win11 | RDP or SSH | VM on mia-proxmox |
+| Mia | mia-win11 | RDP or SSH | VM on mia-proxmox — **stopped since 2026-12-05** (onboot off) |
 | Mia | mia-glkvm | https://mia-glkvm/ | |
 | Mia | mia-raspberrypi | RealVNC or SSH | |
 | Bg | bg-proxmox | https://bg-proxmox:8006/ | |
@@ -432,9 +432,10 @@ newgrp docker
    docker compose up -d
    ```
 
-2. Install the auto-update cron job (runs every 5 min, pulls new image if available):
+2. Install the auto-update cron job (runs every 5 min; pulls from the two private
+   tailnet registries and restarts only on a newer image — `scripts/fleet-image/README.md`):
    ```bash
-   (crontab -l 2>/dev/null; echo "*/5 * * * * cd ~/netoverview && docker compose pull -q && docker compose up -d") | crontab -
+   (crontab -l 2>/dev/null; echo "*/5 * * * * /usr/local/bin/fleet-image-update netoverview $HOME/netoverview") | crontab -
    ```
 
 3. Verify at `http://<deployment>-raspberrypi:5000` — the first background scan starts automatically within a few seconds.

@@ -1,7 +1,9 @@
 services:
   globalnet:
     container_name: globalnet
-    image: cenci/globalnet:latest
+    # Local tag written by /usr/local/bin/fleet-image-update (scripts/fleet-image/),
+    # which pulls globalnet:latest from the two private tailnet registries.
+    image: tailnet/globalnet:current
     restart: unless-stopped
     # PVE_* credentials for /api/node-stats (Proxmox load bars) — see
     # globalnet/docs/runbooks/monitoring.md. File lives beside this compose
