@@ -40,7 +40,7 @@ Needs prometheus-node-exporter on the host (`apt-get install -y
 --no-install-recommends prometheus-node-exporter`). Print one sample without
 installing anything: `bash pve-mem-health.sh --once`.
 
-Installed: **mia-proxmox** 2026-12-05. Pending: bnu, bg, fln.
+Installed 2026-12-05: **mia-proxmox**, **bnu-proxmox**, **bg-proxmox**. Pending: fln (offline).
 
 Uninstall: `systemctl disable --now pve-mem-health; rm
 /usr/local/sbin/pve-mem-health /etc/systemd/system/pve-mem-health.service
