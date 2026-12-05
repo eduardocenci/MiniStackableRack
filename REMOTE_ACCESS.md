@@ -148,12 +148,15 @@ falls back to `PROXMOX_PW` automatically; plain `ssh` in Git Bash is unaffected.
 
 **A standing consumer on mia-desktop (2026-10-30): the Claudinho runner**
 (`python -m canteiro.claudinho loop`, home-ara decision 0016, started at logon)
-polls the listener's `GET /pending?rule=caminhao` every 30 s — over the tailnet
+waits on the listener's `GET /pending?rule=caminhao&wait=50` — a **long-poll**
+(2026-12-05): the listener holds the request until a truck alert is queued, so the
+answer starts at once; when the listener answers immediately (older listener, a job
+already seen) or fails, the runner falls back to the old 30 s poll — over the tailnet
 since 2026-12-05, through `finance.bnu_transport` (above); it falls back to this
 same forwarder and starts it itself (`gitignore/claudinho/forwarder.log`) only
 when neither the tailnet nor the LAN answers. That is the pattern for any
-listener rule whose consumer is off the bnu LAN: **poll, don't `notify_url`** —
-LXC 101 could not reach mia-desktop (until 2026-12-05 it was not a tailnet node;
+listener rule whose consumer is off the bnu LAN: **long-poll, don't `notify_url`**
+(no inbound port on the consumer) — LXC 101 could not reach mia-desktop (until 2026-12-05 it was not a tailnet node;
 now it can reach mia-desktop's `100.x` address, but not its name). Its answers go out
 through the same route's WAHA URL (`bnu-proxmox-docker:3000`; `127.0.0.1:13000` on the fallback) (WAHA `sendText` with `reply_to` = the listener's
 message id `true_<chat>_<key-id>`, verified 2026-10-30 in Casa SmokeTests).
@@ -161,7 +164,7 @@ It runs as the Windows scheduled task **`Claudinho`** (at logon, registered
 2026-11-01 with Eduardo's OK): `pythonw.exe C:\Users\eduar\wt\claudinho-loop.pyw`,
 a local launcher that pins the code clone (`C:\Users\eduar\wt\ara-claudinho`) and
 `MSR_PARENT_REPO`. Is it alive? `gitignore/claudinho/heartbeat.json` (`ts` within
-30 s, `ok: true`, `pid`) and `Get-ScheduledTask Claudinho` (state `Running`). Restart
+~60 s since the long-poll — one beat per pass —, `ok: true`, `pid`) and `Get-ScheduledTask Claudinho` (state `Running`). Restart
 with `Stop-ScheduledTask Claudinho; Start-ScheduledTask Claudinho`. Only one instance
 can run (it binds `127.0.0.1:18790`; a second one exits silently). The launcher
 sets `CLAUDINHO_MODO=live`: answers go straight to the obra group as a quoted
