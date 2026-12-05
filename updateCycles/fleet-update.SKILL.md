@@ -15,6 +15,12 @@ use the actuals as the next cycle's estimates). This file is the canonical skill
    `devtool.py ha <site> POST /api/template` over `states.update`), 4× Proxmox hosts (`pveversion`, apt),
    5× Pis (apt, docker, tailscale), LXC apps (Frigate, Plex, WAHA stack), NAS, GL-KVMs, Win11 (QEMU guest
    agent — SSH key auth to win11 is broken). Capture config-entry states per HA site = verification baseline.
+   **Also every running LXC's own OS, whether or not its app is in scope**: on each host
+   `for c in $(pct list | awk 'NR>1 && $2=="running"{print $1}'); do pct exec $c -- bash -c 'tailscale version
+   | head -1; apt-get update -qq; apt list --upgradable | wc -l'; done` — tailscale gets its own row
+   (`apt-get install --only-upgrade tailscale`, pct snapshot first), the Debian security set its own row.
+   Excluding an APP (Frigate) does not exclude its container: bnu-frigate's tailscale sat at 1.98.4 and its
+   apt lists at 2026-06-22 through three waves until Eduardo spotted it (2026-12-05).
 2. Web-research EXACT release dates + changelogs for every pending item. **2-week minimum age rule**: only
    install releases ≥14 days old; younger ones go to a dated Wave 2. Read every changelog against the site's
    integrations; eligible-but-buggy versions may be skipped with the reason highlighted (e.g. fr24 v2.1.0
@@ -118,7 +124,8 @@ unit → reboot → verify, 3 tries), `host_upgrade.py` (same for Proxmox + gues
 - Known blocker: **Frigate bare-metal (LXC 105) is stuck on 0.17.1.** 0.17.2 crashed there in wave 1
   (asyncio.SubprocessError, missing build-generated `frigate/version.py`); the official 0.18 image itself runs
   Python 3.11 on debian:12, so the gap is the unsupported bare-metal build, not Python. Dockerize Frigate
-  (own project) before retrying; until then exclude it from waves.
+  (own project) before retrying; until then exclude it from waves. That excludes the Frigate APP only — LXC 105's
+  tailscale and Debian packages stay in every wave's survey (see Plan step 1).
 
 **Per-step verify (before marking done, no exceptions):** HA core → API version + config-entry diff vs
 baseline (pre-existing failures stay excluded) + `ha core logs`; HAOS → version + active boot slot;
