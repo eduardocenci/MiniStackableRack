@@ -39,10 +39,15 @@ Tailscale is the primary network. Tailnet nodes are named exactly
 `<region>-<component>`, and this machine is itself a node, so **those devices are
 reachable by bare name** (MagicDNS) with no VPN or port forwarding.
 A site's Docker LXC on the Proxmox mini PC joins as **`<region>-proxmox-docker`**
-(Eduardo, 2026-12-05 — the name says it is inside Proxmox, not the Pi): so far
-`bg-proxmox-docker` (bg LXC 104); bnu LXC 101 and mia LXC 102 are still LAN-only
-and take `bnu-proxmox-docker` / `mia-proxmox-docker` when they join. These join
-with `--accept-dns=false`, so tailnet names do **not** resolve inside them.
+(Eduardo, 2026-12-05 — the name says it is inside Proxmox, not the Pi):
+`bnu-proxmox-docker` (bnu LXC 101), `mia-proxmox-docker` (mia LXC 102) and
+`bg-proxmox-docker` (bg LXC 104), all joined 2026-12-05. Shell:
+`devtool.py run <site>-proxmox-docker "docker ps"` (root, key). Docker's
+published ports listen on every interface, so `http://<site>-proxmox-docker:<port>/`
+reaches any container port from a tailnet machine. They join with
+`--accept-dns=false`, so tailnet **names** do not resolve inside them or their
+containers (`100.x` addresses do route) — a container that must call a tailnet
+name pins `dns: [100.100.100.100]` + `dns_search: [woodpecker-shark.ts.net]`.
 
 - Rack sites: **bnu, mia, bg, fln** (four — docs listing only three are stale).
   Home builds use the same naming (`ara-raspberrypi`) but are not rack sites.
@@ -65,16 +70,14 @@ with `--accept-dns=false`, so tailnet names do **not** resolve inside them.
 
 ### ⚠ Not every device is on the tailnet
 
-This is the single most common cause of wasted attempts. **27 of 37 registered
-devices are tailnet-addressed; 10 are LAN-only and their bare names do not
-resolve at all.** Do not try `ssh bnu-docker` or `curl http://bnu-zigbee` —
-those names do not exist.
+This is the single most common cause of wasted attempts. **The devices below
+are LAN-only and their bare names do not resolve at all.** Do not try
+`curl http://bnu-zigbee` — that name does not exist. (The Docker LXCs left this
+list on 2026-12-05: they are `<site>-proxmox-docker` now. `bnu-docker` and
+`mia-docker` are folder names, never hostnames.)
 
 | LAN-only device | Address | What it is |
 |---|---|---|
-| `bnu_docker` | `10.1.1.126` | **LXC 101** — hosts waha, waha-listener, condfy-bridge, netoverview-agent, psvis-tracker, weather-fusion (`:8791`) |
-| `bnu_waha` / `bnu_listener` / `bnu_nta` | `10.1.1.126:3000/:8788/:5005` | the containers inside LXC 101 |
-| `mia_docker` | `192.168.2.23` | **LXC 102 on mia-proxmox** (2026-10-29). Hosts the `senior-*` stack: `senior-waha` (`:3000`), `senior-n8n` (`:5678`), `senior-painel` (`:8080`); `senior-postgres`, `senior-whisper`, `senior-mcp`, `senior-agente`, `senior-sync` have no published port. Shell: `devtool.py guest mia 102 "…"`. HTTP: `devtool.py lan mia 192.168.2.23 "curl …"`, or directly from the mia LAN (mia-desktop). See *MIA site specifics* |
 | `bnu_ollama` | `10.1.1.50:11434` | Ollama LXC 106 |
 | `bnu_frigate` | `10.1.1.160` | Frigate LXC 105 — *also* a tailnet node (`bnu-frigate`), so either route works. **REST API without auth at `http://bnu-frigate:5000/api`** (Frigate 0.17.1, used 2026-09-08 to find who held a tablet at the ARA canteiro): `/api/events?camera=canteiro&after=<epoch>&before=<epoch>&label=person` → `/api/events/<id>/snapshot.jpg?bbox=1&crop=0` (640×480, the *detect* substream); `/api/canteiro/recordings/<epoch, fractional ok>/snapshot.jpg` → **full-res 2304×1296** frame from the *record* stream (404 where nothing was recorded — recordings only exist around motion/alerts; `/api/canteiro/recordings?after&before` lists the 10 s segments); `/api/review?cameras=canteiro&after&before` (GenAI `metadata` was null). Fetch frames every 2–15 s in a 4-thread loop, tile them with PIL and read the sheet — the 15-min Drive timelapse almost never catches the moment **Consumers of the canteiro events (2026-10-29)** — who to read before concluding from Frigate alone: `canteiro-alertas` on bnu-raspberrypi decides the truck TYPE (caçamba · munck · poliguindaste com caçamba (para retirar entulho) · carroceria · prancha · betoneira · bomba — V3 on recording frames since 29/10/2026 18:56) with the OpenAI Decisions API and posts one WhatsApp alert per truck — verdicts: `python scripts/devtool.py run bnu-raspberrypi "tail -5 /var/lib/canteiro-alertas/alertas.jsonl"`, runbook globalnet `docs/runbooks/canteiro-alertas.md` (globalnet#57, open); `canteiro-diario`, `canteiro-vigia` and HA `frigate_whatsapp.py` also read these events |
 | `bnu_zb` | `10.1.1.132` | SLZB-06 Zigbee gateway (same pattern at other sites) |
@@ -87,7 +90,6 @@ networks — `devtool.py lan` does exactly that:
 
 ```bash
 python scripts/devtool.py lan bnu 10.1.1.132 "curl -sS --max-time 10 http://10.1.1.132/"
-python scripts/devtool.py lan bnu 10.1.1.126 "curl -sS http://10.1.1.126:8788/health"
 ```
 
 Because these are LAN-addressed, their IPs are load-bearing and *do* appear in
@@ -95,11 +97,16 @@ config. Everywhere else, prefer tailnet names over IPs — names are stable, LAN
 IPs are not.
 
 **LAN-only devices cannot use tailnet names to reach each other.** MagicDNS
-resolves only on tailnet nodes, so inside LXC 101 `getent hosts bnu-win11`
-fails. When configuring one LAN-only service to call another host, use the LAN
+resolves only on tailnet nodes that accept tailnet DNS, so inside LXC 101
+(`--accept-dns=false`) `getent hosts bnu-win11` fails. When configuring one LAN-only service to call another host, use the LAN
 IP and add a DHCP reservation — do not "improve" it to a tailnet name.
 
 **Reaching LXC 101's HTTP services off-LAN (finance-hangar wa-sweep off-site).**
+*Since 2026-12-05 LXC 101 is the tailnet node `bnu-proxmox-docker`, so
+`BNU_WAHA_LISTENER_URL=http://bnu-proxmox-docker:8788` and
+`BNU_WAHA_API_URL=http://bnu-proxmox-docker:3000` work directly from any tailnet
+machine, with no forwarder. The forwarder below still works and its consumers
+have not been moved yet.*
 `devtool.py lan` is one-shot; a client that makes MANY HTTP calls
 (`finance.listener_client` pulling a WhatsApp archive + media) needs a real
 port-forward through `bnu-proxmox`. Plain `ssh -L` may fail (key auth — see
@@ -135,7 +142,8 @@ polls the listener's `GET /pending?rule=caminhao` every 30 s through this same
 forwarder and starts it itself (`gitignore/claudinho/forwarder.log`) when
 neither the `.env` URL nor `127.0.0.1:18788` answers. That is the pattern for any
 listener rule whose consumer is off the bnu LAN: **poll, don't `notify_url`** —
-LXC 101 is not a tailnet node and cannot reach mia-desktop. Its answers go out
+LXC 101 could not reach mia-desktop (until 2026-12-05 it was not a tailnet node;
+now it can reach mia-desktop's `100.x` address, but not its name). Its answers go out
 through `127.0.0.1:13000` (WAHA `sendText` with `reply_to` = the listener's
 message id `true_<chat>_<key-id>`, verified 2026-10-30 in Casa SmokeTests).
 It runs as the Windows scheduled task **`Claudinho`** (at logon, registered
@@ -454,14 +462,15 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
   fixed (`tailscale set --accept-dns=false` + a real nameserver, or a global
   nameserver in the tailnet DNS settings), download on **mia-raspberrypi**
   (same LAN, DNS fine) and push from there.
-- **mia-docker = LXC 102, `192.168.2.23`, LAN-only (created 2026-10-29).**
+- **mia-docker = LXC 102, `192.168.2.23` (created 2026-10-29), tailnet node
+  `mia-proxmox-docker` since 2026-12-05.**
   It is the Docker host for the `senior-*` containers (compose project
-  `/opt/senior`, folder `scripts/proxmox/docker/mia-docker/`). It is **not** a
-  tailnet node. Verified ways in, 2026-10-29:
-  - shell: `python scripts/devtool.py guest mia 102 "docker ps"` (`pct exec`
-    through mia-proxmox; detach anything slower than about 1 min);
-  - HTTP from anywhere on the tailnet: `python scripts/devtool.py lan mia 192.168.2.23
-    "curl -sS http://192.168.2.23:3000/ping"` → `200`;
+  `/opt/senior`, folder `scripts/proxmox/docker/mia-docker/`). Ways in:
+  - shell: `python scripts/devtool.py run mia-proxmox-docker "docker ps"` (root,
+    key); fallback `python scripts/devtool.py guest mia 102 "docker ps"`
+    (`pct exec` through mia-proxmox; detach anything slower than about 1 min);
+  - HTTP from anywhere on the tailnet: `curl -sS http://mia-proxmox-docker:3000/ping`
+    → `200` (before 2026-12-05: `devtool.py lan mia 192.168.2.23 "curl …"`);
   - HTTP from the mia LAN: mia-desktop reaches `http://192.168.2.23:3000/`
     directly. The WAHA dashboard is at `/dashboard` (Basic auth `admin` /
     `MIA_SENIOR_WAHA_DASHBOARD_PASSWORD`; `/api/*` needs `X-Api-Key:
@@ -470,12 +479,12 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     mia-proxmox …`, then `pct push 102 …`).
 
   **bnu-raspberrypi, and therefore the central globalnet, cannot reach
-  it:** `ip route get 192.168.2.23` goes via the bnu EdgeRouter to the WAN,
-  and ping and HTTP time out. The dashboard monitors the LXC through
-  netoverview on mia-raspberrypi (MAC `bc:24:11:47:8c:ff`) and the PVE API
-  (vmid 102). The static `.23` is set in the LXC config and sits outside the
+  `192.168.2.23`:** `ip route get 192.168.2.23` goes via the bnu EdgeRouter to
+  the WAN. Since 2026-12-05 the dashboard probes the tailnet name instead
+  (`host: mia-proxmox-docker`, `check_url`s on `:3000/ping` and `:5678/healthz`)
+  plus the PVE API (vmid 102). The static `.23` is set in the LXC config and sits outside the
   UCG pool, but has **no UCG reservation yet** (to do). Inside the LXC,
-  tailnet names do not resolve, the same as on bnu LXC 101.
+  tailnet names do not resolve (`--accept-dns=false`), the same as on bnu LXC 101.
 - **mia HA cannot originate connections to the tailnet** (Tailscale add-on is
   inbound-only): `curl http://100.x…` from inside HA times out. When mia HA
   must consume a tailnet service, forward it onto the rack LAN from
@@ -1322,7 +1331,7 @@ automation runs as the signal to fall back to the LAN push above.
 
 ## 4. Guests: VMs, LXCs and containers
 
-Guests other than the Win11 VMs (and `bnu-frigate`, `bg-proxmox-docker`) have **no tailnet name of
+Guests other than the Win11 VMs (and `bnu-frigate` and the three `<site>-proxmox-docker` LXCs) have **no tailnet name of
 
 **Host DNS trap (found 2026-12-05, mia):** tailscaled forwards every non-tailnet lookup to `/etc/resolv.pre-tailscale-backup.conf`. mia-proxmox's still pointed at `192.168.0.1` (the router before the 2026-09-04 IP-plan cutover; now `192.168.2.1`), so all public DNS failed and apt had been stale since 2026-09-03. Fixed: backup conf → `192.168.2.1` (old copy `/root/…bak-w2b`) + `systemctl restart tailscaled` (detached). After any router/IP change, check `getent hosts deb.debian.org` on the host.
 
@@ -1352,18 +1361,19 @@ python scripts/devtool.py guest bnu 103 "Get-Process"    # VM   -> QEMU guest ag
   then `devtool.py pull bnu-proxmox /tmp/f.yml ./f.yml` (reverse: `devtool.py
   push` + `pct push`). Used for the bnu Frigate config — see
   `scripts/proxmox/frigate/bnu-frigate/README.md`.
-- Docker containers live inside LXC 101 on bnu (`waha`, `waha-listener`,
-  `condfy-bridge`, `netoverview-agent`), inside LXC 102 on mia (the `senior-*` stack,
-  since 2026-10-29: `devtool.py guest mia 102 "docker ps"`), inside LXC 104 on bg
-  (`bg-proxmox-docker`, empty since 2026-12-05: `devtool.py run bg-proxmox-docker "docker ps"`)
-  and on each Raspberry Pi.
+- Docker containers live inside LXC 101 on bnu (`bnu-proxmox-docker`: `waha`,
+  `waha-listener`, `condfy-bridge`, `netoverview-agent`, `psvis-tracker`,
+  `weather-fusion`), inside LXC 102 on mia (`mia-proxmox-docker`: the `senior-*`
+  stack, since 2026-10-29), inside LXC 104 on bg (`bg-proxmox-docker`, empty
+  since 2026-12-05) — `devtool.py run <site>-proxmox-docker "docker ps"` for any
+  of the three — and on each Raspberry Pi.
 
 Current guest inventory (2026-07-30; mia 102 added 2026-10-29, bg 104 added 2026-12-05):
 
 | Rack | VMs | LXCs |
 |---|---|---|
-| bnu | 100 homeassistant, 102 ubuntu (stopped), 103 Win11 | 101 docker, 104 watchyourlan (stopped), 105 frigate, 106 ollama (stopped) |
-| mia | 100 mia-homeassistant, 101 Win11 | 102 mia-docker (added 2026-10-29) |
+| bnu | 100 homeassistant, 102 ubuntu (stopped), 103 Win11 | 101 bnu-proxmox-docker (hostname `docker` until 2026-12-05), 104 watchyourlan (stopped), 105 frigate, 106 ollama (stopped) |
+| mia | 100 mia-homeassistant, 101 Win11 | 102 mia-proxmox-docker (added 2026-10-29; hostname `mia-docker` until 2026-12-05) |
 | bg | 100 haos, 101 ubuntu, 103 Win11 | 102 plex, 104 bg-proxmox-docker (added 2026-12-05; Docker host on the tailnet, no containers yet — `scripts/proxmox/docker/bg-docker/`) |
 | fln | 100 haos, 103 Win11 | — |
 
@@ -1482,8 +1492,9 @@ Closed on 2026-07-30: `FLN_HA_URL`/`FLN_HA_TOKEN` added (fleet test is now
 25/25), and `FINANCE_NOTIFY_URL` on LXC 101 repointed from the dead
 `10.1.1.48` to bnu-win11.
 
-> **Why that one is an IP and not a tailnet name:** LXC 101 is not a tailnet
-> node, so MagicDNS names do **not** resolve inside it — `getent hosts
+> **Why that one is an IP and not a tailnet name:** LXC 101 does not accept
+> tailnet DNS (it was not a tailnet node at all until 2026-12-05, and joined
+> with `--accept-dns=false`), so MagicDNS names do **not** resolve inside it — `getent hosts
 > bnu-win11` fails. LAN-only hosts must address each other by LAN IP
 > (`http://10.1.1.127:8799/`, verified from inside the `waha-listener`
 > container). The "prefer tailnet names" rule applies only where the tailnet is

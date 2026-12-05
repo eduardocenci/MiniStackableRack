@@ -91,13 +91,13 @@ COMPONENTS = {
     "win11": (None, None),          # key auth only; user below
     "nas": ("MIA_NAS_SSH_LOGIN", "MIA_NAS_SSH_PW"),
     # Docker LXC on the site's Proxmox, joined to the tailnet as <region>-proxmox-docker
-    # (key auth as root). Add a region to ONLY_AT as each LXC joins the tailnet.
+    # (key auth as root): bg LXC 104, bnu LXC 101, mia LXC 102. fln has none yet.
     "proxmox-docker": (None, None),
 }
 # Components whose tailnet hostname is not "<region>-<component>".
 HOSTNAME_OVERRIDES = {"nas": "{region}-nas-ds918plus"}
 # Components that exist only at some sites.
-ONLY_AT = {"nas": ["mia"], "proxmox-docker": ["bg"]}
+ONLY_AT = {"nas": ["mia"], "proxmox-docker": ["bnu", "mia", "bg"]}
 STATIC_USER = {"win11": "eduardocenci", "proxmox-docker": "root"}
 NO_SFTP = {"homeassistant", "win11"}
 SSH_TIMEOUT = 12
