@@ -221,6 +221,22 @@ next single variable (`SnapshotEnable=false` or `SnapFormatAs=ExtraFormat` over 
 does not touch tracking). Read like experiment 5: stalls of camera 1 per PT human event and the gap
 event `Start` → stall, against camera 2.
 
+**Result (2026-12-05 14:26): no effect.** Camera 1 stalled at 11:55 (55 s, 5 s after a PT human
+`Start`) and 12:01 (375 s, 11 s after a `Stop`, ended in a reboot at 12:08); fresh RTSP session 0
+frames in both. Camera 2 had 0 stalls but only 2 events — no comparison for this window.
+
+## Experiment 8 — camera 1 event snapshot from the substream (since 2026-12-05 14:27:15 BRT)
+
+OK Eduardo ("Sim, aplica A"). `MediaGlobal.SnapFormatAs` `MainFormat` → **`ExtraFormat`** on camera 1
+only (one RPC2 login, `../im9-encode/im9-snapfmt.py set 192.168.1.56 ExtraFormat`; backup
+`~/im9-encode/mediaglobal-192.168.1.56-antes-20261205-142714.json`; revert = `set … MainFormat`).
+Nothing else changed; the PT human tracking and its event snapshot stay on — only the stream the
+snapshot is grabbed from moves from the 2304×1296 main to the substream. Camera 2 stays on
+`MainFormat` (control). Relay `canteiro-alt` kept flowing through the change (~170 KB/s, H.265).
+Hypothesis: grabbing the event JPEG from the main at the start of a human event (the moment 9 of
+14 stalls began) stalls the fixed main. Read like experiment 5: camera 1 stalls per 100 PT human
+events and the gap event → stall, against camera 2; a day with traffic (Monday) decides.
+
 ## Install / update
 
 ```bash
