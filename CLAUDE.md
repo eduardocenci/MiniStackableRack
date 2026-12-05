@@ -20,6 +20,7 @@ Root
     │   │   └── <site>-homeassistant/
     │   ├── docker/             Docker host on Proxmox — one folder per deployment, one subfolder per container
     │   │   ├── bnu-docker/     LXC 101: waha, waha-listener, condfy-bridge, netoverview-agent, psvis-tracker
+    │   │   ├── bg-docker/      LXC 104 (DHCP 192.168.0.134, LAN-only, tun passed for Tailscale): no containers yet (created 2026-12-05)
     │   │   └── mia-docker/     LXC 102 (192.168.2.23, LAN-only): senior/ = ONE compose project /opt/senior — senior-waha, -postgres, -n8n, -whisper, -mcp, -agente, -painel, -sync (senior-nocodb planned)
     │   ├── frigate/            Frigate NVR in an LXC (bnu: LXC 105)
     │   ├── ollama/             Ollama LLM host in an LXC (bnu: LXC 106)

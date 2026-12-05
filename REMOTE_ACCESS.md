@@ -1347,16 +1347,17 @@ python scripts/devtool.py guest bnu 103 "Get-Process"    # VM   -> QEMU guest ag
   `scripts/proxmox/frigate/bnu-frigate/README.md`.
 - Docker containers live inside LXC 101 on bnu (`waha`, `waha-listener`,
   `condfy-bridge`, `netoverview-agent`), inside LXC 102 on mia (the `senior-*` stack,
-  since 2026-10-29: `devtool.py guest mia 102 "docker ps"`)
+  since 2026-10-29: `devtool.py guest mia 102 "docker ps"`), inside LXC 104 on bg
+  (`bg-docker`, empty since 2026-12-05: `devtool.py guest bg 104 "docker ps"`)
   and on each Raspberry Pi.
 
-Current guest inventory (2026-07-30):
+Current guest inventory (2026-07-30; mia 102 added 2026-10-29, bg 104 added 2026-12-05):
 
 | Rack | VMs | LXCs |
 |---|---|---|
 | bnu | 100 homeassistant, 102 ubuntu (stopped), 103 Win11 | 101 docker, 104 watchyourlan (stopped), 105 frigate, 106 ollama (stopped) |
 | mia | 100 mia-homeassistant, 101 Win11 | 102 mia-docker (added 2026-10-29) |
-| bg | 100 haos, 101 ubuntu, 103 Win11 | 102 plex |
+| bg | 100 haos, 101 ubuntu, 103 Win11 | 102 plex, 104 bg-docker (added 2026-12-05; Docker host, no containers yet — `scripts/proxmox/docker/bg-docker/`) |
 | fln | 100 haos, 103 Win11 | — |
 
 ## 5. Credentials
