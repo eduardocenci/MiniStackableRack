@@ -95,7 +95,7 @@ Dia/Semana/Mês de Trabalho tremiam de brilho entre dias. Pedido Eduardo
   do pôr do sol — **T−20, T−10 e T** — e escolhe a de L mais perto de
   **125**; copia a foto dessa janela das
   três lentes (`lentefixa` + `posicao1` + `lentefixa2`) para `<pos>/Luminancia125/`, mesmo
-  nome de arquivo, ainda no outbox — o upload das 20:00 leva junto. As
+  nome de arquivo, ainda no outbox — o upload que roda logo depois da sequência leva junto. As
   janelas originais ficam intactas. (Até 13/11/2026 copiava também
   posicao2/posicao3.)
 - **Só até o pôr do sol** (pedido Eduardo 04/12/2026): T+10 e T+20 saíram
@@ -135,8 +135,13 @@ com `TZ=America/Sao_Paulo`; até 2026-08-29 eram 4 systemd timers):
 |---|---|---|
 | `timelapse-capture sunrise` | 05:00 (cobre o nascer mais cedo do ano, ~05:15 dez) | dorme até cada janela; lentefixa + posicao1 + lentefixa2 ×3 |
 | `timelapse-capture trabalho` | 07:00–18:00, a cada 15 min (45×/dia) | 1 frame de cada lente → `outbox/trabalho-fixa/` (fixa), `outbox/trabalho/` (PT) e `outbox/trabalho-fixa2/` (fixa da 2ª câmera) |
-| `timelapse-capture sunset` | 16:40 (cobre o T−20 mais cedo do ano, 17:09 jun) | dorme até cada janela; lentefixa + posicao1 + lentefixa2 ×5; termina com `luminancia` |
-| `rclone move …` | 20:00 diário **+ na partida do container** | `rclone move outbox → ceuazul:Timelapse` |
+| `timelapse-capture sunset; rclone move …` | 16:40 (cobre o T−20 mais cedo do ano, 17:09 jun) | dorme até cada janela; lentefixa + posicao1 + lentefixa2 ×5; termina com `luminancia` e sobe o outbox na hora |
+| `rclone move … --include "/trabalho*/**"` | 07:00–18:45, a cada 15 min | sobe só os quadros de trabalho (o pôr do sol fica no outbox até a `luminancia`) |
+| `rclone move …` | 20:00 diário **+ na partida do container** | `rclone move outbox → ceuazul:Timelapse` (rede de segurança: nascer do sol, falha de rede) |
+
+Até 03/12/2026 tudo subia num envio só às 20:00. Com a 3ª lente (28/11) ele passou a levar 28–44 min e os quadros chegavam
+ao Drive depois da montagem do Dia de Trabalho (20:10, bnu) e do pacote do diário (20:15) — diários de 02 e 03/12 sem
+quadros da PT e da fixa e sem montagem. O crontab é montado pelo compose: mudar a agenda não pede build.
 
 O upload na partida do container (entrypoint) substitui o `Persistent=true`
 do timer antigo: queda de energia no barracão → o Pi volta → o Docker sobe o
