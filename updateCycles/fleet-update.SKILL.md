@@ -5,8 +5,8 @@ description: Run a full MiniStackableRack fleet update wave — plan with risk-t
 
 # Fleet Update Wave
 
-Reference run: `updateCycles/20260828_wave1.md` (+ `20260828_wave1_timings.json` — use its actuals as the
-next cycle's estimates). This file is the canonical skill; an identical copy belongs at
+Reference runs: `updateCycles/20260828_wave1.md` and `updateCycles/20261204_wave2.md` (+ their `_timings.json` —
+use the actuals as the next cycle's estimates). This file is the canonical skill; an identical copy belongs at
 `.claude/skills/fleet-update/SKILL.md` so it is invocable.
 
 ## 1. Plan (present, then wait for explicit "go")
@@ -45,7 +45,8 @@ Per site: backup gate → HA core → HAOS → add-ons/HACS one at a time → si
 backup ("system is not running - freeze"); if it happens: `ha backups thaw`, retry. `pct snapshot <id>`
 before each LXC app. All rollback points live on local-lvm.
 
-**Helper scripts** (recreate in scratchpad from the wave-1 session if lost): `pi_upgrade.py` (detached w1apt
+**Helper scripts** (recreate in scratchpad if lost; wave 2 rebuilt them as `w2lib.py` (devtool wrappers),
+`gate.py`, `haos.py`, `addon.py`, `hacs.py`, `pi_upgrade.py`, `dash.py` (state → both HTMLs, file-locked)): `pi_upgrade.py` (detached w1apt
 unit → reboot → verify, 3 tries), `host_upgrade.py` (same for Proxmox + guests/HA verify),
 `stream_tail.py` (journal `-o short-unix` or `--file` monitor-tail → step feed → patch → publish),
 `w1frig.sh` pattern for in-LXC app tarball swaps with `.bak` retention.
@@ -72,11 +73,24 @@ unit → reboot → verify, 3 tries), `host_upgrade.py` (same for Proxmox + gues
   (`apt-get -d`, fire `ha core update` early) during other sites' windows next time.
 - WhatsApp tests ONLY to the SmokeTests group (`SMOKETESTS_WHATSAPP_GROUP_JID`); send paths:
   bnu `rest_command.alertablu_send_whatsapp`, bg `rest_command.send_whatsapp_bg`.
+- **The SSH app cannot update itself** through its own `ha` CLI ("can't update itself") — update it with
+  REST `POST /api/services/update/install {entity_id: update.advanced_ssh_web_terminal_update, backup: true}`.
+- **bg fsfreeze → frozen Supervisor recurs every wave**: one `ha backups thaw` in the gate was not enough in
+  wave 2 — thaw again and re-fire if any op answers "system is not running - freeze".
+- **Read Core patch notes for regressions, not only breaking changes**: 2026.11.2 passed the age rule but
+  leaked an RTSP session per camera view (go2rtc, fixed in .3) — would have exhausted the canteiro cameras.
+- **Age rule granularity**: Supervisor add-ons install only `version_latest` (all-or-latest → defer whole);
+  HACS items take a pinned `version` in `update.install` (→ newest eligible release).
+- **LXC DNS**: a guest with no `pct ... nameserver` inherits the host's MagicDNS-only resolv.conf and its apt
+  silently rots (bg LXC 102, 3.5 months). Check `getent hosts deb.debian.org` in every app LXC at plan time.
+- Monitors on Windows: parse REST bodies after the `HTTP nnn` line; force UTF-8 stdout (cp1252 dies on `→`);
+  publish artifacts from a copied snapshot (the live HTML changes mid-attach); `devtool.py test all` aborts on
+  the first unreachable host — test sites one by one; `MSYS_NO_PATHCONV=1` for every `ha <site> GET /api/...`.
 - Sanitize U+FFFD (`�`) out of anything flowing into artifact HTML — the deploy 400s on it.
-- Known blocker: **Frigate ≥0.17.2 bare-metal needs Python ≥3.12** (LXC 105 has 3.11 — asyncio.SubprocessError
-  crash); release tarballs also lack the build-generated `frigate/version.py`. Until the LXC is migrated to
-  a py3.12 base (or Frigate dockerized), Frigate updates fail → snapshot + keep old tree at `.bak`, roll
-  back on failure, mark step red with note.
+- Known blocker: **Frigate bare-metal (LXC 105) is stuck on 0.17.1.** 0.17.2 crashed there in wave 1
+  (asyncio.SubprocessError, missing build-generated `frigate/version.py`); the official 0.18 image itself runs
+  Python 3.11 on debian:12, so the gap is the unsupported bare-metal build, not Python. Dockerize Frigate
+  (own project) before retrying; until then exclude it from waves.
 
 **Per-step verify (before marking done, no exceptions):** HA core → API version + config-entry diff vs
 baseline (pre-existing failures stay excluded) + `ha core logs`; HAOS → version + active boot slot;
@@ -93,6 +107,8 @@ guests running, HA API answering.
   bnu still strictly last.
 - Pre-stage mia's slow downloads during earlier sites' windows.
 - Wave-1 sequential total 4h00m → projected **~1h45m**.
+- Wave 2 (no Core, no hosts) applied all of the above: **1h15m** vs 2h47m sequential. The long pole was the
+  bnu Pi apt (333 pkgs, 57 min) — fire the biggest Pi FIRST, even before the backup gates.
 
 ## 4. Close
 
@@ -106,3 +122,6 @@ that were <14 days old, with the dates they become eligible) · record any new a
 
 fln 45→42 · bg 55→68 (417-pkg Pi apt + fsfreeze incident) · mia 55→64 (slow WAN + early-reboot redo) ·
 ara 10→10 · bnu 75→55. Per-step actuals: `20260828_wave1_timings.json`.
+
+Wave 2 (HAOS + add-ons + HACS + Pis, parallel): HAOS 4–8 per site (bg +4 for the freeze detour) · add-on 1
+· HACS batch + core restart 3–4 · Pi apt 28 (ara 203 pkgs) / 30 (bg 326) / 63 (bnu 333). `20261204_wave2_timings.json`.
