@@ -16,6 +16,7 @@ Root
     ├── devtool.py              THE entry point for reaching any device (see REMOTE_ACCESS.md)
     ├── proxmox/                MiniPC runs Proxmox (hypervisor)
     │   ├── <site>-proxmox/     Host-level config (lxc/, udev/; bnu: gpu-vigia/ — amdgpu hang watcher, systemd timer on the host)
+    │   ├── pve-mem-health/     Fleet-wide host service: LXC/container memory-pressure counters → node exporter (globalnet MEM LED)
     │   ├── homeassistant/      Home Assistant OS runs as a VM on Proxmox
     │   │   └── <site>-homeassistant/
     │   ├── docker/             Docker host on Proxmox — one folder per deployment, one subfolder per container
