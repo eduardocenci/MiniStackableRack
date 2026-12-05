@@ -244,6 +244,16 @@ sits next to a human event; camera 2's afternoon stalls followed human events on
 (`index` 1, `Start` 1–5 s before), so the trigger is a human detection on either lens, not
 specifically the PT.
 
+## Experiment 9 — camera 1 event snapshot OFF (since 2026-12-05 20:29:32 BRT)
+
+OK Eduardo ("Sim, aplica B"). `MotionDetect[0]` and `[1]` `EventHandler.SnapshotEnable` true →
+**false** on camera 1 (one RPC2 login, `../im9-encode/im9-snapshot.py set 192.168.1.56 off`; backup
+`~/im9-encode/snapshot-192.168.1.56-antes-20261205-202930.json`; revert = `set … on`). Stacked on
+experiment 8 (`SnapFormatAs = ExtraFormat`, kept). PT human tracking stays on. Camera 2 unchanged
+(control). Relay `canteiro-alt` kept flowing (~170 KB/s, H.265). If camera 1 keeps stalling at
+human-event starts at camera 2's rate, the local event chain is exhausted: what is left is the AI
+human detection itself on this firmware → firmware update / Intelbras ticket with these data.
+
 ## Install / update
 
 ```bash
