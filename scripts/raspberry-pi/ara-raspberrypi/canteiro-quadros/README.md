@@ -195,6 +195,32 @@ place: no SD recording on camera 1 (exp. 5), its fixed lens' own detection off (
 Snapshot `~/im9-encode/eventos-192.168.1.56-sem-veiculo.json`. Read like experiment 5: stalls of
 camera 1's fixed main per hour and per PT human event, against camera 2.
 
+## Experiment 7 — camera 1 app notifications off (2026-12-05, reported ~10:55 BRT)
+
+Overnight `im9-sonda` result that led here (2026-12-04 16:47 → 2026-12-05 10:53, exp. 5 + 6 in
+place): camera 1 had 5 fixed-main stalls (40–120 s; four on Saturday morning 08:21–10:04), camera 2
+had 9 (15–265 s, mostly 01:21–03:13), none ended in a reboot. **All 14 have a PT human event
+(`SmartMotionHuman`, `index` 0) within 60 s, and 9 of 14 start 0–5 s after the `Start` of one**
+(by chance ≈ 1–2 %). Correction to experiment 6: camera 2's human events are also on the PT
+(index 0: 160 of 167); the few on its fixed lens were in the first hours. The trigger is the START
+of the PT human detection, not the end of the recording. SD recording (exp. 5) and vehicle
+detection (exp. 6) are ruled out: camera 1 kept stalling with both off.
+
+Eduardo keeps the PT person tracking on (it is needed), so instead he turned off, in the Mibo app,
+for the whole device (both lenses) of camera 1: **push notifications with thumbnail** and the
+**device-offline** notification. Hypothesis: at the start of a human event the camera grabs a
+thumbnail for the push and uploads it to the cloud, and that work stalls the fixed main.
+
+Not visible over RPC2 (one read-only login at 11:00, `~/im9-encode/push-192.168.1.56-*.json` vs
+`eventos-192.168.1.56-sem-veiculo.json`): the `MotionDetect` / `SmartMotionDetect` handlers are
+unchanged and no push table exists (`MobilePushNotification`, `PushNotification` → null) — the
+setting lives in the Imou/Mibo cloud. Still on in the camera: `MotionDetect[*].EventHandler.
+SnapshotEnable = true`, `SnapshotChannels [0]`, `MediaGlobal.SnapFormatAs = MainFormat` (an event
+snapshot of the PT taken from the MAIN stream). If the stalls persist, that local snapshot is the
+next single variable (`SnapshotEnable=false` or `SnapFormatAs=ExtraFormat` over RPC2 — reversible,
+does not touch tracking). Read like experiment 5: stalls of camera 1 per PT human event and the gap
+event `Start` → stall, against camera 2.
+
 ## Install / update
 
 ```bash
