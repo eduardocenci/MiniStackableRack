@@ -42,7 +42,10 @@ A site's Docker LXC on the Proxmox mini PC joins as **`<region>-proxmox-docker`*
 (Eduardo, 2026-12-05 — the name says it is inside Proxmox, not the Pi):
 `bnu-proxmox-docker` (bnu LXC 101), `mia-proxmox-docker` (mia LXC 102) and
 `bg-proxmox-docker` (bg LXC 104), all joined 2026-12-05. Shell:
-`devtool.py run <site>-proxmox-docker "docker ps"` (root, key). Docker's
+`devtool.py run <site>-proxmox-docker "docker ps"` (root, key; when the tailnet SSH
+cannot connect, `run`/`push`/`pull` fall back by themselves to `pct exec <vmid>` on
+the site's Proxmox host and say so on stderr — `test` reports the failure instead,
+since 2026-12-05). Docker's
 published ports listen on every interface, so `http://<site>-proxmox-docker:<port>/`
 reaches any container port from a tailnet machine. They join with
 `--accept-dns=false`, so tailnet **names** do not resolve inside them or their

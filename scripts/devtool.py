@@ -51,6 +51,9 @@ Device facts this tool encodes (do not rediscover these):
                     `base64 -d | sudo tee`. After pushing package/helper YAML,
                     reload the right domain, e.g.
                     `ha <region> POST /api/services/automation/reload`.
+  - <site>-proxmox-docker (the Docker LXCs) falls back by itself: when the
+    tailnet SSH cannot connect, run/push/pull go through `pct exec` on the
+    site's Proxmox host (a note on stderr says so); `test` does not fall back.
   - Guests (VMs/LXCs) have no tailnet name of their own except win11 (and
     bnu-frigate): reach them through their Proxmox host with `list` / `guest`
     (pct exec for LXC, QEMU guest agent for VMs - enabled fleet-wide 2026-07-30).
@@ -99,6 +102,9 @@ HOSTNAME_OVERRIDES = {"nas": "{region}-nas-ds918plus"}
 # Components that exist only at some sites.
 ONLY_AT = {"nas": ["mia"], "proxmox-docker": ["bnu", "mia", "bg"]}
 STATIC_USER = {"win11": "eduardocenci", "proxmox-docker": "root"}
+# Tailnet guests that can also be reached through their Proxmox host
+# (pct exec <vmid>) when the tailnet SSH cannot connect - Eduardo 2026-12-05.
+GUEST_FALLBACK = {"proxmox-docker": {"bnu": 101, "mia": 102, "bg": 104}}
 NO_SFTP = {"homeassistant", "win11"}
 SSH_TIMEOUT = 12
 
@@ -152,6 +158,17 @@ def hostname_for(region, comp):
     return HOSTNAME_OVERRIDES.get(comp, "{region}-" + comp).format(region=region)
 
 
+class Unreachable(Exception):
+    """The device's SSH port could not be reached (DNS, network, banner)."""
+
+
+def guest_hop(device):
+    """(proxmox host, vmid) to reach `device` with pct exec, or None."""
+    region, comp = parse_device(device)
+    vmid = GUEST_FALLBACK.get(comp, {}).get(region)
+    return (f"{region}-proxmox", vmid) if vmid else None
+
+
 def ssh_client(device):
     region, comp = parse_device(device)
     host = hostname_for(region, comp)
@@ -182,22 +199,34 @@ def ssh_client(device):
             raise RuntimeError(f"key auth failed for {host} and {pw_key} missing in .env")
         raise
     except socket.gaierror:
-        sys.exit(f"'{host}' does not resolve. Is it on the tailnet? "
-                 f"(`tailscale status`; LAN-only devices need a hop - see REMOTE_ACCESS.md)")
+        raise Unreachable(f"'{host}' does not resolve. Is it on the tailnet? "
+                          f"(`tailscale status`; LAN-only devices need a hop - see REMOTE_ACCESS.md)")
     except (OSError, socket.timeout) as e:
-        sys.exit(f"cannot reach {host}:22 - {e}")
+        raise Unreachable(f"cannot reach {host}:22 - {e}")
     except paramiko.SSHException as e:
         if "banner" not in str(e):
             raise
-        sys.exit(f"{host}:22 closed the connection before the SSH banner - sshd "
-                 f"PerSourcePenalties on this source (wait ~1 min) or an overloaded "
-                 f"host; see REMOTE_ACCESS.md section 7")
+        raise Unreachable(f"{host}:22 closed the connection before the SSH banner - sshd "
+                          f"PerSourcePenalties on this source (wait ~1 min) or an overloaded "
+                          f"host; see REMOTE_ACCESS.md section 7")
     return client
 
 
-def ssh_run(device, command, input_bytes=None, timeout=120):
-    """Run command; return (exit_code, stdout_str, stderr_str)."""
-    client = ssh_client(device)
+def ssh_run(device, command, input_bytes=None, timeout=120, fallback=True):
+    """Run command; return (exit_code, stdout_str, stderr_str).
+
+    A device in GUEST_FALLBACK that cannot be reached falls back to
+    `pct exec <vmid>` on its Proxmox host (stdin is passed through)."""
+    try:
+        client = ssh_client(device)
+    except Unreachable as e:
+        hop = guest_hop(device) if fallback else None
+        if not hop:
+            raise
+        host, vmid = hop
+        print(f"[devtool] {e} -> fallback: pct exec {vmid} on {host}", file=sys.stderr)
+        return ssh_run(host, f"pct exec {vmid} -- sh -c {shlex.quote(command)}",
+                       input_bytes=input_bytes, timeout=timeout, fallback=False)
     try:
         stdin, stdout, stderr = client.exec_command(command, timeout=timeout)
         if input_bytes is not None:
@@ -232,7 +261,18 @@ def push(device, local, remote):
         if code != 0:
             sys.exit(f"push failed ({code}): {err or out}")
     else:
-        client = ssh_client(device)
+        try:
+            client = ssh_client(device)
+        except Unreachable:
+            if not guest_hop(device):
+                raise
+            # base64 over ssh_run, which falls back to pct exec on the host.
+            code, out, err = ssh_run(device, f"base64 -d > '{remote}'",
+                                     input_bytes=base64.b64encode(data))
+            if code != 0:
+                sys.exit(f"push failed ({code}): {err or out}")
+            print(f"OK pushed {local} -> {device}:{remote} ({len(data)} bytes)")
+            return
         try:
             try:
                 sftp = client.open_sftp()
@@ -387,7 +427,7 @@ def check_ssh(device):
     try:
         _, comp = parse_device(device)
         probe = "hostname" if comp == "win11" else "echo ok && whoami && uname -a"
-        code, out, err = ssh_run(device, probe)
+        code, out, err = ssh_run(device, probe, fallback=False)
         if code == 0 and out.strip():
             return True, out.strip().splitlines()[-1][:60]
         return False, (err or out).strip()[:80]
@@ -438,6 +478,13 @@ def cmd_test(target):
 
 
 def main():
+    try:
+        _main()
+    except Unreachable as e:
+        sys.exit(str(e))
+
+
+def _main():
     # Remote output is UTF-8 (pt-BR accents, emoji in WhatsApp captions) while a
     # Windows console defaults to cp1252 — printing it verbatim raised
     # UnicodeEncodeError and threw away the whole result. Substitute what the
