@@ -20,7 +20,7 @@ Root
     │   │   └── <site>-homeassistant/
     │   ├── docker/             Docker host on Proxmox — one folder per deployment, one subfolder per container
     │   │   ├── bnu-docker/     LXC 101: waha, waha-listener, condfy-bridge, netoverview-agent, psvis-tracker
-    │   │   ├── bg-docker/      LXC 104 (DHCP 192.168.0.134, LAN-only, tun passed for Tailscale): no containers yet (created 2026-12-05)
+    │   │   ├── bg-docker/      LXC 104, tailnet node `bg-proxmox-docker` (DHCP 192.168.0.134): no containers yet (created 2026-12-05)
     │   │   └── mia-docker/     LXC 102 (192.168.2.23, LAN-only): senior/ = ONE compose project /opt/senior — senior-waha, -postgres, -n8n, -whisper, -mcp, -agente, -painel, -sync (senior-nocodb planned)
     │   ├── frigate/            Frigate NVR in an LXC (bnu: LXC 105)
     │   ├── ollama/             Ollama LLM host in an LXC (bnu: LXC 106)
@@ -163,7 +163,7 @@ python scripts/devtool.py list bnu       # VMs + LXCs + containers of a rack
 python scripts/devtool.py guest bnu 101 "docker ps"   # inside an LXC/VM
 ```
 
-**Tailscale is the network layer.** Tailnet devices are nodes named exactly after their `<deployment>-<component>` name (e.g. `bnu-proxmox`, `mia-nas-ds918plus`). The machine Claude runs on is itself a tailnet node, so **those devices are directly reachable by their bare name** (MagicDNS) — no VPN setup, no port forwarding. Run `tailscale status` locally to list all nodes and their `100.x` IPs. Services bound to a device's Tailscale IP (e.g. Copyparty on the NAS) are reachable only through the tailnet, by design.
+**Tailscale is the network layer.** Tailnet devices are nodes named exactly after their `<deployment>-<component>` name (e.g. `bnu-proxmox`, `mia-nas-ds918plus`). A site's **Docker LXC on the Proxmox mini PC joins as `<site>-proxmox-docker`** (e.g. `bg-proxmox-docker`) — the name says it runs inside Proxmox, not on the Raspberry Pi (Eduardo, 2026-12-05). The machine Claude runs on is itself a tailnet node, so **those devices are directly reachable by their bare name** (MagicDNS) — no VPN setup, no port forwarding. Run `tailscale status` locally to list all nodes and their `100.x` IPs. Services bound to a device's Tailscale IP (e.g. Copyparty on the NAS) are reachable only through the tailnet, by design.
 
 **But not every device is on the tailnet.** The bnu docker LXC (`10.1.1.126` — waha, waha-listener, condfy-bridge, netoverview-agent, psvis-tracker), the mia docker LXC (`192.168.2.23` — the senior-* stack, LAN ports 3000/5678/8080; shell via `devtool.py guest mia 102`), ollama, the Zigbee gateways, the Hikvision NVR and doorbell, and the routers are **LAN-only**: their bare names do not resolve. Reach them by hopping through the site's Proxmox host — `python scripts/devtool.py lan bnu 10.1.1.132 "curl -sS http://10.1.1.132/"`. Full list in `REMOTE_ACCESS.md` §2. Outside those devices, prefer tailnet names over LAN IPs in new work.
 
@@ -181,6 +181,7 @@ Priority-ordered access interfaces — LLM vs human (details, users and auth in 
 | Raspberry Pi | SSH (`eduardocenci`, key) | SSH |
 | GL KVM | SSH (`root`, key; dropbear) | Web UI `http://<host>` |
 | Synology NAS | SSH (key, `MIA_NAS_SSH_LOGIN`; see `scripts/synology/README.md`) | Web UI (DSM) `http://<host>:5000` |
+| Docker LXC on the tailnet (`<site>-proxmox-docker`) | SSH (`root`, key) — `devtool.py run bg-proxmox-docker` | SSH |
 | VMs / LXCs / containers | `devtool.py list` + `devtool.py guest` through the Proxmox host | Proxmox web console |
 
 **LLM rule:** prefer the highest-priority interface that works; fall back down the list. Never open a browser unless all CLI/API options are exhausted.
