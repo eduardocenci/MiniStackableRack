@@ -182,6 +182,29 @@ renew itself: on 2026-11-23 it had ended and the 10:19 truck alert got no answer
 `⚠️ claudinho: desisti do alerta … Failed to authenticate` in Casa SmokeTests. Fix: run
 `setup-token` again, replace the `.env` line (one line, no spaces), restart the task.
 
+### Cockpit database (house.db) — house-sync on bnu-raspberrypi (since 2026-12-05)
+
+The ARA cockpit (`http://bnu-raspberrypi:5001/house/ara`) answers from a derived SQLite file,
+**`house.db`** (banco de dados do cockpit: entidades, ligações, mensagens do grupo, busca), that
+home-ara CI builds on every push and publishes on the GitHub release `house-db`. The
+**`house-sync` container** on bnu-raspberrypi fetches the newest database + page bundle every
+30 s into globalnet's data volume (`globalnet_globalnet-data` → `house/ara/`); globalnet only
+reads it. Nothing to reach by hand — to see what is in place:
+
+```bash
+curl -s http://bnu-raspberrypi:5001/api/house/ara/db          # sha, branch, pending, counts, sync age
+python scripts/devtool.py run bnu-raspberrypi "curl -s 127.0.0.1:8798/health"
+python scripts/devtool.py run bnu-raspberrypi "docker logs --tail 20 house-sync"
+```
+
+Query it without a browser: `/api/house/ara/db/search?q=superbeton`,
+`/api/house/ara/db/entity/contrato:CON-014`, `/api/house/ara/db/events?ref=contrato:CON-014`,
+`/api/house/ara/db/view/contratos`. Token: `~/house-sync/.env` on the Pi holds
+`HOUSE_SYNC_TOKEN`, a copy of `HOME_ARA_GITHUB_TOKEN` from `~/globalnet/.env` (no new key in the
+root `.env`). The host is one setting (`COCKPIT_HOST` in the deploy commands). Details:
+`scripts/raspberry-pi/bnu-raspberrypi/docker/house-sync/README.md`. Runbook: globalnet
+`docs/runbooks/house-sync.md`. Producer: home-ara `.github/workflows/house-db.yml`.
+
 ### bnu UPS (nobreak) — read it through ups-monitor on bnu-raspberrypi (found 2026-11-11)
 
 The bnu rack UPS is an **SMS Premium 1500 VA bivolt** (reports `PRM1500BiBiW`, fw
