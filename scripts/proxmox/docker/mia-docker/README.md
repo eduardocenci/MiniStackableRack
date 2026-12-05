@@ -2,20 +2,21 @@
 
 Docker host of the mia rack, created **2026-10-29** for the `senior-*`
 containers (see [`senior/`](senior/README.md)).
-Counterpart of bnu's LXC 101 (`../bnu-docker/`), but **LAN-only and not on
-the tailnet**.
+Counterpart of bnu's LXC 101 (`../bnu-docker/`). LAN-only until
+2026-12-05; since then the tailnet node **`mia-proxmox-docker`**.
 
 ## The LXC
 
 | | |
 |---|---|
-| VMID / hostname | **102** / `mia-docker` |
+| VMID / hostname | **102** / `mia-proxmox-docker` (was `mia-docker` until 2026-12-05 — renamed per the `<site>-proxmox-docker` rule; this folder keeps `mia-docker`) |
 | Host | `mia-proxmox` (PVE node name still `ply-proxmox` — rename deferred, see `REMOTE_ACCESS.md` § MIA site specifics) |
 | Template | Debian 13.6 standard (trixie). Downloaded on **mia-desktop** and pushed to the host, because mia-proxmox cannot resolve public DNS |
 | Type | unprivileged, `features: nesting=1,keyctl=1` (both needed for Docker in an unprivileged LXC) |
-| CPU / RAM | 4 cores · 3072 MB + 1024 MB swap |
+| CPU / RAM | 4 cores · 4096 MB + 1024 MB swap (3072 MB until 2026-11-28) |
 | Disk | rootfs `local-lvm:vm-102-disk-0`, 40 GB |
 | Network | `net0` on `vmbr0`, **static `192.168.2.23/24`**, gw + nameserver `192.168.2.1` (UCG Max), MAC `BC:24:11:47:8C:FF` |
+| Devices | `dev0: /dev/net/tun` (added 2026-12-05 for Tailscale, kernel mode) |
 | Boot / TZ | `onboot: 1` · `America/Sao_Paulo` |
 
 **RAM budget.** mia-proxmox has 16 GB, of which the host sees 13925 MiB
@@ -25,14 +26,26 @@ After the first deploy the host showed 3303 MiB available (2026-10-29). The plan
 must fit inside this cap, so check `free -m` inside the LXC before adding
 any of them.
 
-## Network: LAN-only
+## Network: tailnet node `mia-proxmox-docker` + LAN `192.168.2.23`
 
-- **Not a tailnet node.** `mia-docker` does not resolve anywhere. Reach it:
-  - shell: `python scripts/devtool.py guest mia 102 "<cmd>"` (`pct exec` through mia-proxmox);
-  - its LAN services: `python scripts/devtool.py lan mia 192.168.2.23 "curl -sS http://192.168.2.23:3000/ping"`;
+- **On the tailnet since 2026-12-05** (Tailscale 1.106 from the official apt
+  repo, `tailscale up --hostname=mia-proxmox-docker --accept-dns=false`,
+  login approved by Eduardo, key expiry disabled). Reach it:
+  - shell: `python scripts/devtool.py run mia-proxmox-docker "<cmd>"` (root,
+    key — this machine's key is in `/root/.ssh/authorized_keys`); fallback
+    without the tailnet: `python scripts/devtool.py guest mia 102 "<cmd>"`;
+  - its services from any tailnet machine: `http://mia-proxmox-docker:3000/`
+    (senior-waha), `:5678` (senior-n8n), `:8080` (senior-painel) — Docker's
+    published ports listen on every interface;
   - or directly from any machine on the mia LAN (mia-desktop `192.168.2.30` reaches `http://192.168.2.23:3000/` as-is).
-- **Inside the LXC tailnet names do not resolve** (the bnu LXC 101 has the
-  same limit). Services here must call other hosts by LAN IP.
+- **Inside the LXC tailnet names do not resolve** (`--accept-dns=false`, so
+  Docker keeps the UCG resolver; bnu LXC 101 and bg LXC 104 are the same).
+  Services here call other hosts by LAN IP, or by `100.x` address.
+- How the tailnet was added (2026-12-05): `pct snapshot 102 pre-tailscale`,
+  `pct set 102 --dev0 /dev/net/tun --hostname mia-proxmox-docker`,
+  `pct reboot 102` (the eight `senior-*` containers came back by their restart
+  policy), then the Tailscale apt install and `tailscale up` as in
+  `../bg-docker/README.md`.
 - **IP plan.** `.23` sits in the Proxmox block (`.20–.29`, `.23+` = LXCs)
   and outside the UCG DHCP pool (`.100–.199`), so no lease can collide. The
   address is set statically in the LXC config. **No UCG reservation exists
@@ -42,9 +55,9 @@ any of them.
 - **The central globalnet (bnu-raspberrypi) has no route to the mia LAN.**
   Verified 2026-10-29: `ip route get 192.168.2.23` → `via 10.1.1.2` (the bnu
   EdgeRouter, i.e. the internet), and both ping and HTTP time out. So the
-  dashboard never probes `192.168.2.23` directly. The LXC's LED comes from
-  netoverview on mia-raspberrypi (MAC above), and its CPU/RAM bar comes from
-  the mia-proxmox API (vmid 102). See the globalnet runbook
+  dashboard never probes `192.168.2.23`; since 2026-12-05 it probes the
+  tailnet name (`host: mia-proxmox-docker`, `check_url`s on senior-waha and
+  senior-n8n), and the CPU/RAM bar comes from the mia-proxmox API (vmid 102). See the globalnet runbook
   `docs/runbooks/senior-acervo-bot.md`.
 
 ## Docker
@@ -84,11 +97,11 @@ gets its own sibling folder and its own `/opt/<name>/`.
 ## Monitoring and drift
 
 - globalnet node `mia_docker` (child of `mia_prx`) has the docker children
-  `mia_senior_waha` and `mia_senior_pg`. Each has a box and a Docs button. Their
-  health LED stays grey because no probe from bnu can reach them (see
-  above).
+  `senior-*`, each with a box and a Docs button. `senior-waha` and
+  `senior-n8n` have a real LED over the tailnet since 2026-12-05; the others
+  publish no port and stay grey.
 - **There is no container feed yet.** `containers_api` points to
-  `http://192.168.2.23:5005/api/containers`, the port bnu's
+  `http://mia-proxmox-docker:5005/api/containers`, the port bnu's
   netoverview-agent uses on LXC 101. That agent is **not deployed here**, so
   `make fleet` prints "feed unreachable" for `mia_docker` and does not check
   drift. Until it is deployed, check drift by hand:
@@ -109,10 +122,6 @@ the WAHA sessions) are listed in [`senior/README.md`](senior/README.md#backups).
 1. UCG fixed-IP reservation for `.23` (above).
 2. Backups (pg_dump → mia-nas, WAHA sessions tarball, optionally a vzdump
    job for LXC 102).
-3. A container feed: netoverview-agent on `:5005`. To also give the bnu
-   dashboard live rows and a real LED for `senior-waha`, choose one:
-   - advertise `192.168.2.0/24` on the tailnet as a subnet route, with
-     accept-routes on bnu-raspberrypi (the fleet IP plan already keeps every
-     site's /24 distinct for this);
-   - or add `systemd-socket-proxyd` forwards on mia-proxmox's tailnet
-     address (the pattern already in `../../mia-proxmox/systemd/`).
+3. A container feed: netoverview-agent on `:5005` — the bnu dashboard
+   reaches it over the tailnet now (`containers_api` already points at
+   `mia-proxmox-docker:5005`).
