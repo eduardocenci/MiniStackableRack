@@ -45,3 +45,16 @@ A host whose resolver does not know tailnet names (the docker LXCs join with
 Registries: `scripts/proxmox/docker/{mia,bnu}-docker/registry/`. Builder:
 `scripts/proxmox/runner/mia-runner/`. Runbook: globalnet
 `docs/runbooks/image-registry.md`.
+
+## Verified on 2026-12-05
+
+- Both registries hold the **same digest** for a commit (the build stamps the
+  commit's timestamp and attaches no attestation), so "newer" means a newer
+  commit on `main`, whichever registry answers.
+- Failover: with the mia registry stopped, a merge still built and reached
+  every host through bnu (`registry unreachable` once in the log, then
+  `updated … from bnu-proxmox-docker`); when mia came back holding the older
+  image, no host downgraded. A registry that missed a push catches up on the
+  next push (or `gh run rerun <id>`, 1–2 s per registry from cache).
+- Registry garbage collection (`--delete-untagged`) after several pushes kept
+  all three platforms pullable; each registry volume was 508 MB.
