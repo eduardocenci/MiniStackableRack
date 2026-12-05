@@ -15,7 +15,7 @@ Rules and their consumers:
 | Rule | Matches (obra group) | Consumer |
 |---|---|---|
 | `finance` | Eduardo's "Casa, financeiro" wake word | `notify_url` → `scripts/finance_trigger.py` on bnu-win11 (headless `finance-hangar`) |
-| `caminhao` | every truck alert `canteiro-alertas` posts (`🚚 *… no canteiro* — HH:MM`) | **polled** by mia-desktop: `python -m canteiro.claudinho loop` (home-ara, decision 0016) answers with the Claudinho 🫡 delivery/pickup guess — no `notify_url`, LXC 101 cannot reach the tailnet (since 2026-10-30) |
+| `caminhao` | every truck alert `canteiro-alertas` posts (`🚚 *… no canteiro* — HH:MM`) | **polled** by mia-desktop: `python -m canteiro.claudinho loop` (home-ara, decision 0016) answers with the Claudinho 🫡 delivery/pickup guess — no `notify_url`: the desktop **long-polls** `GET /pending?rule=caminhao&wait=50`, which returns the moment a job is queued (since 2026-12-05; a plain 30 s poll is the fallback) |
 
 Besides the rules, `GET /messages` is read every minute by `canteiro-painel` (bnu-raspberrypi): the 🚚/🚧 truck alerts and Claudinho's 🫡 answers of the day become the HOJE rows of the ENTREGAS card (`scripts/raspberry-pi/bnu-raspberrypi/canteiro-painel/`). It depends on the wording of those messages.
 
@@ -146,7 +146,7 @@ Media knobs (code defaults; the compose sets none): `MEDIA_BACKFILL_DAYS`
 |---|---|
 | `POST /webhook?token=` | WAHA events in (auth via query token) |
 | `GET /health` | liveness + loaded rule names + media counters since start (`saved`, `failed`, `last_error`) |
-| `GET /pending?rule=finance` | queued jobs |
+| `GET /pending?rule=finance[&wait=N]` | queued jobs; with `wait` (seconds, capped at 55) an empty queue holds the request open until a job for that rule is queued or the time runs out (long-poll, 2026-12-05) |
 | `POST /ack/{rule}/{job_id}` | mark job done (moves to processed/) |
 | `GET /messages?chat=<jid>&since=<unix_ts>&limit=` | archived messages |
 | `GET /veredictos?dia=YYYY-MM-DD` | the truck verdicts the group confirmed that day (`{dia, veredictos: [...], atualizado}`; empty list when none) |
