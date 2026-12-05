@@ -16,7 +16,7 @@ what the cameras show, who was there, what came in, what the group said.
                  .claude/skills/diario-de-obra) reads the pack, writes docs/diario/<D>.md + .json
                  in home-ara and Drive Diario/<D>/diario.json
  20:50→ bnu-pi   canteiro-diario publish (every 10 min): render resumo/completo (Chromium),
-                 upload, WhatsApp TEXT (`mensagem_texto`) → obra group (Cenci Céu Azul Casa-Hangar);
+                 upload, WhatsApp TEXT (`mensagem_texto`) → Casa SmokeTests (since 03/12/2026, pedido Eduardo; obra group until then);
                  no BNU print; marker sent.json
  21:00→ mia-pi   canteiro-diario-print: lp resumo.pdf → HP OfficeJet 6970 (MIA); marker printed-<host>.json
  Fridays         diario.json carries a `semana` block (home-ara skill §7): the renderer adds a one-page
