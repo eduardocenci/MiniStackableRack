@@ -102,11 +102,18 @@ resolves only on tailnet nodes that accept tailnet DNS, so inside LXC 101
 IP and add a DHCP reservation — do not "improve" it to a tailnet name.
 
 **Reaching LXC 101's HTTP services off-LAN (finance-hangar wa-sweep off-site).**
-*Since 2026-12-05 LXC 101 is the tailnet node `bnu-proxmox-docker`, so
-`BNU_WAHA_LISTENER_URL=http://bnu-proxmox-docker:8788` and
-`BNU_WAHA_API_URL=http://bnu-proxmox-docker:3000` work directly from any tailnet
-machine, with no forwarder. The forwarder below still works and its consumers
-have not been moved yet.*
+**Since 2026-12-05 the tailnet is the primary route; the forwarder below is the
+fallback (Eduardo).** LXC 101 is the tailnet node `bnu-proxmox-docker`, and the
+root `.env` now says `BNU_WAHA_LISTENER_URL=http://bnu-proxmox-docker:8788` and
+`BNU_WAHA_API_URL=http://bnu-proxmox-docker:3000`. home-ara
+`finance/bnu_transport.py` picks the route for the /atualiza pre-flight, the
+Claudinho runner and `pedidos-mensais`, first that answers `/health`:
+**1.** the `.env`/env URLs → **2.** `bnu-proxmox-docker` → **3.** LAN
+`10.1.1.126` → **4.** the forwarder on `127.0.0.1:18788`/`:13000`, started
+detached when nothing else answers. It exports the winner, and a loop starts
+from the top on every pass, so it goes back to the tailnet by itself. From a
+shell: `python -m finance.bnu_transport` (home-ara root) prints the route and
+the `export` line. The rest of this section is the fallback, unchanged:
 `devtool.py lan` is one-shot; a client that makes MANY HTTP calls
 (`finance.listener_client` pulling a WhatsApp archive + media) needs a real
 port-forward through `bnu-proxmox`. Plain `ssh -L` may fail (key auth — see
@@ -138,13 +145,14 @@ falls back to `PROXMOX_PW` automatically; plain `ssh` in Git Bash is unaffected.
 
 **A standing consumer on mia-desktop (2026-10-30): the Claudinho runner**
 (`python -m canteiro.claudinho loop`, home-ara decision 0016, started at logon)
-polls the listener's `GET /pending?rule=caminhao` every 30 s through this same
-forwarder and starts it itself (`gitignore/claudinho/forwarder.log`) when
-neither the `.env` URL nor `127.0.0.1:18788` answers. That is the pattern for any
+polls the listener's `GET /pending?rule=caminhao` every 30 s — over the tailnet
+since 2026-12-05, through `finance.bnu_transport` (above); it falls back to this
+same forwarder and starts it itself (`gitignore/claudinho/forwarder.log`) only
+when neither the tailnet nor the LAN answers. That is the pattern for any
 listener rule whose consumer is off the bnu LAN: **poll, don't `notify_url`** —
 LXC 101 could not reach mia-desktop (until 2026-12-05 it was not a tailnet node;
 now it can reach mia-desktop's `100.x` address, but not its name). Its answers go out
-through `127.0.0.1:13000` (WAHA `sendText` with `reply_to` = the listener's
+through the same route's WAHA URL (`bnu-proxmox-docker:3000`; `127.0.0.1:13000` on the fallback) (WAHA `sendText` with `reply_to` = the listener's
 message id `true_<chat>_<key-id>`, verified 2026-10-30 in Casa SmokeTests).
 It runs as the Windows scheduled task **`Claudinho`** (at logon, registered
 2026-11-01 with Eduardo's OK): `pythonw.exe C:\Users\eduar\wt\claudinho-loop.pyw`,
