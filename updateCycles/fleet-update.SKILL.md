@@ -46,7 +46,7 @@ backup ("system is not running - freeze"); if it happens: `ha backups thaw`, ret
 before each LXC app. All rollback points live on local-lvm.
 
 **Helper scripts** (recreate in scratchpad if lost; wave 2 rebuilt them as `w2lib.py` (devtool wrappers),
-`gate.py`, `haos.py`, `addon.py`, `hacs.py`, `pi_upgrade.py`, `dash.py` (state → both HTMLs, file-locked)): `pi_upgrade.py` (detached w1apt
+`gate.py <site> <step> <name>`, `haos.py`, `addon.py`, `hacs.py`, `pi_upgrade.py`, `dash.py` (state → both HTMLs, file-locked); wave 2b added `core.py` (Core fire-and-poll + entry diff), `pi_pkgs.py` (named packages only, no reboot), `host_upgrade.py`, `plex.py`, `waha.py` (snapshot + pull + session + SmokeTests ×2), `mk_accept.py` (Marketplace warning)): `pi_upgrade.py` (detached w1apt
 unit → reboot → verify, 3 tries), `host_upgrade.py` (same for Proxmox + guests/HA verify),
 `stream_tail.py` (journal `-o short-unix` or `--file` monitor-tail → step feed → patch → publish),
 `w1frig.sh` pattern for in-LXC app tarball swaps with `.bak` retention.
@@ -87,6 +87,27 @@ unit → reboot → verify, 3 tries), `host_upgrade.py` (same for Proxmox + gues
   publish artifacts from a copied snapshot (the live HTML changes mid-attach); `devtool.py test all` aborts on
   the first unreachable host — test sites one by one; `MSYS_NO_PATHCONV=1` for every `ha <site> GET /api/...`.
 - Sanitize U+FFFD (`�`) out of anything flowing into artifact HTML — the deploy 400s on it.
+- **Wave 2b (2026-12-05) lessons:**
+  - **The backup-gate name is an argument, never a constant**: `gate.py` with a hardcoded `pre-w2` found the
+    previous night's backups and "attached" — no new rollback point. Pass the wave's name (`pre-w2b`) and
+    check the slug is NEW before any update fires.
+  - **Never route a FIRE command through the retry wrapper**: `ha core update` hit the 2-min SSH timeout, the
+    wrapper retried, and the retry answered "Another job is running for job group home_assistant_core" —
+    the first call had already started it. Harmless, but a retried non-idempotent op can double-fire;
+    fire once, then poll.
+  - **HA 2026.11 replaced HACS with the built-in `marketplace` integration**, and `update.install` on a
+    Marketplace item refuses ("Open the Marketplace and read the warning first…") until the CALLING USER
+    accepts a first-run warning. It is a consent click — Eduardo's to give. With his ok, the frontend's own
+    call does it: websocket `{"type": "marketplace/warning/accept"}` with the site's API token (per user;
+    `scratchpad/w2/mk_accept.py`). Accepted for Eduardo's user on mia + bnu 2026-12-05; bg not needed yet.
+  - **Version probes: anchor the regex to the element** — Plex `/identity` matched the `<?xml version="1.0"?>`
+    header and read "1.0" before and after.
+  - **Host DNS after an IP-plan change**: tailscaled forwards non-tailnet lookups to
+    `/etc/resolv.pre-tailscale-backup.conf`; mia's still held the pre-cutover router (192.168.0.1) and its apt
+    had been dead for 3 months. Plan-time check on every host: `getent hosts deb.debian.org`.
+  - **Two parallel chains, bnu still last at the HA layer**: bg+mia Core in parallel, Pis in parallel with
+    everything, bnu Core only after bg+mia were verified, the bnu host strictly last (after WAHA's smoke test,
+    which needs bg HA up too). 22 steps in 32.6 min.
 - Known blocker: **Frigate bare-metal (LXC 105) is stuck on 0.17.1.** 0.17.2 crashed there in wave 1
   (asyncio.SubprocessError, missing build-generated `frigate/version.py`); the official 0.18 image itself runs
   Python 3.11 on debian:12, so the gap is the unsupported bare-metal build, not Python. Dockerize Frigate
@@ -107,6 +128,8 @@ guests running, HA API answering.
   bnu still strictly last.
 - Pre-stage mia's slow downloads during earlier sites' windows.
 - Wave-1 sequential total 4h00m → projected **~1h45m**.
+- Wave 2b (Core + hosts + WAHA/Plex + Pis, 22 steps): **32.6 min** — bg and mia chains in parallel, every Pi
+  at t0, bnu Core after bg+mia verified, bnu host last.
 - Wave 2 (no Core, no hosts) applied all of the above: **1h15m** vs 2h47m sequential. The long pole was the
   bnu Pi apt (333 pkgs, 57 min) — fire the biggest Pi FIRST, even before the backup gates.
 
