@@ -91,12 +91,19 @@ Dia/Semana/Mês de Trabalho tremiam de brilho entre dias. Pedido Eduardo
 09–11/09/2026: fixar a **luz** em vez da hora.
 
 - No fim de `sunset`, `luminancia` mede a luminância média Rec.601 (quadro
-  inteiro menos 100 px de borda) da **posicao1** de cada janela do pôr do
-  sol e escolhe a de L mais perto de **125**; copia a foto dessa janela das
+  inteiro menos 100 px de borda) da **posicao1** de cada janela candidata
+  do pôr do sol — **T−20, T−10 e T** — e escolhe a de L mais perto de
+  **125**; copia a foto dessa janela das
   três lentes (`lentefixa` + `posicao1` + `lentefixa2`) para `<pos>/Luminancia125/`, mesmo
   nome de arquivo, ainda no outbox — o upload das 20:00 leva junto. As
   janelas originais ficam intactas. (Até 13/11/2026 copiava também
   posicao2/posicao3.)
+- **Só até o pôr do sol** (pedido Eduardo 04/12/2026): T+10 e T+20 saíram
+  das candidatas (`LUM_WINDOWS`). Continuam fotografadas e vão ao Drive nas
+  pastas próprias; só não entram mais nas grades. Até ali, 27 dos 83 dias da
+  `Luminancia125` (26/08–04/12) tinham caído em T+10 (21) ou T+20 (6). Em
+  produção desde 04/12/2026 ~21:50 BRT (backup:
+  `~/canteiro-timelapse/timelapse-capture.bak-20261204`).
 - **Quadro inteiro** (decisão Eduardo 11/09/2026). Consequência conhecida:
   a média depende da própria obra (materiais claros/escuros em cena), então
   a janela escolhida caminha com o canteiro — no fim de agosto, com a cena
@@ -109,8 +116,12 @@ Dia/Semana/Mês de Trabalho tremiam de brilho entre dias. Pedido Eduardo
 - Retroativo: `timelapse-capture luminancia --backfill AAAA-MM-DD AAAA-MM-DD`
   (roda no container; baixa as posicao1 para medir e copia server-side no
   Drive; idempotente — pula dias já presentes em `posicao1/Luminancia125`).
+  Com `--refazer` reavalia também esses dias e, quando a escolha muda (dia
+  que tinha caído em T+10/T+20), apaga a foto antiga do dia em
+  `<pos>/Luminancia125/` e copia a nova; o original segue na pasta da janela.
 - Consumidor: `canteiro-sunset-compare` (bnu) lê `<pos>/Luminancia125/` e,
-  se um dia não tiver a pasta, cai para `por-do-sol` avisando no SmokeTests.
+  se um dia não tiver a pasta, cai para T, T−10, T−20 (nunca depois do pôr
+  do sol, desde 04/12/2026) avisando no SmokeTests.
 - Manual: `docker exec canteiro-timelapse timelapse-capture luminancia
   [--day YYYY-MM-DD] [--root DIR]`.
 
