@@ -38,6 +38,11 @@ directory.
 Tailscale is the primary network. Tailnet nodes are named exactly
 `<region>-<component>`, and this machine is itself a node, so **those devices are
 reachable by bare name** (MagicDNS) with no VPN or port forwarding.
+A site's Docker LXC on the Proxmox mini PC joins as **`<region>-proxmox-docker`**
+(Eduardo, 2026-12-05 — the name says it is inside Proxmox, not the Pi): so far
+`bg-proxmox-docker` (bg LXC 104); bnu LXC 101 and mia LXC 102 are still LAN-only
+and take `bnu-proxmox-docker` / `mia-proxmox-docker` when they join. These join
+with `--accept-dns=false`, so tailnet names do **not** resolve inside them.
 
 - Rack sites: **bnu, mia, bg, fln** (four — docs listing only three are stale).
   Home builds use the same naming (`ara-raspberrypi`) but are not rack sites.
@@ -1317,7 +1322,7 @@ automation runs as the signal to fall back to the LAN push above.
 
 ## 4. Guests: VMs, LXCs and containers
 
-Guests other than the Win11 VMs (and `bnu-frigate`) have **no tailnet name of
+Guests other than the Win11 VMs (and `bnu-frigate`, `bg-proxmox-docker`) have **no tailnet name of
 
 **Host DNS trap (found 2026-12-05, mia):** tailscaled forwards every non-tailnet lookup to `/etc/resolv.pre-tailscale-backup.conf`. mia-proxmox's still pointed at `192.168.0.1` (the router before the 2026-09-04 IP-plan cutover; now `192.168.2.1`), so all public DNS failed and apt had been stale since 2026-09-03. Fixed: backup conf → `192.168.2.1` (old copy `/root/…bak-w2b`) + `systemctl restart tailscaled` (detached). After any router/IP change, check `getent hosts deb.debian.org` on the host.
 
@@ -1350,7 +1355,7 @@ python scripts/devtool.py guest bnu 103 "Get-Process"    # VM   -> QEMU guest ag
 - Docker containers live inside LXC 101 on bnu (`waha`, `waha-listener`,
   `condfy-bridge`, `netoverview-agent`), inside LXC 102 on mia (the `senior-*` stack,
   since 2026-10-29: `devtool.py guest mia 102 "docker ps"`), inside LXC 104 on bg
-  (`bg-docker`, empty since 2026-12-05: `devtool.py guest bg 104 "docker ps"`)
+  (`bg-proxmox-docker`, empty since 2026-12-05: `devtool.py run bg-proxmox-docker "docker ps"`)
   and on each Raspberry Pi.
 
 Current guest inventory (2026-07-30; mia 102 added 2026-10-29, bg 104 added 2026-12-05):
@@ -1359,7 +1364,7 @@ Current guest inventory (2026-07-30; mia 102 added 2026-10-29, bg 104 added 2026
 |---|---|---|
 | bnu | 100 homeassistant, 102 ubuntu (stopped), 103 Win11 | 101 docker, 104 watchyourlan (stopped), 105 frigate, 106 ollama (stopped) |
 | mia | 100 mia-homeassistant, 101 Win11 | 102 mia-docker (added 2026-10-29) |
-| bg | 100 haos, 101 ubuntu, 103 Win11 | 102 plex, 104 bg-docker (added 2026-12-05; Docker host, no containers yet — `scripts/proxmox/docker/bg-docker/`) |
+| bg | 100 haos, 101 ubuntu, 103 Win11 | 102 plex, 104 bg-proxmox-docker (added 2026-12-05; Docker host on the tailnet, no containers yet — `scripts/proxmox/docker/bg-docker/`) |
 | fln | 100 haos, 103 Win11 | — |
 
 ## 5. Credentials

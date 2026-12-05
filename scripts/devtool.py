@@ -21,8 +21,8 @@ Usage (run from anywhere):
 
   <region> = bnu | mia | bg | fln
   <device> = <region>-<component>, component =
-             proxmox | homeassistant | raspberrypi | glkvm | win11 | nas
-             (e.g. bnu-proxmox, mia-raspberrypi, bg-win11, mia-nas)
+             proxmox | homeassistant | raspberrypi | glkvm | win11 | nas | proxmox-docker
+             (e.g. bnu-proxmox, mia-raspberrypi, bg-win11, mia-nas, bg-proxmox-docker)
 
 Examples:
   python scripts/devtool.py test all
@@ -90,12 +90,15 @@ COMPONENTS = {
     "homeassistant": ("HA_SSH_LOGIN", "HA_SSH_PW"),
     "win11": (None, None),          # key auth only; user below
     "nas": ("MIA_NAS_SSH_LOGIN", "MIA_NAS_SSH_PW"),
+    # Docker LXC on the site's Proxmox, joined to the tailnet as <region>-proxmox-docker
+    # (key auth as root). Add a region to ONLY_AT as each LXC joins the tailnet.
+    "proxmox-docker": (None, None),
 }
 # Components whose tailnet hostname is not "<region>-<component>".
 HOSTNAME_OVERRIDES = {"nas": "{region}-nas-ds918plus"}
 # Components that exist only at some sites.
-ONLY_AT = {"nas": ["mia"]}
-STATIC_USER = {"win11": "eduardocenci"}
+ONLY_AT = {"nas": ["mia"], "proxmox-docker": ["bg"]}
+STATIC_USER = {"win11": "eduardocenci", "proxmox-docker": "root"}
 NO_SFTP = {"homeassistant", "win11"}
 SSH_TIMEOUT = 12
 
