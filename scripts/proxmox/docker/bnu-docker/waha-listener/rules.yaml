@@ -30,8 +30,9 @@ rules:
   # posts in the obra group ("🚚 *Caminhão munck no canteiro* — 13:25") queues
   # a job; mia-desktop pulls the queue (`python -m canteiro.claudinho loop`,
   # home-ara) through the bnu LAN forwarder, works out the delivery/pickup in
-  # a headless Claude run and answers. No notify_url: LXC 101 is not on the
-  # tailnet and cannot reach mia-desktop — the desktop polls.
+  # a headless Claude run and answers. No notify_url: the desktop long-polls
+  # GET /pending?rule=caminhao&wait=50 (2026-12-05), which returns as soon as a
+  # job is queued; a plain 30 s poll is its fallback.
   - name: caminhao
     chat: "120363402090094156@g.us"
     from_me: true

@@ -45,7 +45,11 @@ Data layout (volume):
   /data/media/_meta/<msg_id>.json     sidecar: served filename, mimetype,
                                       size, sha256, source, saved_utc
   /data/media/_failed/<msg_id>.json   not archived yet: passes, last error
-  /data/pending/<rule>/<job>.json     queued jobs (wake-word matches)
+  /data/pending/<rule>/<job>.json     queued jobs (wake-word matches); GET
+                                      /pending?wait=N holds up to N s (max 55)
+                                      until a job is queued — a long-poll, so an
+                                      off-LAN consumer (Claudinho) gets it at once
+                                      without an inbound port (2026-12-05)
   /data/processed/<rule>/<job>.json   acked jobs (moved on /ack)
   /data/veredictos/<YYYY-MM-DD>.json  Claudinho's truck verdicts of the day, as
                                       CONFIRMED by the group (PUT /veredictos/{dia},
@@ -479,6 +483,11 @@ def content_disposition(name: str) -> str:
             f'filename="{fallback}"')
 
 
+_job_cond = threading.Condition()   # queue_job -> wakes long-polling GET /pending
+_job_gen = 0                        # bumped per queued job, under _job_cond
+LONGPOLL_MAX_S = 55
+
+
 def notify(rule_name: str, job: dict, notify_url: str) -> None:
     """Fire-and-forget trigger ping, 3 linear-backoff attempts. The pending
     job file stays either way — the scheduled fallback sweeps it."""
@@ -509,6 +518,10 @@ def queue_job(rule: dict, rec: dict, mode: str) -> dict:
     (pending / f"{job['job_id']}.json").write_text(
         json.dumps(job, ensure_ascii=False, indent=1), encoding="utf-8")
     log.info("queued job %s rule=%s mode=%s", job["job_id"], rule["name"], mode)
+    global _job_gen
+    with _job_cond:
+        _job_gen += 1
+        _job_cond.notify_all()
     if rule.get("notify_url"):
         threading.Thread(target=notify, args=(rule["name"], job, rule["notify_url"]),
                          daemon=True).start()
@@ -592,12 +605,28 @@ def health():
             "media": media_stats}
 
 
-@app.get("/pending", dependencies=[Depends(require_token)])
-def pending(rule: str = Query(default="")):
-    base = DATA_DIR / "pending"
+def _pending_jobs(rule: str) -> list[dict]:
     jobs = []
-    for f in sorted(base.glob(f"{rule or '*'}/*.json")):
+    for f in sorted((DATA_DIR / "pending").glob(f"{rule or '*'}/*.json")):
         jobs.append(json.loads(f.read_text(encoding="utf-8")))
+    return jobs
+
+
+@app.get("/pending", dependencies=[Depends(require_token)])
+def pending(rule: str = Query(default=""), wait: float = Query(default=0, ge=0)):
+    """Queued jobs of a rule. With ``wait`` > 0 and nothing queued, hold the
+    request (long-poll, up to LONGPOLL_MAX_S) until a job is queued. Runs in
+    the threadpool (sync def), so a held request blocks no other endpoint."""
+    with _job_cond:
+        seen = _job_gen          # taken before listing: a job queued in between is not missed
+    jobs = _pending_jobs(rule)
+    deadline = time.monotonic() + min(wait, LONGPOLL_MAX_S)
+    while not jobs and time.monotonic() < deadline:
+        with _job_cond:
+            if _job_gen == seen:
+                _job_cond.wait(timeout=max(0.0, deadline - time.monotonic()))
+            seen = _job_gen
+        jobs = _pending_jobs(rule)
     return {"jobs": jobs}
 
 
