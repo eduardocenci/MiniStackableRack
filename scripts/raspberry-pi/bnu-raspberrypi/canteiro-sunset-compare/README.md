@@ -63,7 +63,9 @@ Pedido Eduardo 27/08/2026. Roda em bnu (e não no ara Pi) porque o WAHA
   `_linha de cima: 26/10 — 27/10 sem fotos no Drive_`, as etiquetas DD/MM
   seguem o dia usado, e o SmokeTests recebe um ℹ️. Sem `Luminancia125`
   num dia (seleção não rodou), cada célula tenta as janelas do pôr do sol
-  na ordem `FALLBACK_WINS` (T, T−10, T+10, T−20, T+20) — antes só `por-do-sol`.
+  na ordem `FALLBACK_WINS` (T, T−10, T−20) — antes só `por-do-sol`; T+10 e
+  T+20 saíram das alternativas em 04/12/2026 (pedido Eduardo), como na
+  escolha da `Luminancia125` no ara.
   Só "fotos de hoje faltando" continua a derrubar o produto (⚠️ no chat).
 - `--test … --as-of AAAA-MM-DD` finge que "hoje" é outro dia (só com
   `--test`): serve para refazer uma grade perdida — a cópia no Drive
