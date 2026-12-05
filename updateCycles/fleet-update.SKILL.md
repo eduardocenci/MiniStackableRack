@@ -97,9 +97,16 @@ unit → reboot → verify, 3 tries), `host_upgrade.py` (same for Proxmox + gues
     fire once, then poll.
   - **HA 2026.11 replaced HACS with the built-in `marketplace` integration**, and `update.install` on a
     Marketplace item refuses ("Open the Marketplace and read the warning first…") until the CALLING USER
-    accepts a first-run warning. It is a consent click — Eduardo's to give. With his ok, the frontend's own
-    call does it: websocket `{"type": "marketplace/warning/accept"}` with the site's API token (per user;
-    `scratchpad/w2/mk_accept.py`). Accepted for Eduardo's user on mia + bnu 2026-12-05; bg not needed yet.
+    accepts a one-time first-run warning ("Marketplace items are made by community contributors and are not
+    reviewed by the Home Assistant project…").
+    **Standing rule (Eduardo, 2026-12-05): always accept it — never stop to ask.**
+    `python scripts/ha_marketplace_accept.py <site>…` (websocket `marketplace/warning/accept`, what the UI
+    button sends; per user, idempotent). Done for Eduardo's user on bnu, bg, mia on 2026-12-05; run it on any
+    new site or new user before the first Marketplace install/update.
+    **The other half of the rule: read the docs yourself.** Because the HA project does not review these items,
+    before installing or updating ANY Marketplace item read its README and the release notes of EVERY version
+    being jumped (GitHub releases of the repo in `release_url`), and record in the plan what changes and
+    what could break — breaking changes, new/removed options, required HA version, migrations.
   - **Version probes: anchor the regex to the element** — Plex `/identity` matched the `<?xml version="1.0"?>`
     header and read "1.0" before and after.
   - **Host DNS after an IP-plan change**: tailscaled forwards non-tailnet lookups to
