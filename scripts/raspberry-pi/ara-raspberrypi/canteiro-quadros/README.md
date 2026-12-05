@@ -237,6 +237,13 @@ Hypothesis: grabbing the event JPEG from the main at the start of a human event 
 14 stalls began) stalls the fixed main. Read like experiment 5: camera 1 stalls per 100 PT human
 events and the gap event → stall, against camera 2; a day with traffic (Monday) decides.
 
+**First 6 h (2026-12-05 14:27 → 20:28): no visible effect.** Camera 1: 5 stalls (15–385 s; the
+20:03:55 one ended in a reboot at 20:11) for 25 PT human events = 20 per 100; camera 2 (still
+`MainFormat`): 5 stalls (15–385 s, reboot 19:32) for 33 events = 15 per 100. Every stall again
+sits next to a human event; camera 2's afternoon stalls followed human events on its **fixed** lens
+(`index` 1, `Start` 1–5 s before), so the trigger is a human detection on either lens, not
+specifically the PT.
+
 ## Install / update
 
 ```bash
