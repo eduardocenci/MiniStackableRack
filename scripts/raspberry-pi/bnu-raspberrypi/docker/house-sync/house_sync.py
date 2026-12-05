@@ -66,6 +66,9 @@ def cfg():
         "interval": max(5, int(os.environ.get("HOUSE_SYNC_INTERVAL_S", "30"))),
         "keep": max(2, int(os.environ.get("HOUSE_SYNC_KEEP", "3"))),
         "port": int(os.environ.get("HOUSE_SYNC_PORT", "8798")),
+        # state of the automatic /atualiza rounds (home-ara decision 0023): the
+        # waha-listener's GET /rodada, copied into status.json as `rodada`
+        "rodada_url": os.environ.get("HOUSE_SYNC_RODADA_URL", "").strip(),
     }
 
 
@@ -158,6 +161,22 @@ class Sync:
         self.release_etag = None
         self.assets = {}
         self.status = {"ok": False, "error": "starting", "checked_epoch": 0, "checked_utc": ""}
+        self.rodada = None
+
+    def fetch_rodada(self):
+        """The watcher's round state from the listener — best-effort, never an
+        error of the sync: an unreachable listener keeps the last copy (its own
+        `recebido_epoch` tells the page how old it is)."""
+        url = self.c.get("rodada_url")
+        if not url:
+            return
+        try:
+            with urllib.request.urlopen(url, timeout=5) as r:
+                doc = json.loads(r.read(64 * 1024))
+            if isinstance(doc, dict) and doc.get("estado"):
+                self.rodada = doc
+        except Exception:  # noqa: BLE001 — listener down, bad JSON: keep what we have
+            pass
 
     def _assets(self):
         """name -> asset API url of the rolling release (ETag'd: an unchanged
@@ -239,6 +258,7 @@ class Sync:
             "pending": current.get("pending"), "built_utc": current.get("built_utc"),
             "synced_utc": current.get("synced_utc"),
             "repo": self.c["repo"], "tag": self.c["tag"], "interval_s": self.c["interval"],
+            "rodada": self.rodada,
         }
         try:
             self.base.mkdir(parents=True, exist_ok=True)
@@ -251,6 +271,7 @@ class Sync:
                   f"built {current.get('built_utc')})", flush=True)
 
     def round(self):
+        self.fetch_rodada()
         try:
             swapped = self.check()
             self.heartbeat(swapped=swapped)

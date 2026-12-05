@@ -485,6 +485,8 @@ def content_disposition(name: str) -> str:
 
 _job_cond = threading.Condition()   # queue_job -> wakes long-polling GET /pending
 _job_gen = 0                        # bumped per queued job, under _job_cond
+_msg_cond = threading.Condition()   # webhook -> wakes long-polling GET /messages
+_msg_gen = 0                        # bumped per archived message, under _msg_cond
 LONGPOLL_MAX_S = 55
 
 
@@ -572,6 +574,10 @@ async def webhook(request: Request, token: str = Query(default="")):
         "media_name": media.get("filename") or "",
     }
     append_message(rec)
+    global _msg_gen
+    with _msg_cond:
+        _msg_gen += 1
+        _msg_cond.notify_all()
     if rec["has_media"]:
         # own pool, not BackgroundTasks: the retry schedule sleeps for minutes
         # and must not hold the threadpool the sync endpoints run on
@@ -641,11 +647,10 @@ def ack(rule: str, job_id: str):
     return {"ok": True}
 
 
-@app.get("/messages", dependencies=[Depends(require_token)])
-def messages(chat: str, since: float = 0.0, limit: int = 200):
+def _messages_since(chat: str, since: float) -> list[dict]:
     path = DATA_DIR / "chats" / safe_jid(chat) / "messages.jsonl"
     if not path.exists():
-        return {"messages": []}
+        return []
     out = []
     with path.open(encoding="utf-8") as fh:
         for line in fh:
@@ -655,6 +660,26 @@ def messages(chat: str, since: float = 0.0, limit: int = 200):
                 continue
             if rec.get("ts", 0) > since:
                 out.append(rec)
+    return out
+
+
+@app.get("/messages", dependencies=[Depends(require_token)])
+def messages(chat: str, since: float = 0.0, limit: int = 200,
+             wait: float = Query(default=0, ge=0)):
+    """Archived messages of a chat newer than ``since``. With ``wait`` > 0 and
+    nothing newer, hold the request (long-poll, up to LONGPOLL_MAX_S) until a
+    message is archived — how the /atualiza watcher (home-ara decision 0023)
+    learns of group traffic without polling. Sync def: runs in the threadpool."""
+    with _msg_cond:
+        seen = _msg_gen
+    out = _messages_since(chat, since)
+    deadline = time.monotonic() + min(wait, LONGPOLL_MAX_S)
+    while not out and time.monotonic() < deadline:
+        with _msg_cond:
+            if _msg_gen == seen:
+                _msg_cond.wait(timeout=max(0.0, deadline - time.monotonic()))
+            seen = _msg_gen
+        out = _messages_since(chat, since)
     return {"messages": out[-limit:]}
 
 
@@ -751,6 +776,42 @@ async def veredictos_put(dia: str, request: Request):
     tmp.replace(path)
     log.info("veredictos %s: %d", dia, len(items))
     return {"ok": True, "dia": dia, "n": len(items)}
+
+
+# ----------------------------------------------------------------- rodada ----
+# home-ara decision 0023 (05/12/2026): the /atualiza watcher on mia-desktop
+# publishes here the state of the automatic rounds — idle, waiting for quiet,
+# round running since HH:MM, last round and what it changed — and house-sync on
+# the cockpit host copies it next to house.db, so /house/ara can show
+# "aguardando · rodada em andamento". Plumbing only: the listener stores what it
+# is given. The document carries counts, times and states — never message or
+# e-mail content — which is why the GET needs no token (like /health).
+RODADA_PATH = DATA_DIR / "rodada.json"
+RODADA_MAX_BYTES = 16 * 1024
+
+
+@app.get("/rodada")
+def rodada_get():
+    doc = _read_json(RODADA_PATH)
+    return doc or {"estado": None, "recebido": None}
+
+
+@app.put("/rodada", dependencies=[Depends(require_token)])
+async def rodada_put(request: Request):
+    raw = await request.body()
+    if len(raw) > RODADA_MAX_BYTES:
+        raise HTTPException(413, "too large")
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "body must be JSON")
+    if not isinstance(body, dict) or not isinstance(body.get("estado"), str):
+        raise HTTPException(400, "body must be {estado: str, ...}")
+    doc = {**body, "recebido": _utc(), "recebido_epoch": time.time()}
+    tmp = RODADA_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(RODADA_PATH)
+    return {"ok": True}
 
 
 @app.exception_handler(Exception)

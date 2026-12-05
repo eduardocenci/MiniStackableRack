@@ -29,6 +29,9 @@ services:
       HOUSE_SYNC_INTERVAL_S: "30"
       HOUSE_SYNC_KEEP: "3"
       HOUSE_SYNC_PORT: "8798"
+      # state of the automatic /atualiza rounds (home-ara decision 0023): the
+      # waha-listener on the bnu docker LXC, LAN address; tokenless GET
+      HOUSE_SYNC_RODADA_URL: "http://10.1.1.126:8788/rodada"
     volumes:
       - ./house_sync.py:/app/house_sync.py:ro
       - globalnet-data:/data
