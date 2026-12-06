@@ -270,6 +270,17 @@ camera's own human detection is the trigger; then turning detection back on with
 still off separates "detection" from "snapshot". If camera 1 keeps stalling with no detection,
 the hypothesis is wrong and what is left is firmware/hardware of the camera.
 
+**First 16.5 h (read 2026-12-06 13:04 BRT, im9-sonda):** camera 1 emitted **0 events** and still
+stalled **3 times, all by day**: 08:06 (380 s → reboot), 09:16 (380 s → reboot), 11:15 (135 s),
+every one with 0 frames on a fresh RTSP session — the camera itself had no fixed-main video, and
+no event of any kind preceded it. Night clean, apart from a reboot with no stall at 05/12 22:33
+(RPC2 timed out, session invalid). Camera 2 (control) in the same window: 158 human events, **20
+stalls** (16 by day, 07:00–13:04), no reboot. So detection is **not required** for the hang —
+the "event pipeline" hypothesis as the only trigger is refuted. But the ratio flipped: camera 1,
+which stalled ~3× more than camera 2 before, now stalls ~5× less by day. Reading: detection (or
+whatever runs with it) raises the rate, on top of a residual hang that is the camera's own —
+firmware/hardware. Keep running through Monday (street traffic) before deciding.
+
 ## Install / update
 
 ```bash
