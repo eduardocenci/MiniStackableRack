@@ -29,6 +29,14 @@ Container `canteiro-painel` on bnu-raspberrypi — image `canteiro-jobs:local`, 
 HTTP `:8557`: `/painel.png` and `/painel.json` only for `PAINEL_ALLOW`
 (`127.0.0.1,10.1.1.160`); `/health` for anyone (no names — it feeds the globalnet LED).
 
+**Consumer — the ARA cockpit's Hoje page (página Hoje do cockpit, 05/12/2026).** globalnet
+(`/api/house/ara/vivo`, same Pi) reads `/painel.json` and `/veic.json` every 20 s at most and
+hands the page the live channels — câmeras (caminhões e veículos do dia), rede · portão · energia
+(quem está no Wi-Fi, passagens de TAG, nobreak, internet) and banco · planilha (títulos em aberto,
+vencimentos). For those two paths only, callers in `VEIC_COCKPIT_ALLOW` (default `172.16.0.0/12`,
+the globalnet container's docker bridge) are accepted besides `PAINEL_ALLOW`. Read-only; the
+cockpit is tailnet-only. Code: home-ara `cockpit/src/shell/` + globalnet `app.py::_house_vivo`.
+
 ### Últimas detecções — the thumbnails over the `/live` video (pedido Eduardo 23/11/2026)
 
 Same port, same `PAINEL_ALLOW`. A thread of its own asks the bnu Frigate (`FRIGATE_URL`, already

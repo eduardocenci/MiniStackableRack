@@ -20,7 +20,8 @@ missing half: a 1920x540 PNG with five blocks, redrawn every minute —
                       status marks when the last Diário is of the same week)
 
 and serves it on HTTP :8557 (/painel.png, /painel.json and /zonas.json - the hover texts of the
-/live page - to PAINEL_ALLOW only; /health to anyone) to
+/live page - to PAINEL_ALLOW only; /painel.json and /veic.json also to the ARA cockpit,
+VEIC_COCKPIT_ALLOW; /health to anyone) to
   - canteiro-mosaico (bnu Frigate LXC 105), which stacks it under the TV output `mosaico-tv`;
   - the /live page (tailscale serve /painel -> 127.0.0.1:8557), which shows it under the video.
 
@@ -66,13 +67,16 @@ PORT = int(E("PAINEL_PORT", "8557"))
 ALLOW = {s.strip() for s in E("PAINEL_ALLOW", "127.0.0.1,10.1.1.160").split(",") if s.strip()}
 # /veiculos/* (the cockpit's Veículos view) also answers these blocks: the globalnet container on this
 # Pi reaches us from its docker bridge (03/12/2026).
+COCKPIT_PATHS = ("/painel.json", "/veic.json")
 VCK_ALLOW = [ipaddress.ip_network(s.strip()) for s in E("VEIC_COCKPIT_ALLOW", "172.16.0.0/12").split(",") if s.strip()]
 
 
 def _permitido(ip: str, path: str) -> bool:
     if ip in ALLOW:
         return True
-    if "/veiculos/" in path:
+    # the ARA cockpit (globalnet, same Pi, docker bridge) reads /veiculos/* and, since 05/12/2026,
+    # the two JSON it lays out on its Hoje page: /painel.json and /veic.json (tailnet-only page)
+    if "/veiculos/" in path or path.endswith(COCKPIT_PATHS):
         try:
             return any(ipaddress.ip_address(ip) in n for n in VCK_ALLOW)
         except ValueError:
