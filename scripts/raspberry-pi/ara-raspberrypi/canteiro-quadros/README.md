@@ -339,3 +339,7 @@ sh instala.sh ara     # or bnu
 `canteiro-quadros@<hop>`, and carries over a hand-started record from `~/canteiro-quadros/dados`.
 
 Tests: `python -m pytest scripts/raspberry-pi/ara-raspberrypi/canteiro-quadros/ -q`.
+
+**Experiment 12, first 2 h (16:03–18:05, Sunday, empty site):** camera 1 one stall
+(16:13:17, 55 s, `sessao_nova` 0 frames, no camera event); camera 2 none (and no events either).
+10 fps + CBR did not remove the hang. `destrava` (im9-sonda) turned on 18:06 for both cameras.

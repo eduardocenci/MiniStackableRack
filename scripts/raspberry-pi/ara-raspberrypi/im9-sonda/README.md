@@ -46,7 +46,9 @@ during a hang of camera 1 brought its fixed main back in the same second (105 s 
 ~6 min watchdog). `destrava` tests whether rewriting the SAME config does it too — if yes, it is
 both a diagnosis (the hang is in the encoder/stream state) and a recovery. It is the only write
 the probe can make, and it is off unless the file exists: `touch /var/lib/im9-sonda/DESTRAVA`
-turns it on, `rm` turns it off, no restart. Eduardo asked to wait 2 h of experiment 12 first.
+turns it on, `rm` turns it off, no restart. Eduardo asked to wait 2 h of experiment 12 first;
+in those 2 h (16:03–18:05) camera 1 still stalled once (16:13:17, 55 s, 0 frames on a fresh
+session), so the flag was created on **2026-12-06 18:06** — on for both cameras.
 
 How to read a stall: `sessao_nova.quadros = 0` → the camera's encoder/buffer of that main is
 stuck (any client gets nothing); `> 0` → only the relay's session is stuck. `estado.rtt_ms`
