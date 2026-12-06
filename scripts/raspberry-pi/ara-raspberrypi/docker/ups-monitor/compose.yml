@@ -35,6 +35,9 @@ services:
       ALERT_AFTER_S: "10"              # shorter transfers to battery are counted, not messaged
       RESTORE_CONFIRM_S: "10"
       LOW_BATTERY_PCT: "20"
+      # When the battery runs out the volta says so. The station powers the Pi, the two
+      # iM9 cameras and the Starlink kit (Eduardo, 26/11/2026).
+      DARK_OFF: "câmeras, Starlink e Pi do canteiro ficaram desligados"
     volumes:
       - /var/lib/ups-monitor:/var/lib/ups-monitor          # ups.db (episodes, outbox, samples)
       - /usr/share/zoneinfo:/usr/share/zoneinfo:ro

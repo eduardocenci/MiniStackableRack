@@ -290,6 +290,9 @@ The bnu rack UPS is an **SMS Premium 1500 VA bivolt** (reports `PRM1500BiBiW`, f
 protocol at 2400 8N1, the same one NUT's `sms_ser` driver speaks. Since 2026-11-11 the
 **`ups-monitor` container owns that port**. It WhatsApps Casa Blumenau on *falta de
 energia* / *bateria < 20 %* / *energia voltou* and feeds the globalnet nobreak card.
+When the battery runs out the whole rack goes dark (Pi, bnu-proxmox, router — seen
+05/12/2026); the *energia voltou* then says when it went off and for how long
+(`dark_from`/`dark_to` on the episode).
 Read the UPS through its API, not the port:
 
 - `curl -s http://bnu-raspberrypi:8795/api/status`: live reading and state
@@ -333,6 +336,21 @@ To read the raw reports (`python3 ecoflow_hid.py --raw` in `~/ups-monitor/`), st
 container first: the HID interface has one owner. Code, reports and deploy:
 `scripts/raspberry-pi/ara-raspberrypi/docker/ups-monitor/README.md`. Runbook: globalnet
 `docs/runbooks/ups-monitor.md`.
+
+### Was a site down? — the other sites saw it (netoverview peer watch, since 2026-12-05)
+
+A site's own Pi cannot log a period when it was off: its netoverview WAN probe
+calls that time *unmonitored*. Every Pi's netoverview also pings the **other
+sites' Pis over the tailnet** every 10 s and keeps the transitions:
+
+- `curl -s http://<site>-raspberrypi:5000/api/peers?hours=24` (ara:
+  `ara-raspberrypi2`) → per peer `state`, `since`, `rtt_ms`, `outages[]`,
+  `down_s`, `unmonitored_s`, plus `wan_is_up` of the watcher itself.
+- A site that **every** watcher lost at the same time was dark (power, internet
+  or Pi); one watcher that lost everyone had its own problem. Ask at least two
+  watchers outside the site in question (for bnu: mia and bg).
+- globalnet does that cross-check for the dashboard and the back-online message
+  (`/api/site-dark`).
 
 ### ARA (home build — dashboard site `home: true`, still not in devtool.py)
 
