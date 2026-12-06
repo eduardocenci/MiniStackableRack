@@ -13,8 +13,8 @@ Per camera, ONE RPC2 login kept alive (global.keepAlive), and:
                 main, video only, 8 s — frames received tell "camera encoder dead" (0) from
                 "only the relay session is stuck" (> 0)
 
-  * destrava  — ONLY when the file <saida>/DESTRAVA exists: once per stall, DESTRAVA_APOS_S into it,
-                the camera's own Encode table is read and written back UNCHANGED (configManager
+  * destrava  — ONLY when the file <saida>/DESTRAVA exists: at DESTRAVA_EM_S into a stall (as soon
+                as it is declared, and once more at 60 s if it is still on), the camera's own Encode table is read and written back UNCHANGED (configManager
                 setConfig on the live session, no extra login), to test whether rewriting the encode
                 config un-sticks the hung fixed main (2026-12-06: a real change did, 16:02:58).
                 At most DESTRAVA_MAX_H per hour per camera.
@@ -35,11 +35,11 @@ CAMS = [  # name, ip, relay path of the fixed-lens main
     ("cam1", "192.168.1.56", "canteiro-alt"),
     ("cam2", "192.168.1.106", "canteiro2-alt"),
 ]
-ESTADO_S, ARQ_S, BYTES_S = 30, 300, 5
+ESTADO_S, ARQ_S, BYTES_S = 30, 300, 1   # relay polled every second (was 5 s until 2026-12-06 20:45)
 PARADA_KBPS = 6.0          # below this the path carries audio only (AAC 16 kHz ≈ 3 KB/s)
-PARADA_MIN_S = 10          # sustained this long = stall start
+PARADA_MIN_S = 5           # sustained this long = stall start (10 s until 2026-12-06 20:45)
 SESSAO_APOS_S, SESSAO_MAX_H = 20, 6
-DESTRAVA_APOS_S, DESTRAVA_MAX_H = 60, 4   # after the fresh-session probe (20 s + up to 30 s)
+DESTRAVA_EM_S, DESTRAVA_MAX_H = (5, 60), 10   # rewrite at stall start, again at 60 s if still stalled
 SESSOES = {}                              # nome -> live Cam (set by roda_cam)
 
 LOCK = threading.Lock()
@@ -254,7 +254,7 @@ def destrava(nome, parada_ini):
 def vigia_relay(nome, ip, caminho, parar):
     """Stall start/end of the fixed main as the relay sees it (inbound bytes of the path)."""
     ant, parada_ini, abaixo_desde, sessoes, transp, sessao_feita = None, None, None, [], "tcp", False
-    destravas, destrava_feita = [], False
+    destravas, destrava_n = [], 0
     while not parar.is_set():
         try:
             with urllib.request.urlopen(API + caminho, timeout=3) as r:
@@ -266,7 +266,7 @@ def vigia_relay(nome, ip, caminho, parar):
             if parada_ini:
                 grava(nome, "parada_fim", ini=round(parada_ini, 1), dur_s=round(t - parada_ini, 1),
                       motivo="relay sem fonte")
-            ant, parada_ini, abaixo_desde, sessao_feita, destrava_feita = None, None, None, False, False
+            ant, parada_ini, abaixo_desde, sessao_feita, destrava_n = None, None, None, False, 0
             parar.wait(BYTES_S); continue
         if ant and b >= ant[0]:
             kbps = (b - ant[0]) / 1024.0 / max(t - ant[1], 0.1)
@@ -282,9 +282,10 @@ def vigia_relay(nome, ip, caminho, parar):
                         sessoes.append(t)
                         threading.Thread(target=sessao_nova, args=(nome, ip, transp), daemon=True).start()
                         transp = "udp" if transp == "tcp" else "tcp"
-                if (parada_ini and t - parada_ini >= DESTRAVA_APOS_S and not destrava_feita
+                if (parada_ini and destrava_n < len(DESTRAVA_EM_S)
+                        and t - parada_ini >= DESTRAVA_EM_S[destrava_n]
                         and os.path.exists(os.path.join(SAIDA, "DESTRAVA"))):
-                    destrava_feita = True
+                    destrava_n += 1
                     destravas = [x for x in destravas if t - x < 3600]
                     if len(destravas) < DESTRAVA_MAX_H:
                         destravas.append(t)
@@ -292,7 +293,7 @@ def vigia_relay(nome, ip, caminho, parar):
             else:
                 if parada_ini:
                     grava(nome, "parada_fim", ini=round(parada_ini, 1), dur_s=round(t - parada_ini, 1))
-                parada_ini, abaixo_desde, sessao_feita, destrava_feita = None, None, False, False
+                parada_ini, abaixo_desde, sessao_feita, destrava_n = None, None, False, 0
         elif ant and b < ant[0] and parada_ini:   # relay reopened the source: counter reset
             grava(nome, "relay_reabriu", ini=round(parada_ini, 1))
         ant = (b, t)
