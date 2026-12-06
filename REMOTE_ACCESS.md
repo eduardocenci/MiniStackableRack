@@ -1498,7 +1498,7 @@ python scripts/devtool.py guest bnu 103 "Get-Process"    # VM   -> QEMU guest ag
   `scripts/proxmox/frigate/bnu-frigate/README.md`.
 - Docker containers live inside LXC 101 on bnu (`bnu-proxmox-docker`: `waha`,
   `waha-listener`, `condfy-bridge`, `netoverview-agent`, `psvis-tracker`,
-  `weather-fusion`, `registry`, `canteiro-olho`), inside LXC 102 on mia (`mia-proxmox-docker`: the `senior-*`
+  `weather-fusion`, `registry`), inside LXC 102 on mia (`mia-proxmox-docker`: the `senior-*`
   stack, since 2026-10-29, and `registry`), inside LXC 104 on bg (`bg-proxmox-docker`, empty
   since 2026-12-05) — `devtool.py run <site>-proxmox-docker "docker ps"` for any
   of the three — and on each Raspberry Pi.
