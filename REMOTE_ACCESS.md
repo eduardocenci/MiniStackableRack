@@ -1526,7 +1526,7 @@ structure with placeholders and must be kept in sync.
   logins are in the unprefixed COMMON section.
 
 **Credential mirrors** (drift points — the root `.env` is authoritative, but
-these hold live copies): `bnu-raspberrypi:~/globalnet/.env` (since 2026-12-05 also `BNU_WAHA_LISTENER_TOKEN`, for the cockpit's Perguntar box), HA `secrets.yaml`,
+these hold live copies): `bnu-raspberrypi:~/globalnet/.env` (since 2026-12-05 also `BNU_WAHA_LISTENER_TOKEN`, for the cockpit's Perguntar box; since 2026-12-06 also the `<SITE>_WHATSAPP_GROUP_JID` of BNU, MIA, BG, ARA and `SMOKETESTS_WHATSAPP_GROUP_JID` — until then they were missing, so globalnet's fleet alerts had never sent anything. MIA's (Casa Miami, the mia ups-monitor `ALERT_JID`) is not in the root `.env` yet; FLN has no group, its alerts go to SmokeTests), HA `secrets.yaml`,
 the NAS compose `.env` + `copyparty.local.conf`, on LXC 101
 `/opt/waha/docker-compose.yml` (hardcoded), `/opt/waha-listener/.env`,
 `/opt/condfy-bridge/.env`, `/opt/psvis-tracker/.env`, `/opt/weather-fusion/.env`,
