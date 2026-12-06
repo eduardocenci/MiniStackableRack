@@ -36,9 +36,9 @@ relay `canteiro-alt`) or `cam2` (192.168.1.106, relay `canteiro2-alt`):
 | `evento` | every camera event | `code`, `action` (Start/Stop/Pulse), `index` (0 = PT, 1 = fixed), `dados` |
 | `estado` | every 30 s | `rtt_ms` of an RPC2 call, camera clock, `clientes`, `turn`, `sd_usado` |
 | `arquivo` | every 5 min (new files only) | `lente`, `ini`, `fim`, `dur`, `bytes`, `eventos` |
-| `parada_ini` / `parada_fim` | relay inbound bytes of the fixed main < 6 KB/s for ≥ 5 s (audio only; polled every 1 s — until 2026-12-06 20:45: ≥ 10 s, polled every 5 s) | `desde`, `dur_s` |
+| `parada_ini` / `parada_fim` | relay inbound bytes of the fixed main < 6 KB/s for ≥ 2 s (audio only; polled every 1 s — since 2026-12-06 20:51; 20:45–20:51 ≥ 5 s; before: ≥ 10 s, polled every 5 s) | `desde`, `dur_s` |
 | `sessao_nova` | once per stall, 20 s in (≤ 6/h per camera, TCP and UDP alternating) | `quadros` received in 8 s on a FRESH RTSP session straight to the camera's fixed main |
-| `destrava` | only while `/var/lib/im9-sonda/DESTRAVA` exists: at the stall's start (5 s) and once more at 60 s if still stalled (≤ 10/h per camera; until 2026-12-06 20:45: once, 60 s in, ≤ 4/h) | the camera's `Encode` table read and written back **unchanged** on the live session (no extra login): `ok`, `aos_s`, `s`; the stall's `parada_fim` right after tells whether it un-stuck the main |
+| `destrava` | only while `/var/lib/im9-sonda/DESTRAVA` exists: at the stall's start (2 s, and only if that second still carried audio ≥ 1.5 KB/s — the hang, not a Wi-Fi gap) and once more at 60 s if still stalled (≤ 20/h per camera; since 2026-12-06 20:51; 20:45–20:51 at 5 s, ≤ 10/h; before: once, 60 s in, ≤ 4/h) | the camera's `Encode` table read and written back **unchanged** on the live session (no extra login): `ok`, `aos_s`, `s`; the stall's `parada_fim` right after tells whether it un-stuck the main |
 | `login`, `erro`, `sessao_expirou`, `eventos_erro`, `login_recusado` | housekeeping | |
 
 **`destrava` (2026-12-06, deployed off).** On 2026-12-06 16:02:58 a real encode change written
@@ -55,15 +55,17 @@ done at 20:40:43.7 (0.8 s) → the relay's first frame came at **20:40:44.2**, 0
 (`canteiro-quadros` gap 65.99 s ending at that instant). The PT main and both substreams of the
 same camera had no gap in that minute — the rewrite does not disturb the other streams. Eduardo
 then asked for a shorter window (2026-12-06 ~20:45): the relay is polled every 1 s, a stall is
-declared after 5 s, and the rewrite goes at once (5 s), with a second try at 60 s.
+declared after 5 s, and the rewrite goes at once (5 s), with a second try at 60 s; at 20:51,
+at his request, 2 s. On 2026-12-06 the relay-side monitor counted 79 (cam1) and 107 (cam2)
+fixed-main gaps of 2–5 s, many of them probably network: hence the audio guard on the 2 s rewrite.
 The camera's SD files of that fixed lens tell the same story: one ended at 20:39:37, nothing
 during the stall, the next one starts at **20:40:43** — the instant of the rewrite: the encoder
 itself had stopped (not only the RTSP output) and the rewrite restarted it.
 
-Reading it: with the rewrite at 5 s, a stall the rewrite cures lasts ~6 s. Before it, most stalls
-lasted 30 s – 6.5 min (the 2026-12-04/06 log above). So many 5–10 s stalls ending right after a
+Reading it: with the rewrite at 2 s, a stall the rewrite cures lasts ~3 s. Before it, most stalls
+lasted 30 s – 6.5 min (the 2026-12-04/06 log above). So many 2–10 s stalls ending right after a
 `destrava` = it cures; stalls still reaching 60 s / 6 min = it does not (or not always). Stall
-counts after 20:45 include 5–10 s ones and are not comparable one-to-one with earlier counts.
+counts after 20:45 include 2–10 s ones and are not comparable one-to-one with earlier counts.
 
 How to read a stall: `sessao_nova.quadros = 0` → the camera's encoder/buffer of that main is
 stuck (any client gets nothing); `> 0` → only the relay's session is stuck. `estado.rtt_ms`
