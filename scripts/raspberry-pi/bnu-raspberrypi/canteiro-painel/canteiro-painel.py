@@ -3002,7 +3002,7 @@ def veic_json() -> dict:
 
 
 # ------------------------------------------------------------------ cockpit Veículos (03/12/2026)
-# globalnet's house cockpit (/house/ara#veiculos) shows every vehicle of the cadastro with its contact,
+# globalnet's house cockpit (/house/ara#registros/veiculos) shows every vehicle of the cadastro with its contact,
 # visit dates and evidence frames (pedido Eduardo 03/12/2026: "quando acesso um contato, navegar ao
 # veículo, às datas das visitas, às fotos"). home-ara's weekly round pushes cockpit.json + the page's
 # photos to veiculos/painel/; this adds the visits learned live since then, with their crops.
@@ -3171,7 +3171,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _veiculos(self, name: str) -> None:
-        """The cockpit's Veículos view (globalnet /house/ara#veiculos, proxied by globalnet):
+        """The cockpit's Veículos view (globalnet /house/ara#registros/veiculos, proxied by globalnet):
         cockpit.json = home-ara's export + this week's live visits; img/<V-NNN>/<f>.jpg = the photos
         the page chose; crop/<visita>.jpg = the fixed lens' crop of a visit; quadro/<visita>.jpg = the
         whole frame, Frigate's snapshot of that event (only while Frigate keeps it)."""
