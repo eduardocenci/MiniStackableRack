@@ -7,7 +7,9 @@ LXC, with its own subfolder here (`waha/`, `waha-listener/`, `condfy-bridge/`,
 registry of the fleet, twin of mia's, published by Tailscale Serve at
 `https://bnu-proxmox-docker.woodpecker-shark.ts.net/` since 2026-12-05;
 `weather-fusion` runs from
-`/opt/weather-fusion/` and has no folder here yet). New containers go through
+`/opt/weather-fusion/` and has no folder here yet; `canteiro-olho/` — the Mirage
+vision model reading the four ARA canteiro lenses into a searchable text record,
+dashboard on `:8797`, shadow since 2026-12-06). New containers go through
 the registration checklist in the root `CLAUDE.md`.
 
 ## The LXC
@@ -34,7 +36,7 @@ the registration checklist in the root `CLAUDE.md`.
     without the tailnet: `python scripts/devtool.py guest bnu 101 "<cmd>"`;
   - its services from any tailnet machine: `http://bnu-proxmox-docker:3000/`
     (WAHA), `:8788` (waha-listener), `:5005` (netoverview-agent), `:8791`
-    (weather-fusion) — Docker's published ports listen on every interface.
+    (weather-fusion), `:8797` (canteiro-olho — live + search dashboard of the ARA cameras) — Docker's published ports listen on every interface.
     Before 2026-12-05 these needed `devtool.py lan` or `scripts/bnu_lan_forward.py`
     (`REMOTE_ACCESS.md` §2); both still work.
 - **Inside the LXC tailnet names do not resolve** (`--accept-dns=false`), so
