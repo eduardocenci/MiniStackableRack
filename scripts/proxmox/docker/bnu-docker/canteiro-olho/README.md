@@ -21,6 +21,7 @@ estado.** Mostra imagens de pessoas — não expor fora da tailnet.
 |---|---|
 | Ronda | a cada `RONDA_S` (60 s) por lente, `GET /api/<lente>/latest.jpg?h=480` do Frigate — o **substream 640×480** que o Frigate já decodifica; nenhum stream novo sai da câmera. Imagem igual à última lida (diferença média < `DIFF_MIN`) não é relida, só conferida; parada há mais de `PARADO_MAX_S` (10 min) é relida mesmo assim |
 | Veículo | para cada evento `car` do Frigate nas quatro lentes: `snapshot-clean.webp` do evento + o **recorte** da caixa do Frigate ampliado para 512 px, lido de novo (objetos + texto = tentativa de letreiro) |
+| Retomada | ao iniciar, relê os eventos `car` das últimas `EVENTOS_ATRAS_H` (96 h) que ainda não estão no registro, atrás das rondas |
 | Lentes | `canteiro_fixa` (1 · rua), `canteiro` (2 · PT), `canteiro2_fixa` (3 · obra), `canteiro2_pt` (4 · acesso) |
 | Guarda | `/opt/canteiro-olho/data/olho.db` (tabela `obs` + índice `busca` FTS5) e `data/img/<dia>/<id>.jpg` (`<id>r.jpg` = recorte); apaga com `RETENCAO_DIAS` (7) |
 | Limpeza | o logotipo e o relógio que a câmera queima no quadro saem dos objetos e do texto lido |
