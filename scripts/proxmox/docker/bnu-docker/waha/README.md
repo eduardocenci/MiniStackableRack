@@ -10,6 +10,11 @@ hardcodes the credentials that the repo keeps in `.env` as `BNU_WAHA_*`).
 - Session `default`, account +49 176 7239 2054, dashboard at
   `http://10.1.1.126:3000/dashboard`.
 - Webhook `message.any` events → `waha-listener` (see [../waha-listener/](../waha-listener/README.md)).
+- Consumer since 2026-12-05: **Perguntar** (home-ara decision 0024). A message of the obra group that
+  starts with "Claudinho, …" from Eduardo or Jorge becomes a question in the listener's queue
+  (`/perguntas`); the runner on mia-desktop (`python -m canteiro.perguntas loop`) answers it from the
+  records and sends the 🫡 answer back through this WAHA — to Casa SmokeTests only while
+  `PERGUNTAS_MODO=sombra`. Runbook: globalnet `docs/runbooks/perguntar.md`.
 - Senders include `ups-monitor` on bnu-raspberrypi. It posts the rack nobreak
   alerts (*falta de energia* / *bateria < 20 %* / *energia voltou*) to Casa
   Blumenau, keeping them in its own outbox and retrying for 24 h while this

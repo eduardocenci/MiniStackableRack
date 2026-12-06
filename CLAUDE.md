@@ -21,7 +21,7 @@ Root
     │   ├── homeassistant/      Home Assistant OS runs as a VM on Proxmox
     │   │   └── <site>-homeassistant/
     │   ├── docker/             Docker host on Proxmox — one folder per deployment, one subfolder per container
-    │   │   ├── bnu-docker/     LXC 101, tailnet node `bnu-proxmox-docker` (LAN 10.1.1.126): waha, waha-listener, condfy-bridge, netoverview-agent, psvis-tracker, weather-fusion, registry (private image registry, twin of mia's, since 2026-12-05)
+    │   │   ├── bnu-docker/     LXC 101, tailnet node `bnu-proxmox-docker` (LAN 10.1.1.126): waha, waha-listener (WhatsApp events + the question queue `/perguntas` of the cockpit's Perguntar box and of "Claudinho, …" in the obra group — answered by `python -m canteiro.perguntas loop` on mia-desktop, home-ara decision 0024), condfy-bridge, netoverview-agent, psvis-tracker, weather-fusion, registry (private image registry, twin of mia's, since 2026-12-05)
     │   │   ├── bg-docker/      LXC 104, tailnet node `bg-proxmox-docker` (DHCP 192.168.0.134): no containers yet (created 2026-12-05)
     │   │   └── mia-docker/     LXC 102, tailnet node `mia-proxmox-docker` (LAN 192.168.2.23): senior/ = ONE compose project /opt/senior — senior-waha, -postgres, -n8n, -whisper, -mcp, -agente, -painel, -sync (senior-nocodb planned); registry/ = private image registry of the fleet (globalnet, netoverview), twin of bnu's, since 2026-12-05
     │   ├── frigate/            Frigate NVR in an LXC (bnu: LXC 105)
