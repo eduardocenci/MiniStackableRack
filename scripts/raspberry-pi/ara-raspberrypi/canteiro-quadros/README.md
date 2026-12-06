@@ -297,6 +297,19 @@ Read as before: stalls per hour by time band, camera 1 against camera 2. Camera 
 its "before" in detection AND HDR; if its daytime stalls go to zero, re-enable one of them to
 separate.
 
+**First reading (2026-12-06 15:40 BRT):** camera 1 hung **three times** with HDR off and no
+detection: 13:42:37 (70 s) and 13:45:32 (370 s → reboot 13:52) — maybe before the ISP took the
+change — and **15:33:16 (380 s → reboot 15:39:33)**, well after the reboot. So HDR is not needed
+for the hang either. The iM9+ datasheet calls its WDR "digital automático", i.e. probably a single
+exposure tone-mapping, not a two-exposure mode; the "double sensor load" reading above is weakened.
+
+Side readings the same day: the encode profiles normal / motion / alarm (`MainFormat[0..3]`,
+`ExtraFormat[0..2]` of channel 2) are **identical** on both cameras (H.265 2304×1296 15 fps GOP 60
+VBR 1280; sub H.264 640×480 15 fps VBR 512), so an event cannot switch the encoder to another
+profile. The CGI `magicBox.cgi?action=getSystemInfo` answers (`deviceType=iM9-M`, no `processor`
+field): the SoC is still unknown; the next CGI call in the same digest session got 401, so the CGI
+route was not pushed further.
+
 ## Install / update
 
 ```bash
