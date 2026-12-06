@@ -63,6 +63,30 @@ letreiro, o próximo teste é o recorte tirado da gravação 2304×1296
 (`/api/<lente>/recordings/<t>/snapshot.jpg`). Scripts e resultados da fase 0:
 `/opt/mirage-fase0/` no LXC (`fase0.py`, `analisa.py`, `fase0-*.jsonl`).
 
+### Letreiro no recorte da gravação 2304×1296 (06/12/2026)
+
+Teste em 30 eventos `car` dos últimos 5 dias (`/opt/mirage-fase0/letreiro.py`):
+quadro da gravação (`/api/<lente>/recordings/<t>/snapshot.jpg`) → o Mirage acha
+o veículo no quadro reduzido → recorte na resolução cheia → leitura de texto.
+Os recortes foram conferidos a olho, um a um.
+
+| | |
+|---|---|
+| Recortes com nome de empresa legível a olho | 5 (Poter Caçambas ×3, Superbeton ×2) |
+| Nome lido certo | 3 ("POTER" + "CACAMBAS", "SUPERBETON" ×2 — numa também "VAS2" da frota VA-52) |
+| Nome lido quase certo | 2 ("OTER" / "HOTER" + "CACAMBAS"; "PDTER") — uma comparação aproximada com a lista de fornecedores resolve |
+| Telefone do letreiro | sempre com dígitos errados — não usar |
+| Placa | nenhuma (ilegível também a olho nessa distância) |
+| Texto inventado em recorte sem letreiro | 3 fragmentos curtos em ~22 recortes ("she", "AIE", "OrsS"); nenhum nome de empresa falso |
+| Eventos sem gravação em resolução cheia | 13 de 43 tentados |
+| Tempo | ~10 s por veículo com uma leitura do recorte; cortar o recorte em pedaços de 512 px triplica o tempo e não leu mais |
+
+Conclusão: na resolução cheia o nome da empresa no letreiro **sai** (o
+substream não dava nada). Para usar: trocar o recorte do evento para o quadro
+da gravação quando ele existir e comparar o texto lido, de forma aproximada,
+com os nomes dos fornecedores. Ainda não está no serviço — o `canteiro-olho`
+segue lendo o recorte do substream.
+
 ## Deploy
 
 ```bash
