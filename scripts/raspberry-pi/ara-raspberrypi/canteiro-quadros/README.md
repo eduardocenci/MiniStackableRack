@@ -310,6 +310,24 @@ profile. The CGI `magicBox.cgi?action=getSystemInfo` answers (`deviceType=iM9-M`
 field): the SoC is still unknown; the next CGI call in the same digest session got 401, so the CGI
 route was not pushed further.
 
+## Experiment 12 — camera 1 fixed main 10 fps + CBR (since 2026-12-06 16:02:58 BRT)
+
+Request Eduardo ("baixar 15 → 10 fps" + "VBR → CBR", both at once). One login,
+`im9-encode/im9-fixa-video.py set 192.168.1.56 10 40 CBR`: channel 2 (index 1) `MainFormat[0..3]`
+(all profiles, so they stay identical) FPS 15 → **10**, GOP 60 → **40** (keyframe still every 4 s),
+`BitRateControl` VBR → **CBR**, 1280 kbps, H.265 2304×1296 unchanged. Read back at 16:02:58.
+Backup `~/im9-encode/encode-192.168.1.56-antes-20261206-160257.json`. Revert:
+`python3 im9-fixa-video.py set 192.168.1.56 15 60 VBR` (in `~/im9-encode` on ara). Still on top
+of experiments 10 (no detection) and 11 (no HDR); camera 2 unchanged.
+
+**Finding at the switch:** camera 1 was in a hang when the change was written — fixed main mute
+since 16:01:17 (fresh RTSP session at 16:02:07: 0 frames in 30 s). The video came back at
+**16:02:58.4, the same second `setConfig` returned** (stall 105 s instead of running into the
+~6 min watchdog). One case, but it suggests that **rewriting the encode config un-sticks the hung
+encoder** — a candidate recovery (the sonda already holds an RPC2 session, no extra login) and a
+clue that the hang lives in the encoder/stream state, not in the sensor. To confirm: at the next
+hang, rewrite the SAME config (no value change) and see whether the video returns at once.
+
 ## Install / update
 
 ```bash
