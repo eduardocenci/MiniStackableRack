@@ -40,6 +40,7 @@ Env:
   MEDIA_MAX_PASSES     failed passes before a media is left alone, default 3
   PERGUNTAS_MAX_HORA   questions accepted per hour (all origins), default 20
   PERGUNTAS_MAX_DIA    questions accepted per 24 h (all origins), default 60
+  PERGUNTAS_ANEXOS_DIAS  days the files attached to a cockpit question are kept, default 30
 
 Data layout (volume):
   /data/chats/<jid>/messages.jsonl    one line per archived message
@@ -59,16 +60,23 @@ Data layout (volume):
                                       (a rule with `queue: perguntas`) — with its status
                                       and, once the runner on mia-desktop answered, the
                                       answer, the ids it cites, model, cost and duration
+  /data/perguntas/anexos/<id>/<n>.<ext>  files attached to a cockpit question (images,
+                                      PDF; at most 3, 8 MB each, 12 MB together), kept
+                                      PERGUNTAS_ANEXOS_DIAS days; the question keeps
+                                      their names and sizes after that
   /data/veredictos/<YYYY-MM-DD>.json  Claudinho's truck verdicts of the day, as
                                       CONFIRMED by the group (PUT /veredictos/{dia},
                                       whole day replaced; canteiro-painel reads it)
 """
+import base64
+import binascii
 import hashlib
 import json
 import logging
 import mimetypes
 import os
 import re
+import shutil
 import threading
 import time
 import unicodedata
@@ -81,7 +89,7 @@ from pathlib import Path
 import httpx
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)    # one INFO line per request otherwise
@@ -771,6 +779,14 @@ PERGUNTA_RUNNER_FIELDS = ("status", "resposta", "citados", "encontrado", "encami
                           "custo_usd", "dur_s", "dados", "envio", "erro", "iniciada", "concluida",
                           "sessao", "passos", "tentativas")
 PERGUNTA_ID_RE = re.compile(r"^P-\d{8}-\d{6}-[0-9a-f]{4}$")
+# Files attached to a question (cockpit only — the group door carries none).
+PERGUNTA_ANEXOS_DIR = PERGUNTAS_DIR / "anexos"
+PERGUNTA_ANEXOS_MAX = 3
+PERGUNTA_ANEXO_MAX_BYTES = 8 * 1024 * 1024
+PERGUNTA_ANEXOS_TOTAL_BYTES = 12 * 1024 * 1024
+PERGUNTA_ANEXOS_DIAS = int(os.environ.get("PERGUNTAS_ANEXOS_DIAS", "30"))
+PERGUNTA_ANEXO_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
+                      "image/gif": ".gif", "application/pdf": ".pdf"}
 _perg_lock = threading.Lock()
 _perg_runner = {"visto_epoch": None}
 
@@ -799,6 +815,60 @@ def _perguntas(limit: int = 0) -> list[dict]:
     return out
 
 
+def anexo_tipo(raw: bytes) -> str | None:
+    """The type of an attached file, read from its first bytes (never from its
+    name or from what the browser said): PNG, JPEG, WebP, GIF or PDF — else None."""
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if raw.startswith(b"%PDF-"):
+        return "application/pdf"
+    return None
+
+
+def anexos_ler(body: dict) -> list[dict]:
+    """`anexos: [{nome, b64}]` of a POST -> [{nome, tipo, raw}], refusing what is
+    over the limits or is not an image / PDF."""
+    itens = body.get("anexos") or []
+    if not isinstance(itens, list) or len(itens) > PERGUNTA_ANEXOS_MAX:
+        raise HTTPException(413, f"at most {PERGUNTA_ANEXOS_MAX} files")
+    out, total = [], 0
+    for a in itens:
+        if not isinstance(a, dict) or not isinstance(a.get("b64"), str):
+            raise HTTPException(400, "anexos: [{nome, b64}]")
+        try:
+            raw = base64.b64decode(a["b64"], validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "anexo: bad base64")
+        total += len(raw)
+        if not raw or len(raw) > PERGUNTA_ANEXO_MAX_BYTES or total > PERGUNTA_ANEXOS_TOTAL_BYTES:
+            raise HTTPException(413, f"file over {PERGUNTA_ANEXO_MAX_BYTES // 2**20} MB "
+                                     f"(or {PERGUNTA_ANEXOS_TOTAL_BYTES // 2**20} MB together)")
+        tipo = anexo_tipo(raw)
+        if not tipo:
+            raise HTTPException(415, "only images (PNG, JPEG, WebP, GIF) and PDF")
+        nome = re.sub(r"[\x00-\x1f/\\\\:*?\"<>|]+", "_", str(a.get("nome") or "")).strip(" .")[:120]
+        out.append({"nome": nome or f"anexo{PERGUNTA_ANEXO_EXT[tipo]}", "tipo": tipo, "raw": raw})
+    return out
+
+
+def anexos_expirar(agora: float | None = None) -> int:
+    """Delete the attachment folders older than PERGUNTA_ANEXOS_DIAS days."""
+    agora = agora or time.time()
+    n = 0
+    if PERGUNTA_ANEXOS_DIR.exists():
+        for d in PERGUNTA_ANEXOS_DIR.iterdir():
+            if d.is_dir() and agora - d.stat().st_mtime > PERGUNTA_ANEXOS_DIAS * 86400:
+                shutil.rmtree(d, ignore_errors=True)
+                n += 1
+    return n
+
+
 def _pergunta_save(doc: dict) -> None:
     PERGUNTAS_DIR.mkdir(parents=True, exist_ok=True)
     path = PERGUNTAS_DIR / f"{doc['id']}.json"
@@ -808,7 +878,8 @@ def _pergunta_save(doc: dict) -> None:
 
 
 def pergunta_criar(texto: str, origem: str, audiencia: str, quem: str,
-                   message_id: str = "", chat: str = "", ts: float | None = None) -> dict:
+                   message_id: str = "", chat: str = "", ts: float | None = None,
+                   anexos: list[dict] | None = None) -> dict:
     """Queue one question. Over the hourly/daily limit it is stored as
     `recusada` (never answered) so the refusal itself is on record."""
     global _job_gen
@@ -833,6 +904,16 @@ def pergunta_criar(texto: str, origem: str, audiencia: str, quem: str,
             "status": "recusada" if motivo else "fila",
             "erro": motivo, "resposta": None, "citados": [],
         }
+        if anexos and not motivo:
+            pasta = PERGUNTA_ANEXOS_DIR / doc["id"]
+            pasta.mkdir(parents=True, exist_ok=True)
+            doc["anexos"] = []
+            for n, a in enumerate(anexos, 1):
+                (pasta / f"{n}{PERGUNTA_ANEXO_EXT[a['tipo']]}").write_bytes(a["raw"])
+                doc["anexos"].append({"n": n, "nome": a["nome"], "tipo": a["tipo"], "bytes": len(a["raw"]),
+                                      "sha256": hashlib.sha256(a["raw"]).hexdigest()})
+            doc["anexos_ate"] = now + PERGUNTA_ANEXOS_DIAS * 86400
+            anexos_expirar(now)
         _pergunta_save(doc)
     log.info("pergunta %s origem=%s quem=%s status=%s", doc["id"], origem, quem, doc["status"])
     with _job_cond:
@@ -843,7 +924,10 @@ def pergunta_criar(texto: str, origem: str, audiencia: str, quem: str,
 
 def _perguntas_envelope(items: list[dict]) -> dict:
     return {"perguntas": items, "runner": dict(_perg_runner),
-            "limites": {"hora": PERGUNTAS_MAX_HORA, "dia": PERGUNTAS_MAX_DIA, "chars": PERGUNTA_MAX_CHARS}}
+            "limites": {"hora": PERGUNTAS_MAX_HORA, "dia": PERGUNTAS_MAX_DIA, "chars": PERGUNTA_MAX_CHARS,
+                        "anexos": PERGUNTA_ANEXOS_MAX, "anexo_bytes": PERGUNTA_ANEXO_MAX_BYTES,
+                        "anexos_bytes": PERGUNTA_ANEXOS_TOTAL_BYTES, "anexos_dias": PERGUNTA_ANEXOS_DIAS,
+                        "anexo_tipos": sorted(PERGUNTA_ANEXO_EXT)}}
 
 
 @app.get("/perguntas", dependencies=[Depends(require_token)])
@@ -888,10 +972,27 @@ def pergunta_get(pid: str):
     return {**doc, "runner": dict(_perg_runner)}
 
 
+@app.get("/perguntas/{pid}/anexos/{n}", dependencies=[Depends(require_token)])
+def pergunta_anexo(pid: str, n: int):
+    """One file attached to a question (the runner reads it; the cockpit shows it)."""
+    if not PERGUNTA_ID_RE.match(pid or ""):
+        raise HTTPException(400, "bad id")
+    doc = _read_json(PERGUNTAS_DIR / f"{pid}.json")
+    meta = next((a for a in (doc or {}).get("anexos") or [] if a.get("n") == n), None)
+    if not meta:
+        raise HTTPException(404, "no such attachment")
+    path = PERGUNTA_ANEXOS_DIR / pid / f"{n}{PERGUNTA_ANEXO_EXT[meta['tipo']]}"
+    if not path.exists():
+        raise HTTPException(410, f"attachment expired (kept {PERGUNTA_ANEXOS_DIAS} days)")
+    return Response(content=path.read_bytes(), media_type=meta["tipo"],
+                    headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+
+
 @app.post("/perguntas", dependencies=[Depends(require_token)])
 async def pergunta_post(request: Request):
-    """A question from the cockpit: {texto, quem?}. Audience is always `cockpit`
-    here — the group audience exists only for questions the webhook queued."""
+    """A question from the cockpit: {texto, quem?, anexos?: [{nome, b64}]}. Audience
+    is always `cockpit` here — the group audience exists only for questions the
+    webhook queued, and those never carry files."""
     try:
         body = json.loads((await request.body()).decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -902,7 +1003,7 @@ async def pergunta_post(request: Request):
     if len(texto) > PERGUNTA_MAX_CHARS:
         raise HTTPException(413, f"texto longer than {PERGUNTA_MAX_CHARS} characters")
     doc = pergunta_criar(texto, origem="cockpit", audiencia="cockpit",
-                         quem=str(body.get("quem") or "cockpit")[:40])
+                         quem=str(body.get("quem") or "cockpit")[:40], anexos=anexos_ler(body))
     if doc["status"] == "recusada":
         return JSONResponse(status_code=429, content=doc)
     return doc
