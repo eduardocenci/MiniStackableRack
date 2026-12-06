@@ -179,11 +179,19 @@ Media knobs (code defaults; the compose sets none): `MEDIA_BACKFILL_DAYS`
 | `PUT /veredictos/YYYY-MM-DD` | replace that day's list — body `{"veredictos": [{"alerta_id": …, …}]}`, ≤ 256 KB (Claudinho only) |
 | `GET /rodada` | **no token** — state of the automatic /atualiza rounds as the watcher last published it: `estado` (idle · aguardando_silencio · aguardando_intervalo · fora_da_janela · ocupado · rodando · desligado), per-channel counts, `rodando_desde`, `ultima` (last round), `observador_epoch`. Counts, times and states only, never content |
 | `PUT /rodada` | replace that state — body `{"estado": …, …}`, ≤ 16 KB (the watcher only) |
-| `GET /perguntas?status=&limit=&wait=&runner=1` | the question queue, newest first (`status=fila` = oldest first, what waits); `wait` long-polls like `/pending`; `runner=1` marks the caller as the answering runner. Returns `{perguntas, runner: {visto_epoch}, limites}` |
+| `GET /perguntas?status=&limit=&wait=&runner=1` | the question queue, newest first (`status=fila` = oldest first, what waits); `wait` long-polls like `/pending`; `runner=1` marks the caller as the answering runner; with `acoes=1` it also wakes on confirmed conversation actions (`acoes_confirmadas`). Returns `{perguntas, runner: {visto_epoch}, limites}` |
 | `GET /perguntas/<id>` | one question (`P-YYYYMMDD-HHMMSS-xxxx`) with its answer |
 | `POST /perguntas` | queue a question from the cockpit — body `{"texto": …, "quem": …, "anexos": [{"nome", "b64"}]}`, ≤ 600 chars; files optional since 2026-12-06: images (PNG, JPEG, WebP, GIF) and PDF by their first bytes, at most 3, 8 MB each, 12 MB together, else 413 / 415; always audience `cockpit`; 429 + a `recusada` record over the hourly/daily limit |
 | `GET /perguntas/<id>/anexos/<n>` | one file attached to a cockpit question (anexo, arquivo, imagem, PDF) — the runner downloads it, the cockpit shows it; 410 once it expired |
 | `PUT /perguntas/<id>` | the runner's update (status `rodando` · `respondida` · `erro`, `resposta`, `citados`, `modelo`, `custo_usd`, `dur_s`, `dados`, `envio`…) — only those fields are accepted |
+| `GET /conversas?entidade=&limit=` | conversations of the ARA cockpit (home-ara decision 0026), most recently active first: id, entity, title, turn count, status of the last turn, actions by status, decision recorded |
+| `POST /conversas` | start a conversation on an entity — `{"entidade": "<class>:<id>", "texto", "modo"?: conversa \| decidir}`; turn 1 enters the question queue with `conversa`/`entidade`/`turno`/`modo`; turns ≤ 2000 chars, own limit 60/h · 200/day (429 + `recusada`) |
+| `GET /conversas/<CV>` | one conversation with its turns (the questions), actions and decision draft |
+| `POST /conversas/<CV>/turnos` | the next turn — 409 while a turn still runs or past 40 turns; empty text in `decidir` = "Rascunhe a decisão." |
+| `POST /conversas/<CV>/decisao` | the cockpit's draft form = Eduardo's confirmation: `{texto (his words), status, falta?, alvo?, contratos/nodes/contatos/supera, resumo, opcoes, evidencias, quem}` → an already `confirmada` action `registrar_decisao` |
+| `POST /conversas/<CV>/acoes/<n>` | the cockpit confirms or discards a `proposta` action: `{op: confirmar \| descartar, quem}` |
+| `PUT /conversas/<CV>` | the runner after a turn: `{turno, titulo?, rascunho?, propor: [...]}` (proposals checked against the closed list) |
+| `GET /acoes?status=confirmada` · `PUT /conversas/<CV>/acoes/<n>` | the runner's side of actions: what waits, and its progress (`rodando` · `pr` · `feita` · `falhou`, `pr`, `etapa`, `visivel`); never moves a `proposta` |
 | `GET /media/{msg_id}` | the media file — `Content-Type` from WhatsApp, `Content-Disposition: attachment; filename*=UTF-8''<name>; filename="<ascii>"` (RFC 6266; the ASCII fallback comes LAST so a naive "text after the last `filename=`" parser still works); one rescue try if not archived yet, else 404 with the reason |
 | `GET /media` | archive health: files stored, media not archived yet (`_failed/` records), last repair pass |
 | `POST /media/backfill?days=30&force=false` | start a repair pass now (409 while one runs) |
@@ -207,6 +215,7 @@ data/veredictos/<YYYY-MM-DD>.json  confirmed truck verdicts of the day (PUT /ver
 data/rodada.json                   state of the automatic /atualiza rounds (PUT /rodada)
 data/perguntas/P-<ts>-<rnd>.json    one question and its answer (the question queue)
 data/perguntas/anexos/<id>/<n>.<ext> files attached to a cockpit question, kept PERGUNTAS_ANEXOS_DIAS (30) days
+data/conversas/CV-<ts>-<rnd>.json   one cockpit conversation: entity, turn ids, proposed actions and their life, decision draft (decision 0026)
 data/media/<msg_id>.<ext>          media files
 data/media/_meta/<msg_id>.json     sidecar: served filename, mimetype, size, sha256, source
 data/media/_failed/<msg_id>.json   not archived yet: passes, last error

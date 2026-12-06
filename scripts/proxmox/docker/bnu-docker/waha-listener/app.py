@@ -777,7 +777,13 @@ PERGUNTA_MAX_CHARS = 600
 PERGUNTA_STATUS = ("fila", "rodando", "respondida", "erro", "recusada")
 PERGUNTA_RUNNER_FIELDS = ("status", "resposta", "citados", "encontrado", "encaminhar", "modelo",
                           "custo_usd", "dur_s", "dados", "envio", "erro", "iniciada", "concluida",
-                          "sessao", "passos", "tentativas")
+                          "sessao", "passos", "tentativas", "etapa")
+# Conversations of the cockpit (home-ara decision 0026): turns are questions
+# of this same queue, with their own limits.
+CONVERSA_MAX_HORA = int(os.environ.get("CONVERSA_MAX_HORA", "60"))
+CONVERSA_MAX_DIA = int(os.environ.get("CONVERSA_MAX_DIA", "200"))
+CONVERSA_TURNO_MAX_CHARS = 2000
+CONVERSA_MAX_TURNOS = 40
 PERGUNTA_ID_RE = re.compile(r"^P-\d{8}-\d{6}-[0-9a-f]{4}$")
 # Files attached to a question (cockpit only — the group door carries none).
 PERGUNTA_ANEXOS_DIR = PERGUNTAS_DIR / "anexos"
@@ -879,31 +885,39 @@ def _pergunta_save(doc: dict) -> None:
 
 def pergunta_criar(texto: str, origem: str, audiencia: str, quem: str,
                    message_id: str = "", chat: str = "", ts: float | None = None,
-                   anexos: list[dict] | None = None) -> dict:
+                   anexos: list[dict] | None = None, conversa: dict | None = None) -> dict:
     """Queue one question. Over the hourly/daily limit it is stored as
-    `recusada` (never answered) so the refusal itself is on record."""
+    `recusada` (never answered) so the refusal itself is on record.
+    `conversa` = {conversa, entidade, turno, modo} for a turn of a cockpit
+    conversation (decision 0026): those count against their own limits."""
     global _job_gen
     now = time.time()
     with _perg_lock:
-        recentes = [p for p in _perguntas(PERGUNTAS_MAX_DIA + 50)
-                    if p.get("status") != "recusada" and now - float(p.get("criada") or 0) < 86400]
+        de_conversa = bool(conversa)
+        recentes = [p for p in _perguntas(CONVERSA_MAX_HORA + PERGUNTAS_MAX_DIA + 100)
+                    if p.get("status") != "recusada" and now - float(p.get("criada") or 0) < 86400
+                    and bool(p.get("conversa")) == de_conversa]
         hora = sum(1 for p in recentes if now - float(p.get("criada") or 0) < 3600)
+        max_hora = CONVERSA_MAX_HORA if de_conversa else PERGUNTAS_MAX_HORA
+        max_dia = CONVERSA_MAX_DIA if de_conversa else PERGUNTAS_MAX_DIA
         motivo = None
         if not texto:
             motivo = "pergunta vazia"
-        elif hora >= PERGUNTAS_MAX_HORA:
-            motivo = f"limite de {PERGUNTAS_MAX_HORA} perguntas por hora"
-        elif len(recentes) >= PERGUNTAS_MAX_DIA:
-            motivo = f"limite de {PERGUNTAS_MAX_DIA} perguntas por dia"
+        elif hora >= max_hora:
+            motivo = f"limite de {max_hora} {'turnos de conversa' if de_conversa else 'perguntas'} por hora"
+        elif len(recentes) >= max_dia:
+            motivo = f"limite de {max_dia} {'turnos de conversa' if de_conversa else 'perguntas'} por dia"
         doc = {
             "id": time.strftime("P-%Y%m%d-%H%M%S-", time.gmtime(now)) + uuid.uuid4().hex[:4],
             "criada": now, "criada_utc": _utc(),
             "origem": origem, "audiencia": audiencia, "quem": quem,
             "message_id": message_id, "chat": chat, "mensagem_ts": ts,
-            "texto": texto[:PERGUNTA_MAX_CHARS],
+            "texto": texto[:CONVERSA_TURNO_MAX_CHARS if de_conversa else PERGUNTA_MAX_CHARS],
             "status": "recusada" if motivo else "fila",
             "erro": motivo, "resposta": None, "citados": [],
         }
+        if conversa:
+            doc.update({k: conversa[k] for k in ("conversa", "entidade", "turno", "modo") if k in conversa})
         if anexos and not motivo:
             pasta = PERGUNTA_ANEXOS_DIR / doc["id"]
             pasta.mkdir(parents=True, exist_ok=True)
@@ -932,7 +946,8 @@ def _perguntas_envelope(items: list[dict]) -> dict:
 
 @app.get("/perguntas", dependencies=[Depends(require_token)])
 def perguntas_get(status: str = Query(default=""), limit: int = Query(default=30, ge=1, le=500),
-                  wait: float = Query(default=0, ge=0), runner: int = Query(default=0)):
+                  wait: float = Query(default=0, ge=0), runner: int = Query(default=0),
+                  acoes: int = Query(default=0)):
     """Questions, newest first; `status=fila` = what waits for the runner (oldest
     first). With `wait` and nothing matching, long-poll like /pending. `runner=1`
     marks the caller as the answering runner (its last-seen time is what the
@@ -950,16 +965,22 @@ def perguntas_get(status: str = Query(default=""), limit: int = Query(default=30
     with _job_cond:
         seen = _job_gen
     out = pick()
+    # the runner also executes the confirmed actions of conversations (decision
+    # 0026): one of those waiting ends its long-poll too
+    # (`acoes=1` only while the runner's executor is idle — else it would spin)
+    contar = (lambda: len(_acoes_confirmadas())) if runner and acoes else (lambda: 0)
+    n_acoes = contar()
     deadline = time.monotonic() + min(wait, LONGPOLL_MAX_S)
-    while not out and time.monotonic() < deadline:
+    while not out and not n_acoes and time.monotonic() < deadline:
         with _job_cond:
             if _job_gen == seen:
                 _job_cond.wait(timeout=max(0.0, deadline - time.monotonic()))
             seen = _job_gen
         out = pick()
+        n_acoes = contar()
     if runner:
         _perg_runner["visto_epoch"] = time.time()
-    return _perguntas_envelope(out)
+    return {**_perguntas_envelope(out), "acoes_confirmadas": n_acoes}
 
 
 @app.get("/perguntas/{pid}", dependencies=[Depends(require_token)])
@@ -1035,6 +1056,326 @@ async def pergunta_put(pid: str, request: Request):
         _job_gen += 1
         _job_cond.notify_all()
     return doc
+
+
+# -------------------------------------------------------------- conversas ----
+# Conversations of the ARA cockpit (home-ara decision 0026). A conversation is
+# tied to one entity of the house (`decisao:DEC-085`, `contrato:CON-064`…) and is
+# a sequence of turns; each turn is a question of the Ask queue above (same
+# runner, same read-only session) carrying `conversa`/`entidade`/`turno`/`modo`.
+# The conversation record keeps the actions the model PROPOSED and their life
+# (proposta -> confirmada -> rodando -> pr -> feita | falhou; or descartada /
+# recusada). Only the cockpit confirms (POST .../acoes/<n>); only the runner
+# moves a confirmed action on (PUT). Cockpit-only: no rule of the group door
+# ever creates or reads a conversation. Plumbing only — no LLM, no git here.
+CONVERSAS_DIR = DATA_DIR / "conversas"
+CONVERSA_ID_RE = re.compile(r"^CV-\d{8}-\d{6}-[0-9a-f]{4}$")
+CONVERSA_ENTIDADE_RE = re.compile(r"^[a-z_]{2,20}:[A-Za-z0-9_.:#/\-]{1,80}$")
+CONVERSA_MODOS = ("conversa", "decidir")
+ACAO_TIPOS = ("registrar_decisao", "ligar_doc_contrato", "ligar_doc_contato", "ligar_doc_elemento",
+              "nota_documento", "abrir_pendencia")
+ACAO_STATUS = ("proposta", "confirmada", "rodando", "pr", "feita", "falhou", "recusada", "descartada")
+ACAO_RUNNER_FIELDS = ("status", "erro", "pr", "branch", "commit", "visivel", "etapa", "iniciada",
+                      "concluida", "log")
+CONVERSA_MAX_ACOES = 60
+_conv_lock = threading.Lock()
+
+
+def _conversa_path(cid: str) -> Path:
+    if not CONVERSA_ID_RE.match(cid or ""):
+        raise HTTPException(400, "bad conversation id")
+    return CONVERSAS_DIR / f"{cid}.json"
+
+
+def _conversa_save(doc: dict) -> None:
+    CONVERSAS_DIR.mkdir(parents=True, exist_ok=True)
+    path = CONVERSAS_DIR / f"{doc['id']}.json"
+    tmp = path.with_suffix(".json.tmp")
+    doc["atualizada"] = time.time()
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _conversa_load(cid: str) -> dict:
+    doc = _read_json(_conversa_path(cid))
+    if not doc:
+        raise HTTPException(404, "no such conversation")
+    return doc
+
+
+def _conversas() -> list[dict]:
+    if not CONVERSAS_DIR.exists():
+        return []
+    out = [d for d in (_read_json(f) for f in CONVERSAS_DIR.glob("CV-*.json")) if d]
+    out.sort(key=lambda d: d.get("atualizada") or d.get("criada") or 0, reverse=True)
+    return out
+
+
+def _turnos(doc: dict) -> list[dict]:
+    return [t for t in (_read_json(PERGUNTAS_DIR / f"{pid}.json") for pid in doc.get("turnos") or []) if t]
+
+
+def _conversa_resumo(doc: dict) -> dict:
+    turnos = _turnos(doc)
+    ult = turnos[-1] if turnos else {}
+    return {"id": doc["id"], "entidade": doc.get("entidade"), "titulo": doc.get("titulo"),
+            "criada": doc.get("criada"), "atualizada": doc.get("atualizada"), "turnos": len(turnos),
+            "status": ult.get("status"), "ultima": (ult.get("texto") or "")[:160],
+            "acoes": {s: n for s in ACAO_STATUS
+                      if (n := sum(1 for a in doc.get("acoes") or [] if a.get("status") == s))},
+            "decisao": (doc.get("decisao") or {}).get("id")}
+
+
+def _conversa_completa(doc: dict) -> dict:
+    return {**doc, "turnos": _turnos(doc), "runner": dict(_perg_runner)}
+
+
+def _texto(body: dict, chave: str = "texto", maximo: int = CONVERSA_TURNO_MAX_CHARS) -> str:
+    texto = str((body or {}).get(chave) or "").strip()
+    texto = re.sub(r"[ \t]+", " ", re.sub(r"\r\n?", "\n", texto))
+    if len(texto) > maximo:
+        raise HTTPException(413, f"{chave} longer than {maximo} characters")
+    return texto
+
+
+async def _json_body(request: Request, maximo: int = 64 * 1024) -> dict:
+    raw = await request.body()
+    if len(raw) > maximo:
+        raise HTTPException(413, "too large")
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "body must be JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "body must be an object")
+    return body
+
+
+def _bump() -> None:
+    global _job_gen
+    with _job_cond:
+        _job_gen += 1
+        _job_cond.notify_all()
+
+
+def _turno_novo(doc: dict, texto: str, modo: str, anexos: list[dict] | None = None) -> dict:
+    """Queue the next turn of a conversation (caller holds _conv_lock)."""
+    if modo not in CONVERSA_MODOS:
+        raise HTTPException(400, f"modo must be one of {CONVERSA_MODOS}")
+    turnos = _turnos(doc)
+    if any(t.get("status") in ("fila", "rodando") for t in turnos):
+        raise HTTPException(409, "a turn of this conversation is still running")
+    if len(turnos) >= CONVERSA_MAX_TURNOS:
+        raise HTTPException(409, f"conversation reached {CONVERSA_MAX_TURNOS} turns — start a new one")
+    if not texto:
+        texto = "Rascunhe a decisão." if modo == "decidir" else ""
+    if not texto:
+        raise HTTPException(400, "texto is required")
+    p = pergunta_criar(texto, origem="cockpit", audiencia="cockpit", quem="cockpit", anexos=anexos,
+                       conversa={"conversa": doc["id"], "entidade": doc["entidade"],
+                                 "turno": len(turnos) + 1, "modo": modo})
+    if p["status"] != "recusada":
+        doc.setdefault("turnos", []).append(p["id"])
+        _conversa_save(doc)
+    return p
+
+
+@app.get("/conversas", dependencies=[Depends(require_token)])
+def conversas_get(entidade: str = Query(default=""), limit: int = Query(default=30, ge=1, le=500)):
+    """Conversations, most recently active first (optionally of one entity)."""
+    items = [d for d in _conversas() if not entidade or d.get("entidade") == entidade][:limit]
+    return {"conversas": [_conversa_resumo(d) for d in items], "runner": dict(_perg_runner),
+            "limites": {"turno_chars": CONVERSA_TURNO_MAX_CHARS, "turnos": CONVERSA_MAX_TURNOS,
+                        "hora": CONVERSA_MAX_HORA, "dia": CONVERSA_MAX_DIA, "acoes": list(ACAO_TIPOS)}}
+
+
+@app.post("/conversas", dependencies=[Depends(require_token)])
+async def conversa_post(request: Request):
+    """Start a conversation on an entity: {entidade, texto, modo?, titulo?, anexos?}."""
+    body = await _json_body(request, 18 * 1024 * 1024)
+    entidade = str(body.get("entidade") or "").strip()
+    if not CONVERSA_ENTIDADE_RE.match(entidade):
+        raise HTTPException(400, "entidade must be <class>:<id>")
+    texto = _texto(body)
+    anexos = anexos_ler(body)
+    now = time.time()
+    doc = {"id": time.strftime("CV-%Y%m%d-%H%M%S-", time.gmtime(now)) + uuid.uuid4().hex[:4],
+           "criada": now, "criada_utc": _utc(), "entidade": entidade, "quem": "cockpit",
+           "titulo": (_texto(body, "titulo", 140) or texto.split("\n")[0])[:140], "turnos": [], "acoes": []}
+    with _conv_lock:
+        p = _turno_novo(doc, texto, str(body.get("modo") or "conversa"), anexos)
+    if p["status"] == "recusada":
+        return JSONResponse(status_code=429, content={"conversa": None, "pergunta": p})
+    log.info("conversa %s entidade=%s", doc["id"], entidade)
+    return {"conversa": _conversa_completa(doc), "pergunta": p}
+
+
+@app.get("/conversas/{cid}", dependencies=[Depends(require_token)])
+def conversa_get(cid: str):
+    return _conversa_completa(_conversa_load(cid))
+
+
+@app.post("/conversas/{cid}/turnos", dependencies=[Depends(require_token)])
+async def conversa_turno(cid: str, request: Request):
+    """The next turn: {texto, modo: conversa | decidir, anexos?}."""
+    body = await _json_body(request, 18 * 1024 * 1024)
+    texto = _texto(body)
+    anexos = anexos_ler(body)
+    with _conv_lock:
+        doc = _conversa_load(cid)
+        p = _turno_novo(doc, texto, str(body.get("modo") or "conversa"), anexos)
+    if p["status"] == "recusada":
+        return JSONResponse(status_code=429, content={"pergunta": p})
+    return {"conversa": _conversa_completa(doc), "pergunta": p}
+
+
+@app.put("/conversas/{cid}", dependencies=[Depends(require_token)])
+async def conversa_put(cid: str, request: Request):
+    """The runner, after a turn: {turno, titulo?, rascunho?, propor?: [{tipo, params, descricao, ...}]}.
+    Proposals are appended as `proposta`; the runner has already refused what is
+    off the list (it records those as `recusada`, with the reason)."""
+    body = await _json_body(request)
+    with _conv_lock:
+        doc = _conversa_load(cid)
+        if body.get("titulo"):
+            doc["titulo"] = str(body["titulo"])[:140]
+        if "rascunho" in body:
+            r = body["rascunho"]
+            doc["rascunho"] = ({**r, "turno": body.get("turno"), "em": time.time()}
+                               if isinstance(r, dict) else None)
+        for a in body.get("propor") or []:
+            if not isinstance(a, dict) or a.get("tipo") not in ACAO_TIPOS + ("fora_da_lista",):
+                continue
+            acoes = doc.setdefault("acoes", [])
+            if len(acoes) >= CONVERSA_MAX_ACOES:
+                break
+            st = a.get("status") if a.get("status") in ("proposta", "recusada") else "proposta"
+            acoes.append({"n": len(acoes) + 1, "tipo": a["tipo"], "params": a.get("params") or {},
+                          "descricao": str(a.get("descricao") or "")[:1200],
+                          "mudancas": a.get("mudancas") if isinstance(a.get("mudancas"), list) else [],
+                          "motivo": str(a.get("motivo") or "")[:600], "turno": body.get("turno"),
+                          "status": st, "erro": a.get("erro"), "proposta_em": time.time()})
+        _conversa_save(doc)
+    _bump()
+    return _conversa_completa(doc)
+
+
+def _acao(doc: dict, n: int) -> dict:
+    a = next((x for x in doc.get("acoes") or [] if x.get("n") == n), None)
+    if not a:
+        raise HTTPException(404, "no such action")
+    return a
+
+
+@app.post("/conversas/{cid}/acoes/{n}", dependencies=[Depends(require_token)])
+async def conversa_acao_cockpit(cid: str, n: int, request: Request):
+    """The cockpit's answer to a proposed action: {op: confirmar | descartar, quem}."""
+    body = await _json_body(request)
+    op = body.get("op")
+    if op not in ("confirmar", "descartar"):
+        raise HTTPException(400, "op must be confirmar or descartar")
+    with _conv_lock:
+        doc = _conversa_load(cid)
+        a = _acao(doc, n)
+        if a.get("status") != "proposta":
+            raise HTTPException(409, f"action is {a.get('status')}, not proposta")
+        quem = str(body.get("quem") or "Eduardo (cockpit)")[:60]
+        if op == "confirmar":
+            a.update(status="confirmada", confirmado_por=quem, confirmado_em=time.time(),
+                     confirmado_utc=_utc())
+        else:
+            a.update(status="descartada", descartado_por=quem, descartado_em=time.time())
+        _conversa_save(doc)
+    _bump()
+    log.info("conversa %s acao %s %s por %s", cid, n, op, quem)
+    return _conversa_completa(doc)
+
+
+@app.post("/conversas/{cid}/decisao", dependencies=[Depends(require_token)])
+async def conversa_decisao(cid: str, request: Request):
+    """Eduardo confirms the decision of the conversation from the draft form:
+    {texto (his words), status, falta?, alvo?, contratos?, nodes?, contatos?,
+    resumo?, opcoes?, evidencias?, quem}. Stored as an already confirmed
+    `registrar_decisao` action — the form IS the confirmation."""
+    body = await _json_body(request)
+    texto = _texto(body, "texto", 600)
+    if not texto:
+        raise HTTPException(400, "texto (the decision in Eduardo's words) is required")
+    status = body.get("status")
+    if status not in ("pendente", "efetivada", "superada"):
+        raise HTTPException(400, "status must be pendente, efetivada or superada")
+    falta = _texto(body, "falta", 400)
+    if status == "pendente" and not falta:
+        raise HTTPException(400, "a pending decision needs falta")
+    alvo = str(body.get("alvo") or "").strip()
+    if alvo and not re.match(r"^DEC-\d{3}$", alvo):
+        raise HTTPException(400, "alvo must be DEC-NNN")
+
+    def ids(chave):
+        v = body.get(chave) or []
+        return [str(x).strip() for x in v if str(x).strip()][:30] if isinstance(v, list) else []
+
+    params = {"alvo": alvo or None, "titulo": texto, "status": status, "falta": falta or None,
+              "contratos": ids("contratos"), "nodes": ids("nodes"), "contatos": ids("contatos"),
+              "supera": ids("supera"),
+              "contexto": {"resumo": _texto(body, "resumo", 2500) or None,
+                           "opcoes": [str(o)[:300] for o in (body.get("opcoes") or [])][:8]
+                           if isinstance(body.get("opcoes"), list) else [],
+                           "evidencias": ids("evidencias")}}
+    quem = str(body.get("quem") or "Eduardo (cockpit)")[:60]
+    with _conv_lock:
+        doc = _conversa_load(cid)
+        if any(a.get("tipo") == "registrar_decisao" and a.get("status") in ("confirmada", "rodando", "pr")
+               for a in doc.get("acoes") or []):
+            raise HTTPException(409, "a decision of this conversation is already being recorded")
+        acoes = doc.setdefault("acoes", [])
+        a = {"n": len(acoes) + 1, "tipo": "registrar_decisao", "params": params,
+             "descricao": ("muda " + alvo if alvo else "nova decisão") + f" — {status}: {texto}",
+             "mudancas": [], "turno": (doc.get("rascunho") or {}).get("turno"),
+             "status": "confirmada", "confirmado_por": quem, "confirmado_em": time.time(),
+             "confirmado_utc": _utc(), "proposta_em": time.time()}
+        acoes.append(a)
+        _conversa_save(doc)
+    _bump()
+    log.info("conversa %s decisao confirmada por %s", cid, quem)
+    return _conversa_completa(doc)
+
+
+def _acoes_confirmadas() -> list[dict]:
+    out = []
+    for d in reversed(_conversas()):
+        for a in d.get("acoes") or []:
+            if a.get("status") == "confirmada":
+                out.append({**a, "conversa": d["id"], "entidade": d.get("entidade")})
+    out.sort(key=lambda a: a.get("confirmado_em") or 0)
+    return out
+
+
+@app.get("/acoes", dependencies=[Depends(require_token)])
+def acoes_get(status: str = Query(default="confirmada")):
+    """Actions waiting for the runner (oldest confirmation first)."""
+    if status != "confirmada":
+        raise HTTPException(400, "only status=confirmada")
+    return {"acoes": _acoes_confirmadas()}
+
+
+@app.put("/conversas/{cid}/acoes/{n}", dependencies=[Depends(require_token)])
+async def conversa_acao_runner(cid: str, n: int, request: Request):
+    """The runner moves an action on: {status, erro?, pr?, branch?, commit?, visivel?, etapa?}."""
+    body = await _json_body(request)
+    if "status" in body and body["status"] not in ACAO_STATUS:
+        raise HTTPException(400, "bad status")
+    with _conv_lock:
+        doc = _conversa_load(cid)
+        a = _acao(doc, n)
+        if a.get("status") in ("proposta", "descartada"):
+            raise HTTPException(409, f"action is {a.get('status')} — only the cockpit confirms")
+        a.update({k: v for k, v in body.items() if k in ACAO_RUNNER_FIELDS})
+        if a.get("tipo") == "registrar_decisao" and body.get("decisao"):
+            doc["decisao"] = {"id": str(body["decisao"])[:10], "acao": n}
+        _conversa_save(doc)
+    _bump()
+    return _conversa_completa(doc)
 
 
 # ------------------------------------------------------------- veredictos ----
