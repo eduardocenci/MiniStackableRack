@@ -28,6 +28,7 @@ removed on 2026-08-29 (decisão Eduardo: camera on the Pi screen not needed).
 | [`docker/ups-monitor/`](docker/ups-monitor/) | container, 0.5 s loop, own image: reads the rack **nobreak** over USB-serial → WhatsApp **Casa Blumenau** on *falta de energia* (≥ 10 s on battery), *bateria < 20 %* and *energia voltou*. Counts every transfer to battery (*ativações*) for the globalnet nobreak card (`:8795`, `GET /api/stats`). Decisão Eduardo 11/11/2026 |
 | [`docker/house-sync/`](docker/house-sync/) | container, 30 s loop, stock Python image (no build): fetches the ARA cockpit's derived database **`house.db`** and page bundle from the home-ara GitHub release `house-db` into globalnet's data volume (`house/ara/`), checks sha256 + SQLite integrity, swaps atomically, keeps 3 releases. `:8798/health`. **Consumer: the globalnet container** (`/house/ara`, `/api/house/ara/db/...`). Runbook: globalnet `docs/runbooks/house-sync.md` |
 | wayvnc | VNC access to the desktop session |
+| [`tailscale-exit-node/`](tailscale-exit-node/) | Tailscale exit node — tailnet clients can route their internet traffic out through the bnu WAN (since 2026-10-18) |
 
 ## Docker auto-update cron (and disk-space guard)
 
