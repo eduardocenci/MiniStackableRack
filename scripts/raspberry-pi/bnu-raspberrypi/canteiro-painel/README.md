@@ -215,7 +215,7 @@ the messages per refresh.
 
 ## `/veiculos/*` — the cockpit's Veículos view (2026-12-03)
 
-globalnet's house cockpit (`/house/ara#veiculos`, globalnet#99) reads the vehicle register here:
+globalnet's house cockpit (`/house/ara#registros/veiculos` — the old `#veiculos` address still lands there; globalnet#99) reads the vehicle register here:
 a contact opens its vehicles, their visit dates and the evidence frames (pedido Eduardo 2026-12-03).
 
 - `GET /veiculos/cockpit.json` — home-ara's export `veiculos/painel/cockpit.json` (pushed by
