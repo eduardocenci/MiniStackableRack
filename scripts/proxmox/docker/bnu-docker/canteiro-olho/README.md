@@ -6,6 +6,8 @@ Cactus (51 M de parâmetros, 22 MB, só CPU, Apache 2.0) sobre os quadros das
 quatro lentes do canteiro ARA e guarda cada leitura — objetos com caixa,
 texto lido na imagem, cena — num SQLite com busca por texto.
 
+> **DESATIVADO em 06/12/2026 (decisão Eduardo: desempenho baixo — ~4,5 s por leitura, tipo de caminhão 2 de 44).** O container foi parado e removido (`docker compose down`) no mesmo dia em que subiu; nada roda. O código fica aqui como registro do teste; os dados do teste ficaram em `/opt/canteiro-olho/data/` e `/opt/mirage-fase0/` no LXC. O texto abaixo descreve o serviço como rodou.
+
 **Painel: <http://bnu-proxmox-docker:8797/>** (só tailnet/LAN) — as quatro
 lentes ao vivo com o que o modelo leu, e a busca em tudo o que foi guardado
 ("caminhão", "pessoa", "carrinho", o texto de uma placa…).
