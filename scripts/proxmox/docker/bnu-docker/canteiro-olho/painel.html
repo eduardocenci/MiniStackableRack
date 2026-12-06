@@ -163,14 +163,17 @@ async function agora() {
   $('#estado').textContent = a.leituras_24h + ' leituras em 24 h · ' + a.total + ' guardadas' + (a.desde ? ' desde ' + quando(a.desde) : '') + ' · guarda ' + a.retencao_dias + ' dias' + (a.fila > 2 ? ' · fila ' + a.fila : '');
 }
 
-let off = 0;
+let off = 0, vez = 0;
 async function busca(nova) {
-  if (nova) { off = 0; $('#grade').replaceChildren(); }
+  const minha = ++vez;
+  if (nova) off = 0;
   const q = $('#q').value.trim(); termos = q.toLowerCase().split(/\s+/).filter(Boolean);
   const p = new URLSearchParams({ q, camera: $('#fcam').value, tipo: $('#ftipo').value, offset: off, limit: 48 });
   if (+$('#fper').value) p.set('de', Date.now() / 1000 - $('#fper').value * 3600);
   if ($('#ftxt').checked) p.set('texto', '1');
   let r; try { r = await (await fetch('/api/busca?' + p)).json(); } catch { $('#conta').textContent = 'A busca falhou — tente de novo.'; return; }
+  if (minha !== vez) return;  // chegou uma busca mais nova: esta resposta não vale mais
+  if (nova) $('#grade').replaceChildren();
   if (r.erro) { $('#conta').textContent = 'A busca não entendeu o texto: ' + r.erro; return; }
   $('#conta').textContent = r.total ? r.total + (r.total === 1 ? ' leitura' : ' leituras') + (q ? ' com “' + q + '”' : '') : 'Nada encontrado' + (q ? ' para “' + q + '” nesse período. O modelo nomeia em inglês; palavras comuns em português são traduzidas.' : '.');
   for (const o of r.itens) {
