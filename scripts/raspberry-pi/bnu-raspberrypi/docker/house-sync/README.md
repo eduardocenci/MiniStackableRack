@@ -24,10 +24,12 @@ without rebuilding or redeploying anything.
   uploads them, manifest last.
 - **Consumer**: the `globalnet` container on the same host. It mounts the same
   volume at `/app/data`, reads `house/ara/current.json`, answers
-  `/api/house/ara` and `/api/house/ara/db/...` from the file and serves the
-  bundle at `/house/ara`. It never writes there. If `status.json` is older
-  than 15 min (this container stopped) globalnet goes back to reading GitHub
-  itself, as before.
+  `/api/house/ara/db/...` from the file and serves the bundle at `/house/ara`.
+  It never writes there. This is the cockpit's only source since 06/12/2026
+  (cockpit plan, step 8: the whole-house payload `GET /api/house/ara` and the
+  GitHub fallback were retired — it answers 410): with this container stopped
+  the last release stays in place and `/api/house/ara/db` shows the age of the
+  last check (`sync.age_s`).
 
 ## What one round does (every 30 s)
 
@@ -37,8 +39,8 @@ without rebuilding or redeploying anything.
    older than the one in place is refused.
 3. Downloads `house-<id>.db.gz` and `ui-<id>.tar.gz`, checks each sha256,
    unpacks into `releases/.tmp-<id>/`, checks the database (SQLite
-   `quick_check`, the `sha` inside equals the manifest's, the `legacy` view
-   exists) and refuses archive members that leave their folder.
+   `quick_check`, the `sha` inside equals the manifest's, the `hoje` view
+   exists — the landing page's; until 06/12/2026 it asked for the old `legacy` view) and refuses archive members that leave their folder.
 4. Renames the folder to `releases/<id>/`, then replaces `current.json`
    atomically — a reader sees the old release or the new one, never half.
 5. Keeps the 3 newest releases on disk, deletes the rest.

@@ -20,7 +20,7 @@ def make_db(path, sha):
         "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);"
         "CREATE TABLE views(name TEXT PRIMARY KEY, etag TEXT, bytes INTEGER, gz BLOB);")
     con.execute("INSERT INTO meta VALUES ('sha', ?)", (sha,))
-    con.execute("INSERT INTO views VALUES ('legacy', 'e', 2, ?)", (gzip.compress(b"{}"),))
+    con.execute("INSERT INTO views VALUES ('hoje', 'e', 2, ?)", (gzip.compress(b"{}"),))
     con.commit()
     con.close()
     return gzip.compress(path.read_bytes())

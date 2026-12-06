@@ -148,8 +148,10 @@ def check_db(path, manifest):
         meta = dict(con.execute("SELECT key, value FROM meta"))
         if manifest.get("sha") and meta.get("sha") != manifest["sha"]:
             raise ValueError(f"house.db is {meta.get('sha')}, manifest says {manifest['sha']}")
-        if not con.execute("SELECT 1 FROM views WHERE name = 'legacy'").fetchone():
-            raise ValueError("house.db has no `legacy` view")
+        # `hoje` is the landing page's view; the whole-house `legacy` view this
+        # check asked for until 06/12/2026 was retired (cockpit plan, step 8)
+        if not con.execute("SELECT 1 FROM views WHERE name = 'hoje'").fetchone():
+            raise ValueError("house.db has no `hoje` view")
     finally:
         con.close()
 
