@@ -8,11 +8,11 @@ USB; it reads the UPS from the **`nut-upsd`** container of the same Pi
 
 | | |
 |---|---|
-| Mode | **`shadow`** since 26/11/2026 — messages go to Casa SmokeTests with `[sombra]`. `live` needs the mia group JID in `ALERT_JID` (there is no `MIA_WHATSAPP_GROUP_JID` in `.env` yet) and Eduardo's OK |
+| Mode | **`live`** since 26/11/2026 — messages go to **Casa Miami** (`ALERT_JID` = `MIA_WHATSAPP_GROUP_JID`); it ran in `shadow` (Casa SmokeTests, `[sombra]`) for its first hours. The repo said `shadow` until 05/12/2026: the go-live was made on the Pi only and copied back then |
 | Poll | `POLL_S=1` (nut-upsd itself polls the UPS every 1 s) |
 | Readings | input/output V, load % and estimated watts (`load_w` = % × 600 W), battery %, runtime (the UPS's estimate), battery V. No temperature |
 | Outage | `ups.status` contains `OB` and no self-test is running, or input < 80 V |
-| Messages | `MIA — Falta de energia` · `Bateria do nobreak abaixo de 20 %` · `Energia voltou`; clock America/New_York |
+| Messages | `MIA — Falta de energia` · `Bateria do nobreak abaixo de 20 %` · `Energia voltou`; clock America/New_York. When the battery runs out and the Pi boots again inside the outage, the volta says when the rack went off and for how long (`DARK_OFF` = `o rack ficou desligado`, `DARK_IMPACT` = `internet e Home Assistant fora do ar`) — the rule of the bnu twin since 05/12/2026 |
 | State | `/var/lib/ups-monitor/ups.db` on the Pi |
 
 Not verified yet: a real outage (the UPS has only been seen `OL`).
