@@ -60,7 +60,7 @@ Credentials come from the relay's live `~/canteiro-relay/mediamtx.yml` (never ty
 session per camera, kept alive; a re-login only when the session expired, ≥ 10 min apart, ≤ 12
 per day. A refused login writes `login_recusado`, creates `/var/lib/im9-sonda/BLOQUEADO-<cam>`
 and that camera is never tried again until a human deletes the file (rule of 2026-11-28: about
-ten refused logins lock an iM9). Nothing is ever written to the cameras.
+ten refused logins lock an iM9). Nothing is written to the cameras except `destrava` (below), and only while its flag file exists.
 
 ## Install / update
 
