@@ -28,6 +28,7 @@ RONDA_S = float(os.environ.get("RONDA_S", "60"))            # cada lente é reli
 PARADO_MAX_S = float(os.environ.get("PARADO_MAX_S", "600"))  # quadro igual: relê mesmo assim depois disso
 DIFF_MIN = float(os.environ.get("DIFF_MIN", "3.0"))          # diferença média (0-255) que conta como mudança
 EVENTO_ROTULOS = os.environ.get("EVENTO_ROTULOS", "car")     # eventos do Frigate que ganham leitura + recorte
+EVENTOS_ATRAS_H = float(os.environ.get("EVENTOS_ATRAS_H", "24"))  # ao iniciar, retoma os eventos destas horas
 RETENCAO_DIAS = float(os.environ.get("RETENCAO_DIAS", "7"))
 PORT = int(os.environ.get("PORT", "8797"))
 DATA = os.environ.get("DATA_DIR", "/data")
@@ -233,7 +234,7 @@ def agenda_rondas():
 def vigia_eventos():
     if not EVENTO_ROTULOS:
         return
-    desde = time.time() - 3600
+    desde = time.time() - EVENTOS_ATRAS_H * 3600
     vistos = set()
     while True:
         try:
@@ -242,12 +243,13 @@ def vigia_eventos():
             evs = json.loads(http(f"{FRIGATE}/events?{q}"))
             with db() as c:
                 ja = {r[0] for r in c.execute("SELECT evento FROM obs WHERE evento IS NOT NULL AND ts > ?",
-                                              (desde - 7200,))}
+                                              (desde - 86400,))}
             for ev in sorted(evs, key=lambda e: e["start_time"]):
                 pronto = ev.get("end_time") or time.time() - ev["start_time"] > 20
                 if pronto and ev["id"] not in ja and ev["id"] not in vistos:
                     vistos.add(ev["id"])
-                    poe(1, "evento", ev)
+                    # evento antigo (retomada depois de uma parada) não passa à frente das rondas
+                    poe(1 if time.time() - ev["start_time"] < 600 else 9, "evento", ev)
             desde = max(desde, time.time() - 6 * 3600)
         except Exception as e:
             print("erro eventos", repr(e)[:200], flush=True)
@@ -292,8 +294,9 @@ def consulta_fts(q):
     partes = []
     for termo in q.lower().replace('"', " ").split():
         sem = termo.translate(str.maketrans("áàâãéêíóôõúç", "aaaaeeiooouc"))
-        alts = {termo, sem} | set(PT_EN.get(sem, []))
-        partes.append("(" + " OR ".join(f'"{a}"*' for a in sorted(alts)) + ")")
+        # o que a pessoa digitou vale como começo de palavra; a tradução, só a palavra inteira
+        alts = [f'"{a}"*' for a in sorted({termo, sem})] + [f'"{a}"' for a in sorted(PT_EN.get(sem, []))]
+        partes.append("(" + " OR ".join(alts) + ")")
     return " AND ".join(partes)
 
 

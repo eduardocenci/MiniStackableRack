@@ -15,6 +15,7 @@ services:
       PARADO_MAX_S: "600"    # imagem parada: relê mesmo assim a cada 10 min
       DIFF_MIN: "3.0"
       EVENTO_ROTULOS: "car"  # eventos do Frigate que ganham leitura + recorte do veículo
+      EVENTOS_ATRAS_H: "96"  # ao iniciar, retoma os eventos de veículo das últimas 96 h (os já lidos não repetem)
       RETENCAO_DIAS: "7"
       CACTUS_TELEMETRY: "0"
       HF_HUB_OFFLINE: "1"
