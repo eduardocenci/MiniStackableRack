@@ -6,6 +6,13 @@
 #   chat         chat JID to watch ("<id>@g.us" for groups)
 #   from_me      true = only messages sent by the WAHA account itself (wake words)
 #   participant  optional sender JID filter within a group
+#   senders      optional {name: "me" | participant JID}: only these may fire the
+#                rule ("me" = typed by the WAHA account's owner; service posts
+#                through the same account carry no participant and never count)
+#   queue        "perguntas" = the match becomes a question in the Ask queue
+#                (/data/perguntas, GET/PUT /perguntas) and not a pending job;
+#                the question is the body without the matched trigger
+#   audiencia    for queue: perguntas — who will read the answer ("grupo")
 #   pattern      case-insensitive regex the message body must match
 #   modes        {mode-name: extra-regex} — first match wins, else "default"
 #   notify_url   optional URL POSTed on match (job JSON, X-Listener-Token header)
@@ -37,3 +44,17 @@ rules:
     chat: "120363402090094156@g.us"
     from_me: true
     pattern: '^\S+\s+\*[^*]+ no canteiro\* — \d{1,2}:\d{2}'
+
+  # Perguntar (home-ara decision 0024, cockpit plan step 6) — "Claudinho, <pergunta>"
+  # in the obra group, from Eduardo or Jorge ONLY (decision 6 of the plan,
+  # 05/12/2026); anyone else is ignored. The question enters the Ask queue with
+  # audience `grupo` (the answer leaves out the internal-only records); the
+  # runner on mia-desktop (`python -m canteiro.perguntas loop`) answers it.
+  - name: pergunta
+    chat: "120363402090094156@g.us"
+    senders:
+      Eduardo: "me"
+      Jorge: "146179362975790@lid"
+    pattern: '^\s*claudinho\s*[,:]\s*(?=\S)'
+    queue: perguntas
+    audiencia: grupo
