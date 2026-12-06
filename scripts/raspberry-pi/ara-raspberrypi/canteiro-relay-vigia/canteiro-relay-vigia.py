@@ -394,7 +394,8 @@ def tail_lines(kind, since):
 
 
 def antena_json(hours):
-    """Per minute what the antenna said, and its outage / restart events, for the last `hours`."""
+    """Per minute what the antenna said (loss, latency, throughput up/down), and its outage /
+    restart events, for the last `hours`."""
     since = time.time() - hours * 3600
     mins = []
     for r in tail_lines("amostras", since):
@@ -406,7 +407,10 @@ def antena_json(hours):
         if ts >= since - 60:
             mins.append({"ts": ts, "ok": a is not None, "perda": a and a.get("perda"),
                          "s_sem_link": a and a.get("s_sem_link"), "lat_ms": a and a.get("lat_ms"),
-                         "uptime_s": a and a.get("uptime_s")})
+                         "uptime_s": a and a.get("uptime_s"),
+                         # measured throughput of the antenna in that minute (what crossed it,
+                         # mostly the cameras' upload) - not a speed test; cockpit graphs 2026-12-06
+                         "up_Mbps": a and a.get("up_Mbps"), "down_Mbps": a and a.get("down_Mbps")})
     evs = []
     for r in tail_lines("eventos", since):
         if r.get("ev") in ("antena_queda", "antena_reiniciou"):
