@@ -38,7 +38,15 @@ relay `canteiro-alt`) or `cam2` (192.168.1.106, relay `canteiro2-alt`):
 | `arquivo` | every 5 min (new files only) | `lente`, `ini`, `fim`, `dur`, `bytes`, `eventos` |
 | `parada_ini` / `parada_fim` | relay inbound bytes of the fixed main < 6 KB/s for ≥ 10 s (audio only) | `desde`, `dur_s` |
 | `sessao_nova` | once per stall, 20 s in (≤ 6/h per camera, TCP and UDP alternating) | `quadros` received in 8 s on a FRESH RTSP session straight to the camera's fixed main |
+| `destrava` | only while `/var/lib/im9-sonda/DESTRAVA` exists: once per stall, 60 s in (≤ 4/h per camera) | the camera's `Encode` table read and written back **unchanged** on the live session (no extra login): `ok`, `aos_s`, `s`; the stall's `parada_fim` right after tells whether it un-stuck the main |
 | `login`, `erro`, `sessao_expirou`, `eventos_erro`, `login_recusado` | housekeeping | |
+
+**`destrava` (2026-12-06, deployed off).** On 2026-12-06 16:02:58 a real encode change written
+during a hang of camera 1 brought its fixed main back in the same second (105 s instead of the
+~6 min watchdog). `destrava` tests whether rewriting the SAME config does it too — if yes, it is
+both a diagnosis (the hang is in the encoder/stream state) and a recovery. It is the only write
+the probe can make, and it is off unless the file exists: `touch /var/lib/im9-sonda/DESTRAVA`
+turns it on, `rm` turns it off, no restart. Eduardo asked to wait 2 h of experiment 12 first.
 
 How to read a stall: `sessao_nova.quadros = 0` → the camera's encoder/buffer of that main is
 stuck (any client gets nothing); `> 0` → only the relay's session is stuck. `estado.rtt_ms`

@@ -13,7 +13,13 @@ Per camera, ONE RPC2 login kept alive (global.keepAlive), and:
                 main, video only, 8 s — frames received tell "camera encoder dead" (0) from
                 "only the relay session is stuck" (> 0)
 
-Never writes to the camera. Credentials come from the relay's live mediamtx.yml (never typed).
+  * destrava  — ONLY when the file <saida>/DESTRAVA exists: once per stall, DESTRAVA_APOS_S into it,
+                the camera's own Encode table is read and written back UNCHANGED (configManager
+                setConfig on the live session, no extra login), to test whether rewriting the encode
+                config un-sticks the hung fixed main (2026-12-06: a real change did, 16:02:58).
+                At most DESTRAVA_MAX_H per hour per camera.
+
+Without the DESTRAVA file it never writes to the camera. Credentials come from the relay's live mediamtx.yml (never typed).
 Login policy (2026-11-28 rule, ~10 refused logins lock the camera): a refused login stops that
 camera's probe for good (no retry); a re-login is only attempted when the session expired, at most
 once per 10 min and 12 per day.
@@ -33,6 +39,8 @@ ESTADO_S, ARQ_S, BYTES_S = 30, 300, 5
 PARADA_KBPS = 6.0          # below this the path carries audio only (AAC 16 kHz ≈ 3 KB/s)
 PARADA_MIN_S = 10          # sustained this long = stall start
 SESSAO_APOS_S, SESSAO_MAX_H = 20, 6
+DESTRAVA_APOS_S, DESTRAVA_MAX_H = 60, 4   # after the fresh-session probe (20 s + up to 30 s)
+SESSOES = {}                              # nome -> live Cam (set by roda_cam)
 
 LOCK = threading.Lock()
 SAIDA = "/var/lib/im9-sonda"
@@ -68,6 +76,7 @@ class Cam:
     def __init__(self, nome, ip):
         self.nome, self.ip, self.id, self.sid = nome, ip, 0, None
         self.logins_dia, self.dia, self.ultimo_login = 0, None, 0
+        self.lk = threading.Lock()
 
     def _post(self, url, body, timeout=10):
         req = urllib.request.Request("http://%s/%s" % (self.ip, url), json.dumps(body).encode(),
@@ -76,8 +85,9 @@ class Cam:
             return json.loads(r.read())
 
     def call(self, method, params=None, obj=None):
-        self.id += 1
-        body = {"method": method, "params": params or {}, "id": self.id, "session": self.sid}
+        with self.lk:
+            self.id += 1
+            body = {"method": method, "params": params or {}, "id": self.id, "session": self.sid}
         if obj is not None:
             body["object"] = obj
         r = self._post("RPC2", body)
@@ -223,9 +233,28 @@ def sessao_nova(nome, ip, transporte="tcp"):
     grava(nome, "sessao_nova", transporte=transporte, quadros=quadros, s=round(time.time() - t0, 1), erro=erro)
 
 
+def destrava(nome, parada_ini):
+    """Rewrite the camera's Encode table unchanged (test: does it un-stick the fixed main?)."""
+    cam, t0 = SESSOES.get(nome), time.time()
+    if cam is None or not cam.sid:
+        grava(nome, "destrava", ok=False, erro="sem sessao", ini=round(parada_ini, 1)); return
+    try:
+        r = cam.call("configManager.getConfig", {"name": "Encode"})
+        tab = (r.get("params") or {}).get("table") if r.get("result") else None
+        if not tab:
+            grava(nome, "destrava", ok=False, erro="getConfig: %s" % json.dumps(r)[:200], ini=round(parada_ini, 1)); return
+        w = cam.call("configManager.setConfig", {"name": "Encode", "table": tab, "options": []})
+        grava(nome, "destrava", ok=bool(w.get("result")), ini=round(parada_ini, 1),
+              aos_s=round(t0 - parada_ini, 1), s=round(time.time() - t0, 2),
+              resposta=None if w.get("result") else json.dumps(w)[:200])
+    except Exception as e:  # noqa
+        grava(nome, "destrava", ok=False, erro=repr(e)[:200], ini=round(parada_ini, 1))
+
+
 def vigia_relay(nome, ip, caminho, parar):
     """Stall start/end of the fixed main as the relay sees it (inbound bytes of the path)."""
     ant, parada_ini, abaixo_desde, sessoes, transp, sessao_feita = None, None, None, [], "tcp", False
+    destravas, destrava_feita = [], False
     while not parar.is_set():
         try:
             with urllib.request.urlopen(API + caminho, timeout=3) as r:
@@ -237,7 +266,7 @@ def vigia_relay(nome, ip, caminho, parar):
             if parada_ini:
                 grava(nome, "parada_fim", ini=round(parada_ini, 1), dur_s=round(t - parada_ini, 1),
                       motivo="relay sem fonte")
-            ant, parada_ini, abaixo_desde, sessao_feita = None, None, None, False
+            ant, parada_ini, abaixo_desde, sessao_feita, destrava_feita = None, None, None, False, False
             parar.wait(BYTES_S); continue
         if ant and b >= ant[0]:
             kbps = (b - ant[0]) / 1024.0 / max(t - ant[1], 0.1)
@@ -253,10 +282,17 @@ def vigia_relay(nome, ip, caminho, parar):
                         sessoes.append(t)
                         threading.Thread(target=sessao_nova, args=(nome, ip, transp), daemon=True).start()
                         transp = "udp" if transp == "tcp" else "tcp"
+                if (parada_ini and t - parada_ini >= DESTRAVA_APOS_S and not destrava_feita
+                        and os.path.exists(os.path.join(SAIDA, "DESTRAVA"))):
+                    destrava_feita = True
+                    destravas = [x for x in destravas if t - x < 3600]
+                    if len(destravas) < DESTRAVA_MAX_H:
+                        destravas.append(t)
+                        threading.Thread(target=destrava, args=(nome, parada_ini), daemon=True).start()
             else:
                 if parada_ini:
                     grava(nome, "parada_fim", ini=round(parada_ini, 1), dur_s=round(t - parada_ini, 1))
-                parada_ini, abaixo_desde, sessao_feita = None, None, False
+                parada_ini, abaixo_desde, sessao_feita, destrava_feita = None, None, False, False
         elif ant and b < ant[0] and parada_ini:   # relay reopened the source: counter reset
             grava(nome, "relay_reabriu", ini=round(parada_ini, 1))
         ant = (b, t)
@@ -278,6 +314,7 @@ def roda_cam(nome, ip, parar):
                 raise
             except Exception as e:  # noqa - camera unreachable before the password step
                 grava(nome, "erro_login", erro=repr(e)[:300]); parar.wait(60); continue
+            SESSOES[nome] = cam
             threading.Thread(target=_eventos_loop, args=(cam, ev), daemon=True).start()
             ult_arq, primeira = 0, True
             while not parar.is_set():
