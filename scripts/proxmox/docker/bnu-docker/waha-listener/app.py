@@ -38,6 +38,8 @@ Env:
   MEDIA_BACKFILL_DAYS  repair window, default 30 (≈ WhatsApp CDN retention)
   MEDIA_REPAIR_HOURS   repair pass period, default 6; 0 = no repair thread
   MEDIA_MAX_PASSES     failed passes before a media is left alone, default 3
+  PERGUNTAS_MAX_HORA   questions accepted per hour (all origins), default 20
+  PERGUNTAS_MAX_DIA    questions accepted per 24 h (all origins), default 60
 
 Data layout (volume):
   /data/chats/<jid>/messages.jsonl    one line per archived message
@@ -51,6 +53,12 @@ Data layout (volume):
                                       off-LAN consumer (Claudinho) gets it at once
                                       without an inbound port (2026-12-05)
   /data/processed/<rule>/<job>.json   acked jobs (moved on /ack)
+  /data/perguntas/<id>.json           the Ask queue of the ARA cockpit (home-ara
+                                      decision 0024): one file per question — from the
+                                      cockpit (POST /perguntas) or from the obra group
+                                      (a rule with `queue: perguntas`) — with its status
+                                      and, once the runner on mia-desktop answered, the
+                                      answer, the ids it cites, model, cost and duration
   /data/veredictos/<YYYY-MM-DD>.json  Claudinho's truck verdicts of the day, as
                                       CONFIRMED by the group (PUT /veredictos/{dia},
                                       whole day replaced; canteiro-painel reads it)
@@ -139,7 +147,8 @@ def archived_chats(cfg: dict) -> set[str] | None:
     explicit = set(cfg["archive_chats"])
     if "*" in explicit:
         return None
-    return explicit | {r["chat"] for r in cfg["rules"] if r.get("chat")}
+    # a rule with `archive: false` listens to its chat without archiving it
+    return explicit | {r["chat"] for r in cfg["rules"] if r.get("chat") and r.get("archive") is not False}
 
 
 # ----------------------------------------------------------------- auth ----
@@ -553,7 +562,8 @@ async def webhook(request: Request, token: str = Query(default="")):
         chat = alt.replace("@s.whatsapp.net", "@c.us")
     cfg = load_rules()
     wanted = archived_chats(cfg)
-    if wanted is not None and chat not in wanted:
+    so_regras = wanted is not None and chat not in wanted
+    if so_regras and not any(r.get("archive") is False and r.get("chat") == chat for r in cfg["rules"]):
         # Silent drops hid the 2026-08-02 LID addressing break for 3 days —
         # always log the rejected chat id and raw routing key (ids, no body).
         log.info("ignored chat %r key=%s", chat,
@@ -573,12 +583,13 @@ async def webhook(request: Request, token: str = Query(default="")):
         "media_mime": media.get("mimetype") or "",
         "media_name": media.get("filename") or "",
     }
-    append_message(rec)
-    global _msg_gen
-    with _msg_cond:
-        _msg_gen += 1
-        _msg_cond.notify_all()
-    if rec["has_media"]:
+    if not so_regras:
+        append_message(rec)
+        global _msg_gen
+        with _msg_cond:
+            _msg_gen += 1
+            _msg_cond.notify_all()
+    if rec["has_media"] and not so_regras:
         # own pool, not BackgroundTasks: the retry schedule sleeps for minutes
         # and must not hold the threadpool the sync endpoints run on
         _media_pool.submit(archive_media, rec["id"], chat, media,
@@ -588,12 +599,24 @@ async def webhook(request: Request, token: str = Query(default="")):
     for rule in cfg["rules"]:
         if rule.get("chat") and rule["chat"] != chat:
             continue
+        if so_regras and rule.get("archive") is not False:
+            continue                         # chat not archived: only its `archive: false` rules
         if rule.get("from_me") and not rec["from_me"]:
             continue
         if rule.get("participant") and rule["participant"] != rec["participant"]:
             continue
+        quem = ""
+        if rule.get("senders"):
+            quem = rule_sender(rule, rec)
+            if not quem:
+                continue                     # anyone else: ignored, no trace beyond the archive
         pattern = rule.get("pattern")
         if pattern and not re.search(pattern, rec["body"], re.IGNORECASE):
+            continue
+        if rule.get("queue") == "perguntas":
+            texto = re.sub(pattern, "", rec["body"], count=1, flags=re.IGNORECASE).strip() if pattern else rec["body"].strip()
+            fired.append(pergunta_criar(texto, origem="whatsapp", audiencia=rule.get("audiencia") or "grupo",
+                                        quem=quem, message_id=rec["id"], chat=chat, ts=rec["ts"])["id"])
             continue
         mode = "default"
         for name, extra in (rule.get("modes") or {}).items():
@@ -601,7 +624,7 @@ async def webhook(request: Request, token: str = Query(default="")):
                 mode = name
                 break
         fired.append(queue_job(rule, rec, mode)["job_id"])
-    return {"ok": True, "archived": rec["id"], "jobs": fired}
+    return {"ok": True, "archived": None if so_regras else rec["id"], "jobs": fired}
 
 
 # ------------------------------------------------------------- read API ----
@@ -728,6 +751,189 @@ def chats():
     if not base.exists():
         return {"chats": []}
     return {"chats": sorted(p.name for p in base.iterdir() if p.is_dir())}
+
+
+# -------------------------------------------------------------- perguntas ----
+# The Ask queue of the ARA cockpit (home-ara decision 0024, cockpit plan step 6).
+# A question enters from the cockpit (globalnet proxies POST /perguntas) or from
+# the obra group (a rule with `queue: perguntas` and `senders`); the runner on
+# mia-desktop (`python -m canteiro.perguntas loop`, home-ara) long-polls
+# GET /perguntas?status=fila&wait=50&runner=1, answers in a read-only headless
+# Claude session and writes the answer back with PUT /perguntas/{id}. Plumbing
+# only: no LLM here, and the listener never sends the answer anywhere — the
+# runner does (WhatsApp), the cockpit reads it from here.
+PERGUNTAS_DIR = DATA_DIR / "perguntas"
+PERGUNTAS_MAX_HORA = int(os.environ.get("PERGUNTAS_MAX_HORA", "20"))
+PERGUNTAS_MAX_DIA = int(os.environ.get("PERGUNTAS_MAX_DIA", "60"))
+PERGUNTA_MAX_CHARS = 600
+PERGUNTA_STATUS = ("fila", "rodando", "respondida", "erro", "recusada")
+PERGUNTA_RUNNER_FIELDS = ("status", "resposta", "citados", "encontrado", "encaminhar", "modelo",
+                          "custo_usd", "dur_s", "dados", "envio", "erro", "iniciada", "concluida",
+                          "sessao", "passos", "tentativas")
+PERGUNTA_ID_RE = re.compile(r"^P-\d{8}-\d{6}-[0-9a-f]{4}$")
+_perg_lock = threading.Lock()
+_perg_runner = {"visto_epoch": None}
+
+
+def rule_sender(rule: dict, rec: dict) -> str:
+    """Who of the rule's `senders` wrote the message ('' = nobody on the list).
+    `senders` maps a name to `me` (the WAHA account itself, typed by its owner:
+    service posts carry no participant and never count) or to a participant JID."""
+    for nome, quem in (rule.get("senders") or {}).items():
+        if quem == "me":
+            if rec["from_me"] and rec.get("participant"):
+                return nome
+        elif quem and quem == rec.get("participant"):
+            return nome
+    return ""
+
+
+def _perguntas(limit: int = 0) -> list[dict]:
+    """Stored questions, newest first (the id sorts by creation time)."""
+    if not PERGUNTAS_DIR.exists():
+        return []
+    files = sorted(PERGUNTAS_DIR.glob("P-*.json"), reverse=True)
+    out = [d for d in (_read_json(f) for f in (files[:limit] if limit else files)) if d]
+    # two questions of the same second differ only by the random suffix
+    out.sort(key=lambda d: (d.get("criada") or 0, d.get("id") or ""), reverse=True)
+    return out
+
+
+def _pergunta_save(doc: dict) -> None:
+    PERGUNTAS_DIR.mkdir(parents=True, exist_ok=True)
+    path = PERGUNTAS_DIR / f"{doc['id']}.json"
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def pergunta_criar(texto: str, origem: str, audiencia: str, quem: str,
+                   message_id: str = "", chat: str = "", ts: float | None = None) -> dict:
+    """Queue one question. Over the hourly/daily limit it is stored as
+    `recusada` (never answered) so the refusal itself is on record."""
+    global _job_gen
+    now = time.time()
+    with _perg_lock:
+        recentes = [p for p in _perguntas(PERGUNTAS_MAX_DIA + 50)
+                    if p.get("status") != "recusada" and now - float(p.get("criada") or 0) < 86400]
+        hora = sum(1 for p in recentes if now - float(p.get("criada") or 0) < 3600)
+        motivo = None
+        if not texto:
+            motivo = "pergunta vazia"
+        elif hora >= PERGUNTAS_MAX_HORA:
+            motivo = f"limite de {PERGUNTAS_MAX_HORA} perguntas por hora"
+        elif len(recentes) >= PERGUNTAS_MAX_DIA:
+            motivo = f"limite de {PERGUNTAS_MAX_DIA} perguntas por dia"
+        doc = {
+            "id": time.strftime("P-%Y%m%d-%H%M%S-", time.gmtime(now)) + uuid.uuid4().hex[:4],
+            "criada": now, "criada_utc": _utc(),
+            "origem": origem, "audiencia": audiencia, "quem": quem,
+            "message_id": message_id, "chat": chat, "mensagem_ts": ts,
+            "texto": texto[:PERGUNTA_MAX_CHARS],
+            "status": "recusada" if motivo else "fila",
+            "erro": motivo, "resposta": None, "citados": [],
+        }
+        _pergunta_save(doc)
+    log.info("pergunta %s origem=%s quem=%s status=%s", doc["id"], origem, quem, doc["status"])
+    with _job_cond:
+        _job_gen += 1
+        _job_cond.notify_all()
+    return doc
+
+
+def _perguntas_envelope(items: list[dict]) -> dict:
+    return {"perguntas": items, "runner": dict(_perg_runner),
+            "limites": {"hora": PERGUNTAS_MAX_HORA, "dia": PERGUNTAS_MAX_DIA, "chars": PERGUNTA_MAX_CHARS}}
+
+
+@app.get("/perguntas", dependencies=[Depends(require_token)])
+def perguntas_get(status: str = Query(default=""), limit: int = Query(default=30, ge=1, le=500),
+                  wait: float = Query(default=0, ge=0), runner: int = Query(default=0)):
+    """Questions, newest first; `status=fila` = what waits for the runner (oldest
+    first). With `wait` and nothing matching, long-poll like /pending. `runner=1`
+    marks the caller as the answering runner (its last-seen time is what the
+    cockpit shows when questions wait because that machine is off)."""
+    def pick() -> list[dict]:
+        items = _perguntas(0 if status else limit)
+        if status:
+            items = [p for p in items if p.get("status") == status]
+            if status == "fila":
+                items.reverse()
+            items = items[:limit]
+        return items
+    if runner:
+        _perg_runner["visto_epoch"] = time.time()
+    with _job_cond:
+        seen = _job_gen
+    out = pick()
+    deadline = time.monotonic() + min(wait, LONGPOLL_MAX_S)
+    while not out and time.monotonic() < deadline:
+        with _job_cond:
+            if _job_gen == seen:
+                _job_cond.wait(timeout=max(0.0, deadline - time.monotonic()))
+            seen = _job_gen
+        out = pick()
+    if runner:
+        _perg_runner["visto_epoch"] = time.time()
+    return _perguntas_envelope(out)
+
+
+@app.get("/perguntas/{pid}", dependencies=[Depends(require_token)])
+def pergunta_get(pid: str):
+    if not PERGUNTA_ID_RE.match(pid or ""):
+        raise HTTPException(400, "bad id")
+    doc = _read_json(PERGUNTAS_DIR / f"{pid}.json")
+    if not doc:
+        raise HTTPException(404, "no such question")
+    return {**doc, "runner": dict(_perg_runner)}
+
+
+@app.post("/perguntas", dependencies=[Depends(require_token)])
+async def pergunta_post(request: Request):
+    """A question from the cockpit: {texto, quem?}. Audience is always `cockpit`
+    here — the group audience exists only for questions the webhook queued."""
+    try:
+        body = json.loads((await request.body()).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "body must be JSON")
+    texto = " ".join(str((body or {}).get("texto") or "").split()) if isinstance(body, dict) else ""
+    if not texto:
+        raise HTTPException(400, "texto is required")
+    if len(texto) > PERGUNTA_MAX_CHARS:
+        raise HTTPException(413, f"texto longer than {PERGUNTA_MAX_CHARS} characters")
+    doc = pergunta_criar(texto, origem="cockpit", audiencia="cockpit",
+                         quem=str(body.get("quem") or "cockpit")[:40])
+    if doc["status"] == "recusada":
+        return JSONResponse(status_code=429, content=doc)
+    return doc
+
+
+@app.put("/perguntas/{pid}", dependencies=[Depends(require_token)])
+async def pergunta_put(pid: str, request: Request):
+    """The runner's updates: status and, with the answer, everything logged about it."""
+    if not PERGUNTA_ID_RE.match(pid or ""):
+        raise HTTPException(400, "bad id")
+    raw = await request.body()
+    if len(raw) > 64 * 1024:
+        raise HTTPException(413, "too large")
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "body must be JSON")
+    if not isinstance(body, dict) or ("status" in body and body["status"] not in PERGUNTA_STATUS):
+        raise HTTPException(400, "bad body")
+    global _job_gen
+    with _perg_lock:
+        doc = _read_json(PERGUNTAS_DIR / f"{pid}.json")
+        if not doc:
+            raise HTTPException(404, "no such question")
+        doc.update({k: v for k, v in body.items() if k in PERGUNTA_RUNNER_FIELDS})
+        doc["atualizada_utc"] = _utc()
+        _pergunta_save(doc)
+    with _job_cond:
+        _job_gen += 1
+        _job_cond.notify_all()
+    return doc
 
 
 # ------------------------------------------------------------- veredictos ----

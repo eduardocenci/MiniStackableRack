@@ -227,6 +227,29 @@ under `ATUALIZA_AUTO=1`); the watcher itself writes only to Casa SmokeTests (a
 failed round, or what waits for Eduardo). Runbook: globalnet
 `docs/runbooks/atualiza-auto.md`.
 
+**A third standing consumer on mia-desktop (2026-12-05): the question runner**
+(`python -m canteiro.perguntas loop`, home-ara decision 0024 — *Perguntar*: uma
+pergunta sobre a obra feita na caixa Perguntar do cockpit `/house/ara` ou no grupo da
+obra com "Claudinho, …" recebe uma resposta tirada dos registros). It long-polls the
+listener's **question queue** (`GET /perguntas?status=fila&wait=50&runner=1`), answers
+each question in a **read-only** headless `claude-opus-5-5` session confined to a
+view of the registries (`~/wt/ara-perguntas/views/<commit>/<audience>/`; `--restricted`,
+no shell, no write) and writes the answer back with `PUT /perguntas/<id>`. Scheduled
+task **`ClaudinhoPerguntas`** (at logon): `pythonw.exe ~/wt/perguntas-loop.pyw`, a
+local launcher (copy of home-ara `scripts/perguntas_launcher.pyw`) with the same
+code clone, `MSR_PARENT_REPO` and long-lived token as the two above. Is it alive?
+`gitignore/perguntas/heartbeat.json`, or from the code clone
+`python -m canteiro.perguntas status`; questions and answers:
+`python -m canteiro.perguntas log -n 10` (`gitignore/perguntas/perguntas.jsonl`);
+from the cockpit side `curl -s http://bnu-raspberrypi:5001/api/house/ara/perguntas`
+(`runner.ativo`). One instance only (it binds `127.0.0.1:18792`). **Group answers
+are in shadow**: `PERGUNTAS_MODO` in this repo's `.env` (`sombra`, the default = the
+🫡 answer to a group question goes to Casa SmokeTests only; `live` = posted in the
+obra group, quoting the question — **only with Eduardo's OK**; read again for every
+question, no restart). Stop it: `Stop-ScheduledTask ClaudinhoPerguntas` (questions
+then wait in the queue and the cockpit box says so). Runbook: globalnet
+`docs/runbooks/perguntar.md`.
+
 **Auth of the headless sessions (2026-11-23):** the launcher reads
 `ARA_CLAUDE_CODE_OAUTH_TOKEN` from the root `.env` and exports it as
 `CLAUDE_CODE_OAUTH_TOKEN` — a long-lived token from `claude setup-token` (bundled CLI:
@@ -1482,7 +1505,7 @@ structure with placeholders and must be kept in sync.
   logins are in the unprefixed COMMON section.
 
 **Credential mirrors** (drift points — the root `.env` is authoritative, but
-these hold live copies): `bnu-raspberrypi:~/globalnet/.env`, HA `secrets.yaml`,
+these hold live copies): `bnu-raspberrypi:~/globalnet/.env` (since 2026-12-05 also `BNU_WAHA_LISTENER_TOKEN`, for the cockpit's Perguntar box), HA `secrets.yaml`,
 the NAS compose `.env` + `copyparty.local.conf`, on LXC 101
 `/opt/waha/docker-compose.yml` (hardcoded), `/opt/waha-listener/.env`,
 `/opt/condfy-bridge/.env`, `/opt/psvis-tracker/.env`, `/opt/weather-fusion/.env`,
