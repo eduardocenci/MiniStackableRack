@@ -14,7 +14,8 @@ Per camera, ONE RPC2 login kept alive (global.keepAlive), and:
                 "only the relay session is stuck" (> 0)
 
   * destrava  — ONLY when the file <saida>/DESTRAVA exists: at DESTRAVA_EM_S into a stall (as soon
-                as it is declared, and once more at 60 s if it is still on), the camera's own Encode table is read and written back UNCHANGED (configManager
+                as it is declared — only while audio still arrives, i.e. the encoder hang, not a network gap — and
+                once more at 60 s if it is still on), the camera's own Encode table is read and written back UNCHANGED (configManager
                 setConfig on the live session, no extra login), to test whether rewriting the encode
                 config un-sticks the hung fixed main (2026-12-06: a real change did, 16:02:58).
                 At most DESTRAVA_MAX_H per hour per camera.
@@ -37,9 +38,10 @@ CAMS = [  # name, ip, relay path of the fixed-lens main
 ]
 ESTADO_S, ARQ_S, BYTES_S = 30, 300, 1   # relay polled every second (was 5 s until 2026-12-06 20:45)
 PARADA_KBPS = 6.0          # below this the path carries audio only (AAC 16 kHz ≈ 3 KB/s)
-PARADA_MIN_S = 5           # sustained this long = stall start (10 s until 2026-12-06 20:45)
+PARADA_MIN_S = 2           # sustained this long = stall start (10 s until 2026-12-06 20:45, 5 s until 20:51)
+AUDIO_KBPS = 1.5           # the last 1 s window still carried audio: the hang, not a Wi-Fi gap
 SESSAO_APOS_S, SESSAO_MAX_H = 20, 6
-DESTRAVA_EM_S, DESTRAVA_MAX_H = (5, 60), 10   # rewrite at stall start, again at 60 s if still stalled
+DESTRAVA_EM_S, DESTRAVA_MAX_H = (2, 60), 20   # rewrite at stall start, again at 60 s if still stalled
 SESSOES = {}                              # nome -> live Cam (set by roda_cam)
 
 LOCK = threading.Lock()
@@ -283,7 +285,7 @@ def vigia_relay(nome, ip, caminho, parar):
                         threading.Thread(target=sessao_nova, args=(nome, ip, transp), daemon=True).start()
                         transp = "udp" if transp == "tcp" else "tcp"
                 if (parada_ini and destrava_n < len(DESTRAVA_EM_S)
-                        and t - parada_ini >= DESTRAVA_EM_S[destrava_n]
+                        and t - parada_ini >= DESTRAVA_EM_S[destrava_n] and kbps >= AUDIO_KBPS
                         and os.path.exists(os.path.join(SAIDA, "DESTRAVA"))):
                     destrava_n += 1
                     destravas = [x for x in destravas if t - x < 3600]
