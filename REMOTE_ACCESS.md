@@ -276,7 +276,10 @@ python scripts/devtool.py run bnu-raspberrypi "docker logs --tail 20 house-sync"
 
 Query it without a browser: `/api/house/ara/db/search?q=superbeton`,
 `/api/house/ara/db/entity/contrato:CON-014`, `/api/house/ara/db/events?ref=contrato:CON-014`,
-`/api/house/ara/db/view/contratos`. Token: `~/house-sync/.env` on the Pi holds
+`/api/house/ara/db/view/dinheiro/contratos` (the views a page reads; the list is in
+`/api/house/ara/db`). The whole-house payload `GET /api/house/ara` was retired on 2026-12-06
+(cockpit plan, step 8) and answers 410 — nothing reads GitHub for the cockpit's data any more.
+Token: `~/house-sync/.env` on the Pi holds
 `HOUSE_SYNC_TOKEN`, a copy of `HOME_ARA_GITHUB_TOKEN` from `~/globalnet/.env` (no new key in the
 root `.env`). The host is one setting (`COCKPIT_HOST` in the deploy commands). Details:
 `scripts/raspberry-pi/bnu-raspberrypi/docker/house-sync/README.md`. Runbook: globalnet
