@@ -147,7 +147,8 @@ def archived_chats(cfg: dict) -> set[str] | None:
     explicit = set(cfg["archive_chats"])
     if "*" in explicit:
         return None
-    return explicit | {r["chat"] for r in cfg["rules"] if r.get("chat")}
+    # a rule with `archive: false` listens to its chat without archiving it
+    return explicit | {r["chat"] for r in cfg["rules"] if r.get("chat") and r.get("archive") is not False}
 
 
 # ----------------------------------------------------------------- auth ----
@@ -561,7 +562,8 @@ async def webhook(request: Request, token: str = Query(default="")):
         chat = alt.replace("@s.whatsapp.net", "@c.us")
     cfg = load_rules()
     wanted = archived_chats(cfg)
-    if wanted is not None and chat not in wanted:
+    so_regras = wanted is not None and chat not in wanted
+    if so_regras and not any(r.get("archive") is False and r.get("chat") == chat for r in cfg["rules"]):
         # Silent drops hid the 2026-08-02 LID addressing break for 3 days —
         # always log the rejected chat id and raw routing key (ids, no body).
         log.info("ignored chat %r key=%s", chat,
@@ -581,12 +583,13 @@ async def webhook(request: Request, token: str = Query(default="")):
         "media_mime": media.get("mimetype") or "",
         "media_name": media.get("filename") or "",
     }
-    append_message(rec)
-    global _msg_gen
-    with _msg_cond:
-        _msg_gen += 1
-        _msg_cond.notify_all()
-    if rec["has_media"]:
+    if not so_regras:
+        append_message(rec)
+        global _msg_gen
+        with _msg_cond:
+            _msg_gen += 1
+            _msg_cond.notify_all()
+    if rec["has_media"] and not so_regras:
         # own pool, not BackgroundTasks: the retry schedule sleeps for minutes
         # and must not hold the threadpool the sync endpoints run on
         _media_pool.submit(archive_media, rec["id"], chat, media,
@@ -596,6 +599,8 @@ async def webhook(request: Request, token: str = Query(default="")):
     for rule in cfg["rules"]:
         if rule.get("chat") and rule["chat"] != chat:
             continue
+        if so_regras and rule.get("archive") is not False:
+            continue                         # chat not archived: only its `archive: false` rules
         if rule.get("from_me") and not rec["from_me"]:
             continue
         if rule.get("participant") and rule["participant"] != rec["participant"]:
@@ -619,7 +624,7 @@ async def webhook(request: Request, token: str = Query(default="")):
                 mode = name
                 break
         fired.append(queue_job(rule, rec, mode)["job_id"])
-    return {"ok": True, "archived": rec["id"], "jobs": fired}
+    return {"ok": True, "archived": None if so_regras else rec["id"], "jobs": fired}
 
 
 # ------------------------------------------------------------- read API ----

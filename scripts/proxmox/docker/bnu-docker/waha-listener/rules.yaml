@@ -6,6 +6,8 @@
 #   chat         chat JID to watch ("<id>@g.us" for groups)
 #   from_me      true = only messages sent by the WAHA account itself (wake words)
 #   participant  optional sender JID filter within a group
+#   archive      optional `false`: match this rule on its chat WITHOUT archiving the
+#                chat (messages, media); by default a rule's chat is archived
 #   senders      optional {name: "me" | participant JID}: only these may fire the
 #                rule ("me" = typed by the WAHA account's owner; service posts
 #                through the same account carry no participant and never count)
@@ -55,6 +57,20 @@ rules:
     senders:
       Eduardo: "me"
       Jorge: "146179362975790@lid"
+    pattern: '^\s*claudinho\s*[,:]\s*(?=\S)'
+    queue: perguntas
+    audiencia: grupo
+
+  # The same door in the test group (Casa SmokeTests), for Eduardo to try a
+  # question without writing in the obra group: "Claudinho, <pergunta>" typed by
+  # him there. Audience `grupo`, like the real one; the answer always goes back
+  # to Casa SmokeTests, whatever PERGUNTAS_MODO says. `archive: false` = this
+  # rule listens to the chat without archiving its messages or media.
+  - name: pergunta-teste
+    chat: "120363410899542847@g.us"
+    archive: false
+    senders:
+      Eduardo: "me"
     pattern: '^\s*claudinho\s*[,:]\s*(?=\S)'
     queue: perguntas
     audiencia: grupo

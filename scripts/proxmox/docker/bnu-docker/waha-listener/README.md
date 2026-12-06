@@ -46,7 +46,10 @@ loop` (home-ara, logon task `ClaudinhoPerguntas`), which long-polls `GET
 cost, duration, how recent the data was. The listener only stores: it never answers, and it sends
 nothing to WhatsApp (the runner does, with 🫡, to Casa SmokeTests while `PERGUNTAS_MODO=sombra`).
 Limits live here because both doors pass through: `PERGUNTAS_MAX_HORA` (20) and `PERGUNTAS_MAX_DIA`
-(60) — over them a question is stored as `recusada` and nothing runs. Runbook: globalnet
+(60) — over them a question is stored as `recusada` and nothing runs. A second rule, `pergunta-teste`, opens the same door in **Casa
+SmokeTests** for Eduardo alone (to try a question without writing in the obra group); it carries
+`archive: false` — the listener matches the rule on that chat without archiving its messages or
+media — and its answers always go back to Casa SmokeTests. Runbook: globalnet
 `docs/runbooks/perguntar.md`.
 
 ## Where it runs
