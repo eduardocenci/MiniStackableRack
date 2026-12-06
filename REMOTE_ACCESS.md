@@ -243,9 +243,9 @@ code clone, `MSR_PARENT_REPO` and long-lived token as the two above. Is it alive
 `python -m canteiro.perguntas log -n 10` (`gitignore/perguntas/perguntas.jsonl`);
 from the cockpit side `curl -s http://bnu-raspberrypi:5001/api/house/ara/perguntas`
 (`runner.ativo`). One instance only (it binds `127.0.0.1:18792`). **Group answers
-are in shadow**: `PERGUNTAS_MODO` in this repo's `.env` (`sombra`, the default = the
+are live since 2026-12-05** (Eduardo's OK): `PERGUNTAS_MODO` in this repo's `.env` (`sombra`, the default = the
 🫡 answer to a group question goes to Casa SmokeTests only; `live` = posted in the
-obra group, quoting the question — **only with Eduardo's OK**; read again for every
+obra group, quoting the question — what is set now; read again for every
 question, no restart). Stop it: `Stop-ScheduledTask ClaudinhoPerguntas` (questions
 then wait in the queue and the cockpit box says so). Runbook: globalnet
 `docs/runbooks/perguntar.md`.

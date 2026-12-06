@@ -44,7 +44,7 @@ loop` (home-ara, logon task `ClaudinhoPerguntas`), which long-polls `GET
 /perguntas?status=fila&wait=50&runner=1`, answers each question in a read-only headless session
 (`claude-opus-5-5`) and writes the answer back with `PUT /perguntas/<id>` — text, cited ids, model,
 cost, duration, how recent the data was. The listener only stores: it never answers, and it sends
-nothing to WhatsApp (the runner does, with 🫡, to Casa SmokeTests while `PERGUNTAS_MODO=sombra`).
+nothing to WhatsApp (the runner does, with 🫡, to the obra group since 2026-12-05, `PERGUNTAS_MODO=live`; to Casa SmokeTests with `sombra`).
 Limits live here because both doors pass through: `PERGUNTAS_MAX_HORA` (20) and `PERGUNTAS_MAX_DIA`
 (60) — over them a question is stored as `recusada` and nothing runs. A second rule, `pergunta-teste`, opens the same door in **Casa
 SmokeTests** for Eduardo alone (to try a question without writing in the obra group); it carries
