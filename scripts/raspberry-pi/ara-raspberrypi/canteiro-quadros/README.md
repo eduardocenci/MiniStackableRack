@@ -281,6 +281,22 @@ which stalled ~3× more than camera 2 before, now stalls ~5× less by day. Readi
 whatever runs with it) raises the rate, on top of a residual hang that is the camera's own —
 firmware/hardware. Keep running through Monday (street traffic) before deciding.
 
+## Experiment 11 — camera 1 HDR (WDR) off (since 2026-12-06 ~13:30 BRT)
+
+Eduardo turned off "HDR" in the Mibo app for camera 1, on top of everything of experiment 10.
+Read back over RPC2 at 13:35:59 (one read-only login, `~/im9-encode/videoin-192.168.1.56-*.json`):
+`VideoInOptions[0]` and `[1]` (both lenses, day/night/normal profiles) `WideDynamicRangeMode=0`,
+`WideDynamicRange=0`; `VideoInBacklight` `Mode=Off`. Camera 2 (control, read at 13:36:09) still has
+**WDR on on both lenses** (`WideDynamicRangeMode=1`, `WideDynamicRange=50`) — so HDR was the app
+default and camera 1 had it on until now (no earlier dump of these tables to prove it).
+
+Why it can matter: on these sensors WDR is a multi-exposure mode (two readouts per frame merged by
+the ISP), roughly doubling sensor and ISP load per lens, and it works hardest on a backlit scene by
+day — camera 1 looks at the bright street from under the roof, and the stalls are a daytime thing.
+Read as before: stalls per hour by time band, camera 1 against camera 2. Camera 1 now differs from
+its "before" in detection AND HDR; if its daytime stalls go to zero, re-enable one of them to
+separate.
+
 ## Install / update
 
 ```bash
