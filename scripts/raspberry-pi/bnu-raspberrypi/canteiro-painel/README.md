@@ -243,3 +243,18 @@ a contact opens its vehicles, their visit dates and the evidence frames (pedido 
 - Do not run image builds or test renders on bnu-raspberrypi while the picture is in use (they
   stalled the three lenses of the mosaic on 2026-11-28): test a drawing at a quiet hour with
   `docker cp` into `canteiro-diario` + `PAINEL_H=720 python3 /tmp/x.py --once /tmp/x.png`.
+
+## "Dizer o que é" — corrections from the cockpit (07/12/2026)
+
+Every minute, with the group's truck messages and Claudinho's `/veredictos`, the panel reads
+`GET /correcoes?dia=` from the waha-listener (`CORRECOES=1`, default): what Eduardo said in the
+ARA cockpit (`/house/ara#fontes/cameras` → **Dizer o que é**) a vehicle of the day was. The
+cockpit's word wins: `nada` (passing on the street, a neighbour, a wrong detection) moves the truck
+from `dados.hoje.caminhoes` to `dados.hoje.fora` — out of PRESENTE HOJE, VEÍCULOS NA OBRA and every
+count, never "no canteiro" again; `obra` confirms it (✓ "confirmado · Eduardo HH:MM", company,
+CON); a car's `nada` drops it from the VEÍCULOS card; `dono` changes nothing here (the weekly
+vehicles round writes it to `docs/diario/veiculos.yaml`). Every truck row carries `evento` (its
+alert's camera event) and `/veiculos/caminhao/<evento>.jpg` serves the alert photo to the cockpit.
+A `fora: true` item from `/veredictos` (the group said "não é da obra") is applied the same way —
+Claudinho publishes it only with `CLAUDINHO_REVISAO_FORA=painel`. Nothing here posts to a group.
+home-ara decision 0016, addendum 07/12/2026.

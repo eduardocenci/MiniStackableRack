@@ -132,6 +132,7 @@ HOJE_DIA = E("PAINEL_HOJE")            # YYYY-MM-DD: read that day's trucks inst
 DIARIO_N = int(E("DIARIO_N", "3"))     # diaries read: the newest is "the" Diário, the others only list what was concluded
 HOJE_CONF = int(E("HOJE_CONF", "60"))  # below this Claudinho's answer is "provável" and gives no automatic baixa
 VEREDICTOS = E("VEREDICTOS", "1") == "1"  # read the group's confirmations from the listener (/veredictos)
+CORRECOES = E("CORRECOES", "1") == "1"    # read what Eduardo said in the cockpit a vehicle was (/correcoes, 07/12/2026)
 FIN_TAB = E("FIN_TAB", "Financeiro")
 VENC_DIAS = int(E("VENC_DIAS", "7"))      # titles due from today to today + N days…
 # A title with NO payment scheduled shows from further away (pedido Eduardo 28/11/2026): Jorge
@@ -781,10 +782,78 @@ def src_hoje() -> dict:
         except Exception as e:                       # an older listener (404) or a hiccup: the guess stays
             erro = f"{type(e).__name__}: {e}"[:200]
     _confirmar(rows, vs)
+    cs, cerro = [], None
+    if CORRECOES:
+        try:
+            cs = _correcoes(dia)
+        except Exception as e:                       # an older listener (404) or a hiccup: nothing corrected
+            cerro = f"{type(e).__name__}: {e}"[:200]
+    fora = _corrigir(rows, cs)
     rows = _juntar_contratos(rows)
+    try:                                             # the alert's camera event: the cockpit shows its photo
+        al = _alertas_do_dia(t0, t0 + 86400)
+        for r in rows + fora:
+            e = al.get(str(r.get("chegou") or "").zfill(5))
+            r["evento"] = e["id"] if e else None
+    except Exception as e:                           # noqa: BLE001 — no photo, the rest stands
+        log(f"hoje: eventos dos alertas: {type(e).__name__}: {e}")
     conc = _concretagem([m for m in msgs if m.get("ts", 0) < t0 + 86400])
     return {"dia": dia.isoformat(), "caminhoes": rows, "concretagem": conc,
-            "veredictos_n": len(vs), "veredictos_erro": erro}
+            "veredictos_n": len(vs), "veredictos_erro": erro,
+            "fora": fora, "correcoes": [c for c in cs if c.get("status") == "confirmada"], "correcoes_erro": cerro}
+
+
+def _correcoes(dia: dt.date) -> list[dict]:
+    """What Eduardo said in the cockpit (globalnet /house/ara#fontes/cameras → listener /correcoes,
+    adendo 0016 of 07/12/2026) about today's vehicles: the record that holds per vehicle, confirmed
+    or only proposed. The proposed ones are shown in the cockpit for his click and change nothing here."""
+    q = urllib.parse.urlencode({"dia": dia.isoformat()})
+    req = urllib.request.Request(f"{LISTENER_URL}/correcoes?{q}", headers={"X-Listener-Token": LISTENER_TOKEN})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode()).get("correcoes") or []
+
+
+MOTIVO_FORA = {"rua": "passando na rua", "vizinho": "vizinho", "deteccao": "detecção errada", "outro": "não era da obra"}
+
+
+def _corrigir(rows: list[dict], cs: list[dict]) -> list[dict]:
+    """Apply Eduardo's confirmed corrections (they win over Claudinho and over the group's revision):
+    ``obra`` = what the truck came for (company, contract, operation) → confirmed like the group's;
+    ``nada`` = it never was the site's (passing on the street, a neighbour, a wrong detection) → the row
+    leaves ``rows`` (mutated) and comes back in the returned list: out of PRESENTE HOJE, out of
+    VEÍCULOS NA OBRA, out of today's counts, never "no canteiro" again."""
+    for c in cs:
+        if c.get("status") != "confirmada" or not str(c.get("alvo", "")).startswith("c:"):
+            continue
+        mid = c["alvo"][2:]
+        alvo = next((r for r in rows if mid in (r.get("ids") or [])), None)
+        if not alvo:
+            continue
+        em = _hhmm_utc(c.get("em"))
+        por = str(c.get("quem") or "Eduardo").split(" (")[0]
+        if c.get("tipo") == "nada":
+            alvo["fora"] = {"motivo": c.get("motivo"), "texto": c.get("texto") or MOTIVO_FORA.get(c.get("motivo"), ""),
+                            "por": por, "em": em, "id": c.get("id")}
+            alvo["confirmado"] = None
+        elif c.get("tipo") == "obra":
+            alvo["fora"] = None
+            emp = (c.get("empresa") or "").strip()
+            alvo["confirmado"] = {"por": por, "em": em, "cockpit": True}
+            alvo.update(empresa=emp, con=c.get("contrato") or "", tipo=c.get("operacao") or alvo["tipo"],
+                        o_que=" ".join(str(c.get("conteudo") or "").split()).rstrip("."),
+                        quem=emp or alvo["veiculo"] or "caminhão")
+    fora = [r for r in rows if r.get("fora")]          # said here, or by the group's revision (_confirmar)
+    for r in fora:
+        rows.remove(r)
+    return fora
+
+
+def _hhmm_utc(iso: str | None) -> str:
+    try:
+        return dt.datetime.strptime(str(iso), "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=dt.timezone.utc).astimezone(TZ).strftime("%H:%M")
+    except ValueError:
+        return ""
 
 
 def _veredictos(dia: dt.date) -> list[dict]:
@@ -839,6 +908,10 @@ def _confirmar(rows: list[dict], vs: list[dict]) -> None:
         alvo = next((r for r in rows if ids & set(r.get("ids") or [])), None) or next(
             (r for r in rows if set(v.get("horas") or [v.get("hora")]) & set(r["horas"])), None)
         if not alvo or not v.get("confirmado_em"):
+            continue
+        if v.get("fora"):                            # the group said it was nothing for the site (adendo 07/12/2026)
+            alvo["fora"] = {"motivo": "outro", "texto": " ".join(str(v.get("conteudo") or "").split()).rstrip("."),
+                            "por": v.get("confirmado_nome") or v.get("confirmado_por") or "", "em": v["confirmado_em"]}
             continue
         alvo["confirmado"] = {"por": v.get("confirmado_nome") or v.get("confirmado_por") or "", "em": v["confirmado_em"]}
         emp = (v.get("empresa") or "").strip()
@@ -2633,6 +2706,10 @@ def veic_refresh() -> None:
             itens += fn(dia, t0, t1)
         except Exception as ex:  # noqa: BLE001 — one source failing leaves the other
             erros.append(f"{fn.__name__}: {ex.__class__.__name__}: {ex}"[:160])
+    # a car Eduardo said in the cockpit was nothing for the site (a neighbour, passing by) leaves the card
+    nada = {str(c["alvo"])[2:] for c in ((CACHE.get("hoje", {}).get("data") or {}).get("correcoes") or [])
+            if c.get("tipo") == "nada" and str(c.get("alvo", "")).startswith("v:")}
+    itens = [i for i in itens if i["key"] not in nada]
     itens.sort(key=lambda i: i["inicio"])
     if VEIC.get("dia") != dia:                      # a new day: yesterday's pictures go
         _VCACHE.clear()
@@ -2996,7 +3073,7 @@ def veic_json() -> dict:
     x, y, w, h = VEIC_GEO
     n = (w - 2 * TH_X0 + TH_GAP) // (TH_W + TH_GAP)
     snap.update(x=x, y=y, w=w, h=h, pw=W, ph=H, foto=list(FOTO_BOX), tira_box=[TH_X0, TH_Y0, TH_W, TH_H, TH_GAP, n], pt2=pt2,
-                itens=[{"key": i["key"], "tipo": i["tipo"], "hora": i["hora"], "l1": _l1_txt(i),
+                itens=[{"key": i["key"], "tipo": i["tipo"], "hora": i["hora"], "l1": _l1_txt(i), "evento": i.get("evento"),
                         "l2": " · ".join(t for t, _ in i["l2"]), "chip": (i.get("chip") or ("",))[0], "novo": _novo(i, agora)} for i in itens])
     return snap
 
@@ -3186,6 +3263,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 f = VEIC_DIR / "veiculos" / "crops" / rest
             elif kind == "quadro" and rest.endswith(".jpg") and DET_ID_RE.match(rest[:-4]):
                 f = veic_quadro(rest[:-4])
+            elif kind == "caminhao" and rest.endswith(".jpg") and DET_ID_RE.match(rest[:-4]):
+                # the photo of a truck alert (the cockpit's "Dizer o que é", 07/12/2026); the exit's if only that
+                f = next((x for x in (VEIC_DIR / "caminhoes" / rest, VEIC_DIR / "caminhoes" / f"saida-{rest}") if x.exists()), None)
             else:
                 f = None
             if not f or not f.exists():

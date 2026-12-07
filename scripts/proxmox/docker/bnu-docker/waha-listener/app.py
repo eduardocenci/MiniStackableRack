@@ -67,6 +67,10 @@ Data layout (volume):
   /data/veredictos/<YYYY-MM-DD>.json  Claudinho's truck verdicts of the day, as
                                       CONFIRMED by the group (PUT /veredictos/{dia},
                                       whole day replaced; canteiro-painel reads it)
+  /data/correcoes/<YYYY-MM-DD>.json   what Eduardo said in the cockpit a vehicle of the
+                                      day was (POST /correcoes/{dia}, append-only; the
+                                      newest record per vehicle holds; canteiro-painel
+                                      applies the confirmed ones)
 """
 import base64
 import binascii
@@ -1424,6 +1428,95 @@ async def veredictos_put(dia: str, request: Request):
     tmp.replace(path)
     log.info("veredictos %s: %d", dia, len(items))
     return {"ok": True, "dia": dia, "n": len(items)}
+
+
+# ------------------------------------------------------------- correcoes ----
+# home-ara decision 0016, adendo 07/12/2026: Eduardo says in the cockpit what a
+# vehicle of the day was — (a) for the site: company, contract, what it came
+# for; (b) whose car it is (owner, internal); (c) nothing for the site: passing
+# on the street, a neighbour, a wrong detection. One file per day, append-only:
+# every POST is a new record and the newest record of an `alvo` is what holds
+# (`status: desfeita` withdraws it; `proposta` = suggested, waiting for his
+# click). canteiro-painel applies the confirmed ones to its cards; the cockpit
+# reads them back through globalnet. Plumbing only — nothing here goes to a group.
+CORRECOES_DIR = DATA_DIR / "correcoes"
+CORRECAO_TIPOS = ("obra", "dono", "nada")
+CORRECAO_STATUS = ("confirmada", "proposta", "desfeita")
+CORRECAO_MOTIVOS = ("rua", "vizinho", "deteccao", "outro")
+CORRECAO_ALVO_RE = re.compile(r"^(c:[A-Za-z0-9_@.\-]{6,120}|v:[A-Za-z0-9_.\-]{2,60})$")
+CORRECAO_CAMPOS = {"empresa": 120, "contrato": 12, "operacao": 20, "conteudo": 400, "motivo": 20,
+                   "texto": 400, "contato": 12, "contato_nome": 120, "veiculo": 40, "hora": 13,
+                   "rotulo": 160, "evento": 60, "quem": 80, "origem": 20, "veiculo_id": 12}
+CORRECOES_MAX = 400
+
+
+def _correcoes_path(dia: str) -> Path:
+    if not _DIA_RE.match(dia or ""):
+        raise HTTPException(400, "dia must be YYYY-MM-DD")
+    return CORRECOES_DIR / f"{dia}.json"
+
+
+def correcoes_vigentes(itens: list) -> list:
+    """The newest record of each alvo, unless it was withdrawn."""
+    ult = {}
+    for r in itens:
+        ult[r.get("alvo")] = r
+    return [r for r in ult.values() if r.get("status") != "desfeita"]
+
+
+@app.get("/correcoes", dependencies=[Depends(require_token)])
+def correcoes_get(dia: str):
+    doc = _read_json(_correcoes_path(dia)) or {"dia": dia, "itens": []}
+    itens = doc.get("itens") or []
+    return {"dia": dia, "correcoes": correcoes_vigentes(itens), "historico": itens,
+            "atualizado": doc.get("atualizado")}
+
+
+_correcoes_lock = threading.Lock()
+
+
+@app.post("/correcoes/{dia}", dependencies=[Depends(require_token)])
+async def correcoes_post(dia: str, request: Request):
+    path = _correcoes_path(dia)
+    try:
+        body = json.loads((await request.body())[:64 * 1024].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(400, "body must be JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "body must be an object")
+    alvo, tipo = str(body.get("alvo") or ""), body.get("tipo")
+    status = body.get("status") or "confirmada"
+    if not CORRECAO_ALVO_RE.match(alvo):
+        raise HTTPException(400, "alvo must be c:<alert message id> or v:<vehicle key>")
+    if status not in CORRECAO_STATUS:
+        raise HTTPException(400, f"status must be one of {CORRECAO_STATUS}")
+    if status != "desfeita" and tipo not in CORRECAO_TIPOS:
+        raise HTTPException(400, f"tipo must be one of {CORRECAO_TIPOS}")
+    if tipo == "nada" and status != "desfeita" and body.get("motivo") not in CORRECAO_MOTIVOS:
+        raise HTTPException(400, f"motivo must be one of {CORRECAO_MOTIVOS}")
+    if tipo == "obra" and status != "desfeita" and not (body.get("empresa") or body.get("contrato") or body.get("conteudo")):
+        raise HTTPException(400, "obra needs empresa, contrato or conteudo")
+    if tipo == "dono" and status != "desfeita" and not (body.get("contato") or body.get("contato_nome")):
+        raise HTTPException(400, "dono needs contato")
+    rec = {"id": f"CR-{dia.replace('-', '')}-{time.strftime('%H%M%S', time.gmtime())}-{uuid.uuid4().hex[:4]}",
+           "alvo": alvo, "tipo": tipo, "status": status, "em": _utc()}
+    for k, mx in CORRECAO_CAMPOS.items():
+        v = body.get(k)
+        if v is not None and v != "":
+            rec[k] = str(v).strip()[:mx]
+    with _correcoes_lock:
+        doc = _read_json(path) or {"dia": dia, "itens": []}
+        itens = doc.get("itens") or []
+        if len(itens) >= CORRECOES_MAX:
+            raise HTTPException(429, "too many corrections for one day")
+        itens.append(rec)
+        doc.update(dia=dia, itens=itens, atualizado=_utc())
+        CORRECOES_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+    log.info("correcao %s %s %s %s", dia, alvo, tipo, status)
+    return {"ok": True, "correcao": rec, "correcoes": correcoes_vigentes(itens)}
 
 
 # ----------------------------------------------------------------- rodada ----
