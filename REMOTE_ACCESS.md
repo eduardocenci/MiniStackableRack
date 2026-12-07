@@ -593,7 +593,11 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     **DOWN without a single UP from 00:09:48Z to 00:17:44Z (~8 min, ARP
     `FAILED`)**; magic packet 00:17:12Z → new kernel up 00:17:30Z (new
     `boot_id`) → ping UP 00:17:49Z, guests and the proxy sockets `active`.
-    Expect ~40 s from packet to ping. The tailnet showed `mia-proxmox` as
+    Expect ~1 min from poweroff to dark, ~40 s from packet to ping and ~2 min
+    until Home Assistant is back — full timeline per guest/service in
+    `scripts/proxmox/mia-proxmox/README.md` → *Typical timeline*.
+    **Not part of any power-outage (falta de energia) automation yet** — the
+    mia `ups-monitor` only alerts; see that README section. The tailnet showed `mia-proxmox` as
     `active` the whole time it was off (stale control-plane state, rx counter
     frozen) — trust the LAN ping, not `tailscale status`.
   - `devtool.py run` does **not** forward stdin: `… "python3 -" < wol.py` sends

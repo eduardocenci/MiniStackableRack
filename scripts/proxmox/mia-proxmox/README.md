@@ -13,19 +13,75 @@ No vzdump backup job is configured on this host (checked 2026-10-29).
 
 ## Remote power off / on — Wake-on-LAN (verified 2026-12-07)
 
-The minipc (Beelink SER, nic0 `b0:41:6f:07:e3:42`, Realtek r8169) wakes on a
-magic packet. `systemd/wol-nic0.service` (oneshot `ethtool -s nic0 wol g`)
-keeps it armed across kernel/driver updates. Deploy: copy it to
-`/etc/systemd/system/`, `systemctl daemon-reload && systemctl enable --now wol-nic0.service`;
-check `ethtool nic0 | grep Wake-on` → `Wake-on: g`.
+Desligar e religar o minipc da mia à distância (ligar / desligar / religar,
+tempo de desligamento, tempo para voltar, quando cada serviço volta).
 
-- Off: `devtool.py run mia-proxmox "setsid nohup sh -c 'sleep 5; systemctl poweroff' >/dev/null 2>&1 </dev/null &"`
-- On: `devtool.py run mia-raspberrypi "python3 ~/wol.py"` (script:
-  [`../../raspberry-pi/mia-raspberrypi/wol.py`](../../raspberry-pi/mia-raspberrypi/wol.py))
+### Commands and interfaces
 
-The GL KVM at mia has **no ATX board** — it cannot press the power button.
-Test log, proof of a real cold start, and the fallback: `REMOTE_ACCESS.md`
-→ *MIA site specifics* → "Switching the mia minipc off and on remotely".
+| Action | Interface | Command (from any tailnet machine) |
+|---|---|---|
+| **Off** (clean: stops the guests, then powers off) | SSH `root@mia-proxmox` (key) via `devtool.py run` | `python scripts/devtool.py run mia-proxmox "setsid nohup sh -c 'sleep 5; systemctl poweroff' >/dev/null 2>&1 </dev/null &"` |
+| **On** | Wake-on-LAN magic packet, sent by **mia-raspberrypi** (same LAN, own outlet, stays up) over SSH | `python scripts/devtool.py run mia-raspberrypi "python3 ~/wol.py"` → UDP broadcast `192.168.2.255:9/7` to `b0:41:6f:07:e3:42` |
+| **Is it really off?** | LAN ping from the Pi (**not** `tailscale status`: it kept showing `mia-proxmox` `active` for the whole 8 min it was off) | `python scripts/devtool.py run mia-raspberrypi "ping -c3 -W1 192.168.2.20"` |
+| **Did it really cold-boot?** | SSH | `cat /proc/sys/kernel/random/boot_id` (changes on every boot) · `journalctl --list-boots` |
+
+- NIC: nic0 `b0:41:6f:07:e3:42`, Realtek r8169 (`Supports Wake-on: pumbg`).
+  `systemd/wol-nic0.service` (oneshot `ethtool -s nic0 wol g`) keeps it armed
+  across kernel/driver updates; deploy: copy to `/etc/systemd/system/`,
+  `systemctl daemon-reload && systemctl enable --now wol-nic0.service`;
+  check `ethtool nic0 | grep Wake-on` → `Wake-on: g`. BIOS needed no change.
+- Script: [`../../raspberry-pi/mia-raspberrypi/wol.py`](../../raspberry-pi/mia-raspberrypi/wol.py), deployed as `~/wol.py` on the Pi.
+- `devtool.py run` does not forward stdin — `"python3 -" < wol.py` sends nothing.
+- **The mia GL KVM has no ATX board** — it cannot press the power button.
+  WoL is the only remote power-on. BIOS *Ac Loss Control = Always On*: the
+  minipc also starts by itself whenever its power comes back after a cut.
+
+### Typical timeline (measured 2026-12-07; guests: HA VM 100, LXC 102 docker, LXC 103 runner — all `onboot: 1`)
+
+**Power off — about 1 min from command to dark**
+
+| t | What |
+|---|---|
+| 0 s | `systemctl poweroff` |
+| +5 s | host services stop; **tailscaled exits → mia-proxmox, HA, docker and runner leave the tailnet** |
+| +10 s | `pve-guests` stopall: shutdown of CT 103, CT 102 and VM 100 in parallel |
+| +15 s | CT 103 (runner) off |
+| +23 s | CT 102 (docker: senior-*, registry) off |
+| +42 s | VM 100 (Home Assistant) off — the slowest guest |
+| +45 s | all guests stopped |
+| +53 s | host journal ends |
+| **+59 s** | **no more LAN ping — machine off** |
+
+**Power on — about 2 min from magic packet to everything back**
+
+| t | What |
+|---|---|
+| 0 s | magic packet from the Pi |
+| +18 s | kernel boot (new `boot_id`) |
+| +28 s | `wol-nic0.service` re-arms WoL |
+| **+37 s** | **answers ping on the LAN** · +39 s tailscale `Running` (SSH via tailnet works) |
+| +35 – 42 s | `pve-guests` startall: VM 100 started, CT 102 / CT 103 started |
+| +45 s | Docker containers in LXC 102 started (`registry`, `senior-*`); `senior-postgres` healthy |
+| +61 s | `senior-waha` WhatsApp session `default` started |
+| +64 s | `senior-n8n` ready (`/healthz` 200) |
+| +74 s | `senior-agente` / `senior-mcp` servers up |
+| **+2 min 03 s** | **Home Assistant `started`** (the last service to be back) |
+
+So a full off → on cycle costs ~1 min to go dark plus ~2 min to have every
+service back, besides however long it stays off. On 2026-12-07 it was dark
+from 00:09:48Z to 00:17:44Z (UTC) with zero ping answers, then up 37 s after
+the packet. Raw ping log: `mia-raspberrypi:~/wol-test-20261207.log`.
+
+### Power outage (falta de energia) — NOT automated yet
+
+As of 2026-12-07 **nothing shuts the minipc down or wakes it up on a power
+cut**: the rack nobreak (CyberPower CP1000PFCLCD, ~120 W load, ~21 min runtime
+estimate at full charge) is read by `nut-upsd` + `ups-monitor` on
+mia-raspberrypi, which **only send WhatsApp alerts** (falta de energia /
+bateria < 20 % / energia voltou). mia-proxmox has no NUT client. What happens
+today: the minipc runs on battery until the nobreak is empty, then loses power
+hard (unclean); when power returns, *Always On* boots it. The WoL path above
+is ready to be one leg of an automatic strategy but is not wired to the UPS.
 
 ## Tailnet forwards for mia HA (`systemd/`)
 
