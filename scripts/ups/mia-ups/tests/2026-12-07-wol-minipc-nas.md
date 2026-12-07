@@ -35,11 +35,21 @@ watts from mia HA; UPS load from `ups-monitor`.
 | 00:45:41 | ping (**+2 min 27 s**) · 00:46:02 DSM boot done · 00:46:08 Plex |
 | 00:50:50 | VMwindows auto-started (**+7 min 36 s**) |
 
+## Pi monitor (outlet 5)
+
+| UTC | Event |
+|---|---|
+| 01:07:15 | outlet 5 (Pi + monitor) 21.9 W |
+| 01:07:20 | `xrandr --output HDMI-1 --off` on the Pi (display :0, X11/LXDE, no DPMS extension) |
+| 01:08:05–01:08:14 | **4.2–4.7 W** — the monitor in standby, the Pi alone ≈ 4.5 W |
+| 01:08:20 | `xrandr --output HDMI-1 --auto` → 1920×1080 back; 01:08:55 22.1 W |
+
 ## Lessons learned
 
 - Both machines wake on WoL from the Pi; BIOS/DSM already had it armed
   (minipc now pinned by `wol-nic0.service`).
 - `synopoweroff` needs the VMM guests stopped first, and should run from `/`.
 - `tailscale status` showed the minipc `active` while it was off — confirm by LAN ping.
-- Off draws: NAS 0.7 W, minipc ~1 W — shedding them saves ~57 W of the ~125 W.
+- Off draws: NAS 0.7 W, minipc ~1 W — shedding them saves ~57 W of the ~125 W;
+  the Pi's monitor off saves another ~17 W.
 - Wake order minipc → NAS (2 min vs 7½ min).
