@@ -177,6 +177,8 @@ Media knobs (code defaults; the compose sets none): `MEDIA_BACKFILL_DAYS`
 | `GET /messages?chat=<jid>&since=<unix_ts>&limit=` | archived messages |
 | `GET /veredictos?dia=YYYY-MM-DD` | the truck verdicts the group confirmed that day (`{dia, veredictos: [...], atualizado}`; empty list when none) |
 | `PUT /veredictos/YYYY-MM-DD` | replace that day's list — body `{"veredictos": [{"alerta_id": …, …}]}`, ≤ 256 KB (Claudinho only) |
+| `GET /correcoes?dia=YYYY-MM-DD` | what Eduardo said in the ARA cockpit the day's vehicles were (home-ara decision 0016, addendum 07/12/2026 — "Dizer o que é"): `{dia, correcoes: [the record that holds per vehicle], historico: [every record]}` — read every minute by `canteiro-painel`, and by the cockpit through globalnet |
+| `POST /correcoes/YYYY-MM-DD` | a new record `{alvo: c:<alert msg id> \| v:<card key>, tipo: obra \| dono \| nada, status: confirmada \| proposta \| desfeita, motivo (nada: rua · vizinho · deteccao · outro), empresa, contrato, operacao, conteudo, contato, texto, quem…}` — append-only, the newest per `alvo` holds; globalnet stamps `quem: Eduardo (cockpit)`; `proposta` only from the CLI (`python -m canteiro.correcoes propor`) |
 | `GET /rodada` | **no token** — state of the automatic /atualiza rounds as the watcher last published it: `estado` (idle · aguardando_silencio · aguardando_intervalo · fora_da_janela · ocupado · rodando · desligado), per-channel counts, `rodando_desde`, `ultima` (last round), `observador_epoch`. Counts, times and states only, never content |
 | `PUT /rodada` | replace that state — body `{"estado": …, …}`, ≤ 16 KB (the watcher only) |
 | `GET /perguntas?status=&limit=&wait=&runner=1` | the question queue, newest first (`status=fila` = oldest first, what waits); `wait` long-polls like `/pending`; `runner=1` marks the caller as the answering runner; with `acoes=1` it also wakes on confirmed conversation actions (`acoes_confirmadas`). Returns `{perguntas, runner: {visto_epoch}, limites}` |
@@ -212,6 +214,7 @@ The access log masks the webhook `?token=` and drops the dashboard's
 ```
 data/chats/<jid>/messages.jsonl    message archive
 data/veredictos/<YYYY-MM-DD>.json  confirmed truck verdicts of the day (PUT /veredictos)
+data/correcoes/<YYYY-MM-DD>.json   what Eduardo said a vehicle of the day was (POST /correcoes, append-only)
 data/rodada.json                   state of the automatic /atualiza rounds (PUT /rodada)
 data/perguntas/P-<ts>-<rnd>.json    one question and its answer (the question queue)
 data/perguntas/anexos/<id>/<n>.<ext> files attached to a cockpit question, kept PERGUNTAS_ANEXOS_DIAS (30) days
