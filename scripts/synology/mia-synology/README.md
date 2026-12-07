@@ -98,3 +98,4 @@ tested with a real outage**, and not coordinated with the minipc
 (`../../proxmox/mia-proxmox/README.md` → *Power outage*). If the power comes
 back before the battery is empty, the NAS may stay in Safe Mode — then
 `python3 ~/wol.py nas` will not help (it is not off); check it in DSM.
+Strategy v1 (NAS = phase 1, at 3 min on battery): [`../../ups/mia-ups/`](../../ups/mia-ups/README.md).

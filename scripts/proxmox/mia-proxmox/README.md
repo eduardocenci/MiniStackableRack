@@ -83,7 +83,8 @@ does: DSM UPS client of `nut-upsd`, Safe Mode at low battery —
 `../../synology/mia-synology/README.md`.) What happens
 today: the minipc runs on battery until the nobreak is empty, then loses power
 hard (unclean); when power returns, *Always On* boots it. The WoL path above
-is ready to be one leg of an automatic strategy but is not wired to the UPS.
+is ready to be one leg of an automatic strategy but is not wired to the UPS —
+strategy v1 (minipc = phase 2, at 10 min on battery): [`../../ups/mia-ups/`](../../ups/mia-ups/README.md).
 
 ## Tailnet forwards for mia HA (`systemd/`)
 
