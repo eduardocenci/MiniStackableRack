@@ -62,7 +62,14 @@ The camera's SD files of that fixed lens tell the same story: one ended at 20:39
 during the stall, the next one starts at **20:40:43** — the instant of the rewrite: the encoder
 itself had stopped (not only the RTSP output) and the rewrite restarted it.
 
-Reading it: with the rewrite at 2 s, a stall the rewrite cures lasts ~3 s. Before it, most stalls
+**Switched off 2026-12-07 11:06:35 (Eduardo's OK) — it made things worse.** Night 21:00 → 11:00
+with the 2 s rewrite, camera 2: stalls ≥ 20 s 32 (8 and 10 the two nights before), ≥ 60 s 19 (7
+and 7), 3 reboots (0 before), two of them after only 211 / 252 s; none of the 60 rewrites
+brought the video back at once, and many short glitches became ~40 s stalls ending ~38 s after
+the rewrite. The 20:40 case was alone. Details in `../canteiro-quadros/README.md` (experiment 13).
+Do not turn it back on without a new reason.
+
+Reading it (as designed): with the rewrite at 2 s, a stall the rewrite cures lasts ~3 s. Before it, most stalls
 lasted 30 s – 6.5 min (the 2026-12-04/06 log above). So many 2–10 s stalls ending right after a
 `destrava` = it cures; stalls still reaching 60 s / 6 min = it does not (or not always). Stall
 counts after 20:45 include 2–10 s ones and are not comparable one-to-one with earlier counts.

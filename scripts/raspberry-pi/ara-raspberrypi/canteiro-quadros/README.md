@@ -343,3 +343,22 @@ Tests: `python -m pytest scripts/raspberry-pi/ara-raspberrypi/canteiro-quadros/ 
 **Experiment 12, first 2 h (16:03–18:05, Sunday, empty site):** camera 1 one stall
 (16:13:17, 55 s, `sessao_nova` 0 frames, no camera event); camera 2 none (and no events either).
 10 fps + CBR did not remove the hang. `destrava` (im9-sonda) turned on 18:06 for both cameras.
+
+**Result of `destrava` at 2 s (night 2026-12-06 21:00 → 12-07 11:00) and switch-off:** it made
+camera 2 worse — stalls ≥ 20 s 32 (vs 8 and 10 the two previous nights, same window), ≥ 60 s 19
+(vs 7 and 7), total ~51 min (vs ~17–18), and **3 reboots** (00:09, 01:47, 08:01; 0 before), two of
+them after stalls of only 211 s and 252 s. None of the 60 rewrites un-stuck the main at once (the
+2026-12-06 20:40 case stayed alone); many short glitches turned into ~40 s stalls ending ~38 s
+after the 2 s rewrite. Camera 1 (exp 12): no stall ≥ 60 s and no reboot that night, but two
+stall → rewrite → ~40 s → stall again pairs at 10:29 and 10:37. `/var/lib/im9-sonda/DESTRAVA`
+removed on **2026-12-07 11:06:35** at Eduardo's OK.
+
+## Experiment 13 — BOTH cameras' fixed main at 10 fps + CBR (since 2026-12-07 11:06:45 BRT)
+
+Request Eduardo ("define 10 fps e taxa fixa em ambas câmeras"). Camera 1 already so since
+experiment 12; camera 2 now too, one login: `im9-fixa-video.py set 192.168.1.106 10 40 CBR` →
+`MainFormat[0..3]` FPS 15 → **10**, GOP 60 → **40**, VBR → **CBR**, 1280 kbps, H.265 2304×1296,
+read back 11:06:45. Backup `~/im9-encode/encode-192.168.1.106-antes-20261207-110643.json`.
+Revert: `python3 im9-fixa-video.py set 192.168.1.106 15 60 VBR`. **There is no control camera
+any more** for the fixed main: compare camera 2 with its own nights/days before (e.g. 12-04/05,
+12-05/06 — HDR still on, detection on), and camera 1 with experiment 12. `destrava` off.
