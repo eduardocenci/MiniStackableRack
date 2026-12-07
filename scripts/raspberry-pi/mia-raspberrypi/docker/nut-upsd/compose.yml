@@ -11,6 +11,9 @@ services:
     container_name: nut-upsd
     network_mode: host               # :3493 on the LAN (NAS) and on the tailnet
     restart: unless-stopped
+    # RACKPOWER_PASSWORD — chmod 600, NOT in git (same value as NUT_PASSWORD in
+    # ../rack-power/rack-power.env): enables the rackpower account (shutdown.return only)
+    env_file: nut-upsd.env
     init: true
     volumes:
       # the whole usbfs tree (not `devices:`), so a re-plugged UPS (new device number)

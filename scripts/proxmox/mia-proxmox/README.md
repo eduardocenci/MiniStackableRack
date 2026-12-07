@@ -77,14 +77,15 @@ the packet. Raw ping log: `mia-raspberrypi:~/wol-test-20261207.log`.
 As of 2026-12-07 **nothing shuts the minipc down or wakes it up on a power
 cut**: the rack nobreak (CyberPower CP1000PFCLCD, ~120 W load, ~21 min runtime
 estimate at full charge) is read by `nut-upsd` + `ups-monitor` on
-mia-raspberrypi, which **only send WhatsApp alerts** (falta de energia /
-bateria < 20 % / energia voltou). mia-proxmox has no NUT client. (The mia NAS
+mia-raspberrypi. Since 2026-12-06 **`rack-power`** on the Pi powers the minipc
+off at **10 min** on battery (phase 2, through the forced command
+`/usr/local/sbin/rack-power-minipc` ← `rack-power/` in this folder) and wakes it
+with Wake-on-LAN when the grid returns. mia-proxmox has no NUT client of its own. (The mia NAS
 does: DSM UPS client of `nut-upsd`, Safe Mode at low battery —
-`../../synology/mia-synology/README.md`.) What happens
-today: the minipc runs on battery until the nobreak is empty, then loses power
-hard (unclean); when power returns, *Always On* boots it. The WoL path above
-is ready to be one leg of an automatic strategy but is not wired to the UPS —
-strategy v1 (minipc = phase 2, at 10 min on battery): [`../../ups/mia-ups/`](../../ups/mia-ups/README.md).
+`../../synology/mia-synology/README.md`.) Before that
+the minipc ran on battery until the nobreak was empty and lost power hard; when
+power returns, *Always On* still boots it (the backstop). Strategy v1:
+[`../../ups/mia-ups/`](../../ups/mia-ups/README.md).
 
 ## Tailnet forwards for mia HA (`systemd/`)
 

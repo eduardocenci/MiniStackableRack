@@ -20,6 +20,11 @@ hardcodes the credentials that the repo keeps in `.env` as `BNU_WAHA_*`).
   Blumenau, keeping them in its own outbox and retrying for 24 h while this
   gateway is unreachable. See
   [`scripts/raspberry-pi/bnu-raspberrypi/docker/ups-monitor/`](../../../../raspberry-pi/bnu-raspberrypi/docker/ups-monitor/README.md).
+- Senders include `rack-power` on mia-raspberrypi (since 2026-12-06): the mia power-outage
+  phases (*falta de energia* · *fase 1/2 concluída* · *bateria no fim* · *energia voltou* ·
+  *rack de volta*) to Casa Miami, each as `sendImage` with the phase chart (base64 PNG),
+  falling back to `sendText`. See
+  [`scripts/raspberry-pi/mia-raspberrypi/docker/rack-power/`](../../../../raspberry-pi/mia-raspberrypi/docker/rack-power/README.md).
 - Media: WAHA keeps each received file for `WHATSAPP_FILES_LIFETIME` = **180 s**
   (default, unset here) under `./files`, and advertises it as
   `http://localhost:3000/api/files/default/<key-id>.<ext>` (no `WAHA_BASE_URL`

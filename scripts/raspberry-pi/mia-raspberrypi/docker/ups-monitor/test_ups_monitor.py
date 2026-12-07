@@ -145,6 +145,14 @@ class RuleTest(Base):
         self.run_seq([(outage(batt=15), 1)])
         self.assertEqual([k for k, _, _ in self.sent()], ["fall", "low"])
 
+    def test_low_holdoff_ignores_collapsed_percent(self):
+        # mia 26/11/2026: 100 → 53 % in 10 s + LB → a false 🟠. With the hold-off: nothing
+        self.cfg.low_holdoff_s = 120
+        t = self.run_seq([(outage(batt=15), 30)])              # 60 s at 15 % / LB
+        self.assertEqual([k for k, _, _ in self.sent()], ["fall"])
+        self.run_seq([(outage(batt=15), 40)], start=t)          # past 120 s: real
+        self.assertEqual([k for k, _, _ in self.sent()], ["fall", "low"])
+
     def test_low_battery_flag_counts(self):
         r = reading(vin=0, batt=35, on_battery=True, low=True)
         self.run_seq([(r, 1)])

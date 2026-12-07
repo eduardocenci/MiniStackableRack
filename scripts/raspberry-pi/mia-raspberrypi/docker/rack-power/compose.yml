@@ -1,0 +1,60 @@
+# rack-power (mia) — the mia rack on battery: phases (NAS + monitor at 3 min, minipc at
+# 10 min, the Pi last), WhatsApp with the phase chart, NUT shutdown.return at the end,
+# Wake-on-LAN when the grid returns, and the evidence of every outage
+# (estratégia v1 de falta de energia, pedido Eduardo 06/12/2026).
+#
+# Authoritative copy: scripts/raspberry-pi/mia-raspberrypi/docker/rack-power/
+# Live copy:          mia-raspberrypi:~/rack-power/   (docker compose up -d --build)
+# Strategy + tests:   scripts/ups/mia-ups/
+#
+# Host network: the NUT server (127.0.0.1:3493), the LAN (ssh, Wake-on-LAN broadcast,
+# probes) and WAHA over the tailnet. user 1000 owns /var/lib/rack-power (database +
+# ssh/id_ed25519, the key every remote action uses — pinned by forced commands).
+services:
+  rack-power:
+    build: .
+    image: rack-power:local
+    container_name: rack-power
+    network_mode: host
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    # WAHA_URL / WAHA_KEY / WAHA_SESSION (as ups-monitor.env), NUT_PASSWORD (= nut-upsd.env
+    # RACKPOWER_PASSWORD), NAS_PASSWORD (root .env MIA_NAS_SSH_PW) — chmod 600, NOT in git
+    env_file: rack-power.env
+    environment:
+      TZ: America/New_York               # message clock
+      MODE: live                         # log | shadow (Casa SmokeTests) | live (Casa Miami)
+      ACTIONS: "on"                      # off (watch) | dry (log what it would do) | on
+      SITE_LABEL: MIA
+      ALERT_JID: "120363429486096634@g.us"   # Casa Miami
+      TEST_JID: "120363410899542847@g.us"    # Casa SmokeTests
+      UPS_DEV: ups@127.0.0.1:3493
+      NUT_USER: rackpower
+      PORT: "8796"
+      PUBLIC_URL: http://mia-raspberrypi:8796
+      STATE_DIR: /var/lib/rack-power
+      PI_SSH: eduardocenci@127.0.0.1     # → /usr/local/bin/rack-power-host
+      MINIPC_SSH: root@192.168.2.20      # → /usr/local/sbin/rack-power-minipc
+      NAS_SSH: globalnet@192.168.2.15    # → ~/bin/rack-power-nas.sh
+      MINIPC_MAC: "b0:41:6f:07:e3:42"
+      NAS_MAC: "00:11:32:94:c2:48"       # LAN 2
+      # strategy v1 (scripts/ups/mia-ups/README.md) — change here AND in that README
+      ALERT_AFTER_S: "10"
+      HOLDOFF_S: "120"                   # % / runtime / LB never act in the first 2 min
+      P1_AFTER_S: "180"                  # fase 1: NAS + monitor
+      P1_RUNTIME_S: "900"
+      P1_CHARGE: "50"
+      P2_AFTER_S: "600"                  # fase 2: minipc
+      P2_RUNTIME_S: "600"
+      P2_CHARGE: "35"
+      GUARD_HOLD_S: "60"
+      END_RUNTIME_S: "240"               # fase 4: fim
+      END_CHARGE: "15"
+      END_HOLD_S: "30"
+      RESTORE_CONFIRM_S: "10"
+      RETURN_STABLE_S: "120"             # grid stable this long before Wake-on-LAN
+      RETURN_CHECK_S: "900"              # ⚠ if something is not back after 15 min
+    volumes:
+      - /var/lib/rack-power:/var/lib/rack-power
+      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro

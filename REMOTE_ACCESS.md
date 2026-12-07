@@ -585,7 +585,7 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
   - **On:** `python scripts/devtool.py run mia-raspberrypi "python3 ~/wol.py"` —
     magic packet to `b0:41:6f:07:e3:42` (nic0, Realtek r8169) via
     `192.168.2.255` (repo: `scripts/raspberry-pi/mia-raspberrypi/wol.py`,
-    stdlib only). The Pi is on its own outlet (Tapo strip outlet 6) and stays up.
+    stdlib only). The Pi is on its own outlet (Tapo strip outlet 5, with its monitor) and stays up.
     WoL is armed by `wol-nic0.service` on the host
     (`scripts/proxmox/mia-proxmox/systemd/`); the BIOS needs nothing extra.
   - **Proof it was a real cold start, not a self-restart:** poweroff 00:08:49Z,
@@ -596,8 +596,9 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     Expect ~1 min from poweroff to dark, ~40 s from packet to ping and ~2 min
     until Home Assistant is back — full timeline per guest/service in
     `scripts/proxmox/mia-proxmox/README.md` → *Typical timeline*.
-    **Not part of any power-outage (falta de energia) automation yet** — the
-    mia `ups-monitor` only alerts; see that README section.
+    **Part of the power-outage (falta de energia) automation since 2026-12-06:**
+    `rack-power` on the Pi powers the minipc off at 10 min on battery and wakes it
+    when the grid returns.
   - **The mia NAS too** (verified 2026-12-07): off with `synopoweroff` after
     stopping the VMM guest VMwindows (~3 min 10 s in all), on with
     `python3 ~/wol.py nas` on the Pi (ping +2 min 27 s, DSM +2 min 48 s,
@@ -605,7 +606,16 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     NUT client of the Pi's `nut-upsd` (DSM UPS, Safe Mode at low battery).
     Everything in `scripts/synology/mia-synology/README.md`.
   - **Power-outage strategy for the whole mia rack** (who shuts down when, the
-    WhatsApp messages, how it comes back, the test log): `scripts/ups/mia-ups/`. The tailnet showed `mia-proxmox` as
+    WhatsApp messages, how it comes back, the test log): `scripts/ups/mia-ups/`.
+    Run by **`rack-power`** on mia-raspberrypi (`:8796`, `/api/status`,
+    `/api/report?episode=N`). It reaches the Pi itself, the minipc and the NAS with
+    ONE key (`/var/lib/rack-power/ssh/id_ed25519` on the Pi) pinned by `from=` +
+    forced commands — `/usr/local/bin/rack-power-host`, `/usr/local/sbin/rack-power-minipc`,
+    `~globalnet/bin/rack-power-nas.sh` — that accept a fixed word list (`bootinfo`,
+    `vm-list`, `poweroff`…) and refuse anything else. To use them by hand from the Pi:
+    `ssh -i /var/lib/rack-power/ssh/id_ed25519 root@192.168.2.20 bootinfo`. The UPS
+    command goes through the NUT account `rackpower` (`shutdown.return` /
+    `shutdown.stop` only). The tailnet showed `mia-proxmox` as
     `active` the whole time it was off (stale control-plane state, rx counter
     frozen) — trust the LAN ping, not `tailscale status`.
   - `devtool.py run` does **not** forward stdin: `… "python3 -" < wol.py` sends
@@ -1574,6 +1584,10 @@ the NAS compose `.env` + `copyparty.local.conf`, on LXC 101
 on mia LXC 102 `/opt/senior/.env` (the same `MIA_SENIOR_*` names as the
 root `.env`; the WAHA and Postgres values were generated on the LXC, so on
 drift the LXC wins — `scripts/proxmox/docker/mia-docker/senior/README.md`),
+`mia-raspberrypi:~/rack-power/rack-power.env` (WAHA creds, `MIA_NAS_SSH_PW` as
+`NAS_PASSWORD`, the NUT `rackpower` password) and `~/nut-upsd/nut-upsd.env` (same NUT
+password — generated on the Pi 2026-12-06, not yet in the root `.env` as
+`MIA_UPS_NUT_RACKPOWER_PW`),
 `bnu-raspberrypi:~/canteiro-jobs/env/canteiro-{watchdog,presenca,sunset-compare}.env`
 (WAHA creds + group JIDs for the canteiro job containers — moved from
 `/etc/canteiro-*.env` on 2026-08-29; the `/etc` copies linger only as
