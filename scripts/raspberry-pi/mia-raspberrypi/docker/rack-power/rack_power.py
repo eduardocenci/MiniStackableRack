@@ -13,6 +13,10 @@ Strategy (scripts/ups/mia-ups/README.md):
            falls back to synopoweroff if /volume1 is still mounted after 4 min.
            NAS_MODE=poweroff = v1: synopoweroff, which leaves the NAS unable to wake
            by WoL once it lost power — test 07/12/2026)
+           v1.2: Safe Mode still draws 38 W (test #2, 07/12/2026), so NAS_CUT_AFTER_S
+           (60 s) after Safe Mode is seen, Home Assistant switches the NAS's Tapo outlet
+           off (NAS_OUTLET); when the grid returns, rack-power switches it on again
+           as soon as Home Assistant answers, and DSM boots after the power loss
            (or runtime < 15 min / charge < 50 % held 60 s, after the first 2 min)
   phase 2  10 min                       minipc `systemctl poweroff` (HA, senior)
            (or runtime < 10 min / charge < 35 % held 60 s, after the first 2 min)
@@ -143,8 +147,13 @@ class Config:
         self.end_action = g("END_ACTION", "drain")        # drain · return (v1, see the docstring)
         self.nas_mode = g("NAS_MODE", "safemode")          # safemode · poweroff (v1)
         self.nas_safe_timeout_s = f("NAS_SAFE_TIMEOUT_S", "240")
-        self.nas_mode = g("NAS_MODE", "safemode")          # safemode · poweroff (v1)
-        self.nas_safe_timeout_s = f("NAS_SAFE_TIMEOUT_S", "240")
+        # v1.2 (test of 07/12/2026: Safe Mode still draws 38 W): cut the NAS's outlet this long
+        # after Safe Mode is seen (the arrays were released 13 s after SSH went away); 0 = never
+        self.nas_cut_after_s = f("NAS_CUT_AFTER_S", "60")
+        self.ha_url = g("HA_URL", "http://192.168.2.21:8123").rstrip("/")
+        self.ha_token = g("HA_TOKEN", "")
+        self.nas_outlet = g("NAS_OUTLET", "switch.den_power_strip_rack_switch_4")
+        self.nas_outlet_power = g("NAS_OUTLET_POWER", "sensor.den_power_strip_rack_power_4")
         self.clock_sync_wait_s = f("CLOCK_SYNC_WAIT_S", "300")
         self.recharge_full = f("RECHARGE_FULL", "100")
 
@@ -381,6 +390,43 @@ class Executor:
         except OSError as e:
             self._record(eid, f"wol {target}", f"magic packet {mac}", t0, 1, str(e))
             return False
+
+    def _ha(self, path, payload=None, timeout=15):
+        req = urllib.request.Request(f"{self.cfg.ha_url}/api/{path}",
+                                     data=json.dumps(payload).encode() if payload is not None else None,
+                                     method="POST" if payload is not None else "GET",
+                                     headers={"Authorization": f"Bearer {self.cfg.ha_token}",
+                                              "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode() or "null")
+
+    def ha_switch(self, eid, entity, on):
+        """Home Assistant switch.turn_on / turn_off → True when HA accepted it."""
+        service = "turn_on" if on else "turn_off"
+        t0 = self.clock.now()
+        shown = f"HA switch.{service} {entity}"
+        if not self.live:
+            self._record(eid, f"ha {service}", shown, t0, 0, f"[{self.cfg.actions}] not run")
+            return True
+        if not self.cfg.ha_token:
+            self._record(eid, f"ha {service}", shown, t0, 1, "HA_TOKEN not configured")
+            return False
+        try:
+            self._ha(f"services/switch/{service}", {"entity_id": entity})
+            rc, out = 0, "ok"
+        except (OSError, ValueError) as e:     # URLError / HTTPError / timeout / bad JSON
+            rc, out = 1, repr(e)
+        self._record(eid, f"ha {service}", shown, t0, rc, out)
+        return rc == 0
+
+    def ha_state(self, entity):
+        """→ the entity's state string, or None (dry run, no token, HA down)."""
+        if not self.live or not self.cfg.ha_token:
+            return None
+        try:
+            return (self._ha(f"states/{entity}", timeout=8) or {}).get("state")
+        except (OSError, ValueError):
+            return None
 
     def instcmd(self, eid, cmd):
         t0 = self.clock.now()
@@ -709,19 +755,35 @@ class Engine:
             self.clock.sleep(10)
         return None
 
-    def _wait_nas_safe(self, eid, pw, t_start):
-        """→ ts the NAS was seen in DSM Safe Mode, or None after NAS_SAFE_TIMEOUT_S.
-        Safe Mode = /volume1 unmounted. The rack-power key (~globalnet/.ssh) and the
-        forced command live on /volume1, so once it is gone the login itself fails
-        (ssh rc 255): that counts as Safe Mode too, as does the NAS not answering at all."""
-        while self.clock.now() - t_start < self.cfg.nas_safe_timeout_s:
+    def _cut_nas_outlet(self, eid, safe_ts):
+        """NAS_CUT_AFTER_S after Safe Mode was seen, switch the NAS's outlet off (HA is still
+        up: the minipc goes only in phase 2). DSM gives no 'Safe Mode reached' signal outside:
+        SSH goes first, the arrays ~15 s later (test #2), hence the fixed wait."""
+        c = self.cfg
+        if c.nas_cut_after_s <= 0:
+            return
+        while self.clock.now() - safe_ts < c.nas_cut_after_s:
             if self._cancelled(eid):
-                return None
-            rc, out = self.ex.ssh(eid, "nas", "volume", stdin=pw, timeout=20)
-            if (rc == 0 and out.strip() == "0") or rc == 255 or self.pr.get("nas") == "down":
-                return self.clock.now()
-            self.clock.sleep(10)
-        return None
+                return
+            self.clock.sleep(1)
+        if self._cancelled(eid):
+            return
+        before = self.ex.ha_state(c.nas_outlet_power)
+        ok = self.ex.ha_switch(eid, c.nas_outlet, False)
+        if ok and self.ex.live:
+            self.clock.sleep(5)
+            state = self.ex.ha_state(c.nas_outlet)
+            ok = state == "off"
+            if not ok:
+                self.store.event(self.clock.now(), eid, "fail", f"NAS outlet still '{state}' after turn_off")
+        now = self.clock.now()
+        with self.lock:
+            if self.ep and self.ep["id"] == eid:
+                self.ep["data"]["outlet_off"] = now if ok else None
+                self.store.save(self.ep)
+        self.store.event(now, eid, "outlet" if ok else "fail",
+                         f"NAS outlet {'off' if ok else 'NOT off'} ({c.nas_outlet}; was {before} W) "
+                         f"{dur(now - safe_ts)} after Safe Mode was seen")
 
     def _monitor_off(self, eid):
         rc, _ = self.ex.ssh(eid, "pi", "monitor-off", timeout=20)
@@ -761,6 +823,7 @@ class Engine:
             ts = self._wait_nas_safe(eid, pw, t_start)
             if ts:
                 self._mark_off(eid, "nas", ts, "modo seguro")
+                self._cut_nas_outlet(eid, ts)
                 return
             if self._cancelled(eid):
                 return
@@ -858,7 +921,17 @@ class Engine:
                 key = "minipc" if "minipc" not in w else "minipc2"
                 w[key] = now
                 self.ex.wol(eid, "minipc")
-        nas_due = "minipc" in d["back"] or ("minipc" in w and now - w["minipc"] >= 240)
+        if "outlet_off" in d and "outlet" not in w and "nas" not in d["back"]:
+            # HA lives on the minipc: try as soon as it answers, then every 30 s
+            if self.pr.open("ha") and now - w.get("outlet_try", 0) >= 30:
+                w["outlet_try"] = now
+                if self.ex.ha_switch(eid, c.nas_outlet, True):
+                    w["outlet"] = now
+                    self.event("outlet", f"NAS outlet on ({c.nas_outlet}) {dur(now - d['restored_ts'])} "
+                                         f"after the grid returned")
+        cut = "outlet_off" in d
+        nas_due = ("minipc" in d["back"] or ("minipc" in w and now - w["minipc"] >= 240)) and \
+            (not cut or ("outlet" in w and now - w["outlet"] >= 120))   # DSM boots by itself; WoL = fallback
         if "nas" not in d["back"] and nas_due:
             if "nas" not in w or (now - w["nas"] >= 600 and "nas2" not in w):
                 key = "nas" if "nas" not in w else "nas2"
@@ -907,13 +980,19 @@ class Engine:
                 started = d["phase_ts"].get("1" if dev in ("nas", "monitor") else "2")
                 took = f" (levou {dur(off[dev] - started)})" if started and dev != "monitor" else ""
                 state = "em modo seguro" if notes.get(dev) == "modo seguro" else "desligado"
-                return f"{label} {state} às {hhmm(off[dev], tz)}{took}"
+                cut = ""
+                if dev == "nas" and "outlet_off" in d:
+                    cut = (f", tomada desligada às {hhmm(d['outlet_off'], tz)}" if d["outlet_off"]
+                           else ", ⚠ tomada NÃO desligada (Home Assistant)")
+                return f"{label} {state} às {hhmm(off[dev], tz)}{took}{cut}"
             return f"⚠ {label} NÃO confirmou o desligamento — {notes.get(dev, 'sem resposta')}"
 
         if kind == "fall":
             return (f"🔴 *{S} — Falta de energia* às {hhmm(ep['start_ts'], tz)}. O rack está no nobreak: "
                     f"{self._now_status(now)}.\n"
-                    + (f"Plano: com {dur(c.p1_after_s)} o NAS entra em modo seguro e apago o monitor do Pi; "
+                    + (f"Plano: com {dur(c.p1_after_s)} o NAS entra em modo seguro"
+                       + (" e desligo a tomada dele" if c.nas_cut_after_s > 0 else "")
+                       + "; apago o monitor do Pi; "
                        if c.nas_mode == "safemode" else
                        f"Plano: aos {dur(c.p1_after_s)} desligo o NAS e o monitor do Pi; ")
                     + f"aos {dur(c.p2_after_s)} o minipc "
@@ -958,7 +1037,12 @@ class Engine:
             wol = "; ".join(f"Wake-on-LAN {label}: {sum(k in w for k in (dev, dev + '2'))}×"
                             for dev, label in (("minipc", "minipc"), ("nas", "NAS")) if dev in d["missing"]
                             or (dev == "minipc" and "ha" in d["missing"]))
-            hint = ((" O NAS devia ter voltado sozinho do modo seguro: aperte o botão dele." if c.nas_mode == "safemode"
+            if "nas" in d["missing"] and "outlet_off" in d and "outlet" not in w:
+                hint = (f" Não consegui religar a tomada do NAS ({c.nas_outlet}): ligue no Home Assistant "
+                        "ou no botão da régua.")
+            else:
+                hint = None
+            hint = hint or ((" O NAS devia ter voltado sozinho do modo seguro: aperte o botão dele." if c.nas_mode == "safemode"
                      else " O NAS não acorda por Wake-on-LAN depois de ficar sem energia desligado: "
                           "precisa apertar o botão dele.") if "nas" in d["missing"] else "")
             return (f"⚠ *{S} — {miss} não voltou* {dur(now - d['restored_ts'])} após a energia voltar. {line}. "
@@ -1260,7 +1344,7 @@ def run(cfg, clock=None, prober_probe=tcp_probe, ups_reader=None, stop=None, ser
     stop = stop or threading.Event()
     log(f"rack-power: mode={cfg.mode} actions={cfg.actions} ups={cfg.ups_dev} http=:{cfg.port} "
         f"p1={cfg.p1_after_s:g}s p2={cfg.p2_after_s:g}s end<runtime {cfg.end_runtime_s:g}s end={cfg.end_action} "
-        f"nas={cfg.nas_mode}")
+        f"nas={cfg.nas_mode} cut={cfg.nas_cut_after_s:g}s ha_token={'yes' if cfg.ha_token else 'NO'}")
     threading.Thread(target=probe_loop, args=(cfg, prober, clock, stop), daemon=True).start()
     threading.Thread(target=outbox_loop, args=(outbox, clock, stop), daemon=True).start()
     if serve:

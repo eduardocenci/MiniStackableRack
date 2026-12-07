@@ -60,3 +60,24 @@ the NAS's `/var/log/ups.log`, Home Assistant history of the Tapo P316M outlets
 | 2 | From Safe Mode, grid back → DSM reboots by itself (`synoups` `UPSRestart`) | Keep Safe Mode as the NAS's phase 1 |
 | 3 | `ups_wait_time="1"` did not delay Safe Mode | Check the DSM UI value / unit; until then a blip of a few seconds reboots the NAS |
 | 4 | Tapo P316M outlets all have *power-on behavior* `previous` (HA `select.den_power_strip_rack_power_on_behavior_N`) | If outlet 4 is switched off and the battery then runs out, it stays **off** when the grid returns — v2 must turn it back on (rack-power → HA, and/or set outlet 4 to `on`) |
+| 5 | DSM gives no outside signal that Safe Mode is reached: SSH goes at 08:08:00, the disk arrays at 08:08:13, then silence | Cut on a fixed wait after SSH is gone (decisão Eduardo: 60 s), not on a NAS-side hook |
+
+## Changes made — v1.2 (same day, decisão Eduardo)
+
+- `NAS_CUT_AFTER_S` **60**: 60 s after Safe Mode is seen, rack-power asks Home Assistant
+  to switch `switch.den_power_strip_rack_switch_4` off and checks it reads `off`. The 🟡
+  *Fase 1* message says "tomada desligada às hh:mm" (or ⚠ if HA failed). A grid return
+  during the wait cancels the cut.
+- Grid back: as soon as HA answers, outlet 4 **on** (retried every 30 s); WoL to the NAS
+  only 2 min later as a fallback; the ⚠ says to switch the outlet on if HA never did.
+- `select.den_power_strip_rack_power_on_behavior_4` = **`on`** (was `previous`): after the
+  battery ran out, outlet 4 is on as soon as the strip has power, without HA.
+- DSM *Restart automatically when power supply issue is fixed* confirmed on (`rc_power_config`).
+- `HA_TOKEN` (root `.env` `MIA_HA_TOKEN`) added to the Pi's `rack-power.env`. 26 offline tests.
+
+## Recharge (episode #1, from its report)
+
+From 0 % to 100 % took **8 h 21 min** after the grid returned (count from the pre-NTP
+04:14:39, so ≈ **8 h 13 min** from the real 04:22:50). It sat at 28 % for the first
+~45 min, then ~2.5 %/15 min (≈ 10 %/h) at 126 W of load. Episode #2 (from 12 %) is
+being recorded.

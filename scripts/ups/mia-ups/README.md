@@ -11,8 +11,13 @@ e religamento automático quando a energia volta. Os testes ficam em [`tests/`](
 > **1 min**, **no `shutdown.return`** (the CyberPower restarts its output on battery),
 > NTP-safe dark gap, recharge time. Same day, decisão Eduardo: the NAS goes into
 > **DSM Safe Mode at 1 min** (its own UPS client, `ups_wait_time 1`) instead of
-> `synopoweroff`, so that DSM restarts it after the power loss: `NAS_MODE=safemode`,
-> not yet tested with an outage (next test: Safe Mode draw, grid-back behaviour).
+> `synopoweroff`, so that DSM restarts it after the power loss: `NAS_MODE=safemode`.
+> Outage test #2 the same day ([`tests/2026-12-07-safemode-outage.md`](tests/2026-12-07-safemode-outage.md)):
+> DSM rebooted the NAS by itself when the grid returned, but Safe Mode still draws 38 W
+> (battery at LB in 15 min) → **v1.2, decisão Eduardo:** 60 s after Safe Mode is seen,
+> Home Assistant switches the NAS's Tapo outlet 4 **off**, and on again when the grid
+> returns (outlet 4 *power-on behavior* = `on`, so it also comes back by itself after
+> the battery ran out). Not yet tested with an outage.
 
 ## The device
 
@@ -77,7 +82,7 @@ evidence on the Pi.
 | Phase | Trigger (first that happens) | Action | Load after | Message (Casa Miami) |
 |---|---|---|---|---|
 | 0 · espera | on battery ≥ 10 s | nothing — blips (bnu: nine of 2–8 s) never act | ~125 W | 🔴 *Falta de energia* (exists) |
-| **1 · NAS** | **1 min** on battery (v1: 3 min) · or runtime < 15 min / charge < 50 % held 60 s after the first 2 min | Pi turns its monitor off (−17 W); stop VMM guest `VMwindows`; the **NAS's own DSM UPS client enters Safe Mode** 1 min after it sees the outage (`ups_wait_time 1`; at once on LB) and rack-power confirms it (`/volume1` unmounted); if it is still mounted after 4 min → `synopoweroff` (v1 path: dark ~6 min after the trigger) | ~63 W + the Safe Mode draw (draw and return behaviour to be measured in the next outage test) | 🟡 *Fase 1: NAS em modo seguro às hh:mm (levou x min).* |
+| **1 · NAS** | **1 min** on battery (v1: 3 min) · or runtime < 15 min / charge < 50 % held 60 s after the first 2 min | Pi turns its monitor off (−17 W); stop VMM guest `VMwindows`; the **NAS's own DSM UPS client enters Safe Mode** 1 min after it sees the outage (`ups_wait_time 1`; at once on LB) and rack-power confirms it (SSH refused / `/volume1` unmounted); **60 s later Home Assistant switches outlet 4 off** (DSM sends no "Safe Mode reached" signal: SSH goes first, the disk arrays ~15 s later — test #2); if it is still mounted after 4 min → `synopoweroff` (v1 path: dark ~6 min after the trigger) | ~80 W until the cut (NAS in Safe Mode **38 W**, measured 07/12), then ~63 W | 🟡 *Fase 1: NAS em modo seguro às hh:mm (levou x min), tomada desligada às hh:mm.* |
 | **2 · minipc** | **10 min** · or runtime < 10 min / charge < 35 % held 60 s | `systemctl poweroff` on mia-proxmox (HA, senior, runner; ~1 min) | **42 W** measured 07/12 (estimated ~51 W: network 38 + 5G 6.5 + Pi 4.5 + standby 2) | 🟡 *Fase 2: minipc desligado às hh:mm — Home Assistant e senior fora.* |
 | 3 · só o Pi | — | Pi + network keep running: Pi keeps sampling, keeps WhatsApp alive | **42 W** measured | — |
 | **4 · fim** | runtime < 4 min · or LB / charge < 15 % held 30 s (never in the first 2 min) | ⚫ last message; **no UPS command** (`END_ACTION=drain`): the Pi, the network and the 5G run until the battery is empty (~5 min more); the nobreak stays off and restores its output when the grid returns | 42 W → 0 | ⚫ *Bateria no fim: o Raspberry Pi, a rede e a internet seguem até a bateria acabar; aí o rack apaga. Quando a energia voltar, o nobreak religa sozinho.* |
@@ -110,8 +115,8 @@ The test measures the real numbers.
 flowchart TD
   V["Energia volta"] --> Q{"Pi ainda ligado?"}
   Q -->|"sim — fases 1–2 rodaram"| A1["✅ Energia voltou (10 s)<br/>rede estável por 2 min"]
-  A1 --> A2["WoL minipc → espera ping<br/>WoL NAS"]
-  Q -->|"não — a bateria acabou"| B1["nobreak religa a saída com a rede<br/>minipc liga sozinho (Always On)<br/>NAS: DSM religa (estava em modo seguro) — a testar"]
+  A1 --> A2["WoL minipc → espera ping<br/>HA religa a tomada 4 do NAS → DSM boota<br/>WoL NAS só 2 min depois, se faltar"]
+  Q -->|"não — a bateria acabou"| B1["nobreak religa a saída com a rede<br/>minipc liga sozinho (Always On)<br/>tomada 4 volta ligada (power-on behavior = on)<br/>NAS: DSM boota após a queda — a testar"]
   B1 --> B2["Pi boota, registra o apagão<br/>✅ com o tempo no escuro"]
   A2 --> C["Pi confere em até 12 min:<br/>WoL de novo no que faltar"]
   B2 --> C
@@ -134,7 +139,8 @@ flowchart TD
 | minipc | `/usr/local/sbin/rack-power-minipc` ← `../../proxmox/mia-proxmox/rack-power/` | forced command, `from="192.168.2.10"`: `poweroff` · `bootinfo` · `journal-prev` · `journal-boot` |
 | NAS | `~globalnet/bin/rack-power-nas.sh` ← `../../synology/mia-synology/rack-power/` | forced command, `from="192.168.2.10"`: `vm-list` · `vm-running` · `vm-stop` · `poweroff` · `bootinfo` · `log` (sudo password = first stdin line, from `rack-power.env`) |
 | `ups-monitor` (mia) | `docker/ups-monitor/compose.yml` | `MODE=log` (no WhatsApp — `rack-power` sends them, with the chart) and `LOW_HOLDOFF_S=120` (the 26/11 false 🟠) |
-| NAS DSM UPS client | DSM | **Safe Mode at 1 min** since 2026-12-07 (`delay_time 1` = `ups_wait_time="1"` in `/usr/syno/etc/ups/synoups.conf`; was "until low battery"): this is now phase 1 for the NAS (`NAS_MODE=safemode` in rack-power) |
+| NAS DSM UPS client | DSM | **Safe Mode at 1 min** since 2026-12-07 (`delay_time 1` = `ups_wait_time="1"` in `/usr/syno/etc/ups/synoups.conf`; was "until low battery"): this is now phase 1 for the NAS (`NAS_MODE=safemode` in rack-power). Test #2: DSM started it 2 s after `onbatt`, not at 1 min — open |
+| NAS outlet | HA (Tapo P316M via Matter) | `switch.den_power_strip_rack_switch_4`, switched by rack-power with `HA_TOKEN` (`NAS_CUT_AFTER_S` 60); `select.den_power_strip_rack_power_on_behavior_4` = **`on`** since 2026-12-07 (the others stay `previous`); DSM *Restart automatically when power supply issue is fixed* = on (`rc_power_config`) |
 | Registration | globalnet | `mia_rack_power` in `architecture.yaml`, runbook `rack-power`, fleet check clean for it |
 
 Messages (wording in `rack_power.py` → `Engine.text()`; examples from the dry run):
@@ -160,11 +166,11 @@ Pi's clock synced; note boot ids of Pi, minipc and NAS.
    ~5 min later when the battery is empty.
 3. Wait ≥ 5 min dark, then plug the nobreak back in.
 4. Expected: output on with the grid (seen ~1 min in the v1 test), minipc and Pi boot by
-   themselves, Pi waits for NTP and reports the dark gap; the NAS should restart by
-   itself from Safe Mode (first test of `NAS_MODE=safemode`: also read outlet 4 in HA
-   while it is in Safe Mode = its draw), else ⚠ *NAS não voltou* at 15 min.
-5. Also check: grid back **before** the battery is empty while the NAS is in Safe
-   Mode — does it come back by itself?
+   themselves, Pi waits for NTP and reports the dark gap; outlet 4 comes back on by
+   itself (power-on behavior `on`) and DSM boots the NAS after the power loss (first test
+   of v1.2), else ⚠ *NAS não voltou* at 15 min.
+5. Also check, grid back **before** the battery is empty (test #2 path, now with the cut):
+   HA switches outlet 4 on ~3 min after the grid and the NAS boots by itself.
    Afterwards: the episode's *Recharge* section gives the recharge time.
 5. Optional second run (case A): unplug, wait until fase 2 is confirmed, plug back
    → WoL path.

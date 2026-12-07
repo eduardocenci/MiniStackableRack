@@ -99,12 +99,20 @@ polls `nut-upsd` every 5 s; `upssched` runs `synoups onbatt` on the outage and
 enable=true mode='"SLAVE"' net_server_ip='"192.168.2.10"' shutdown_device=false
 ACL_enable=false delay_time=1` (every field is required; strings JSON-quoted).
 
-So on a cut DSM enters Safe Mode 1 min in (stops services, unmounts the volume);
-when the battery runs out and power later returns, *Restart automatically* should
-boot it. **Not tested with a real outage yet**; nor what it does when the grid
-returns while it is still in Safe Mode, nor its draw in Safe Mode (outlet 4 in HA). If the power comes
-back before the battery is empty, the NAS may stay in Safe Mode — then
-`python3 ~/wol.py nas` will not help (it is not off); check it in DSM.
+So on a cut DSM enters Safe Mode (stops services, stops the VM, unmounts the volume).
+**Outage test #2 (2026-12-07, `../../ups/mia-ups/tests/2026-12-07-safemode-outage.md`):**
+- DSM logged `waittimeup` **2 s** after `onbatt` — the 1-min delay was not honoured.
+- The NAS log: "Server is going to Safe Mode" 08:06:04 → VM down 08:07:18 → SSH gone
+  08:08:00 → disk arrays released **08:08:13**, then silence. DSM sends nothing out when
+  Safe Mode is reached (internally: `safe-shutdown.target` active).
+- In Safe Mode the box stays on: **38 W** on outlet 4 (47 W running). Ping answers, every port closed.
+- Grid back while in Safe Mode → DSM **reboots by itself** (`/usr/syno/bin/synoups`
+  `UPSRestart`: "UPS back to On-Line and reboot"), up ~2½ min after the grid.
+
+Since that test (v1.2) rack-power switches outlet 4 **off** 60 s after Safe Mode is seen,
+and on again when the grid returns; outlet 4's *power-on behavior* is `on`. DSM's
+*Restart automatically when power supply issue is fixed* is on (`SYNO.Core.Hardware.PowerRecovery`
+`rc_power_config: true`), so the NAS boots when the outlet gets power again (not yet tested).
 **Outage test 2026-12-07:** after a clean shutdown followed by a power loss the NAS
 does **not** come back: outlet 4 reads 0.0 W (no WoL standby), Wake-on-LAN and an
 outlet off/on cycle do nothing, and *Restart automatically* does not apply after a
@@ -114,6 +122,7 @@ it stops the VMM guests and, with `NAS_MODE=safemode` (default since 2026-12-07)
 only confirms that DSM put the NAS in Safe Mode (forced-command word `volume` = 0, or
 the login fails: `~globalnet` with the key and the script is on the unmounted
 `/volume1`). If `/volume1` is still mounted 4 min after phase 1, it falls back to
-`synopoweroff`. Everything goes through `~globalnet/bin/rack-power-nas.sh` ←
+`synopoweroff`. 60 s after Safe Mode it switches outlet 4 off through Home Assistant (v1.2).
+Everything goes through `~globalnet/bin/rack-power-nas.sh` ←
 `rack-power/` in this folder; Wake-on-LAN is still sent when the grid returns.
 Strategy v1: [`../../ups/mia-ups/`](../../ups/mia-ups/README.md).

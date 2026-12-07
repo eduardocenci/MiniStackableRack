@@ -610,7 +610,10 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     outlet off/on cycle did nothing): after a long outage it needs its power
     button. *Restart automatically when power supply issue is fixed* covers only
     an unclean power loss, not a NAS that was shut down first.
-    Everything in `scripts/synology/mia-synology/README.md`.
+    **In DSM Safe Mode it is unreachable but still on** (ping only, 38 W) and
+    reboots by itself when the grid returns; since v1.2 rack-power cuts its
+    Tapo outlet 4 via Home Assistant 60 s after Safe Mode (power-on behavior
+    `on`). Everything in `scripts/synology/mia-synology/README.md`.
   - **Power-outage strategy for the whole mia rack** (who shuts down when, the
     WhatsApp messages, how it comes back, the test log): `scripts/ups/mia-ups/`.
     Run by **`rack-power`** on mia-raspberrypi (`:8796`, `/api/status`,

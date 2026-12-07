@@ -20,7 +20,8 @@ services:
     restart: unless-stopped
     init: true
     # WAHA_URL / WAHA_KEY / WAHA_SESSION (as ups-monitor.env), NUT_PASSWORD (= nut-upsd.env
-    # RACKPOWER_PASSWORD), NAS_PASSWORD (root .env MIA_NAS_SSH_PW) — chmod 600, NOT in git
+    # RACKPOWER_PASSWORD), NAS_PASSWORD (root .env MIA_NAS_SSH_PW), HA_TOKEN (root .env
+    # MIA_HA_TOKEN; switches the NAS outlet) — chmod 600, NOT in git
     env_file: rack-power.env
     environment:
       TZ: America/New_York               # message clock
@@ -47,6 +48,12 @@ services:
                                          # (ups_wait_time 1); rack-power stops the VM, confirms, falls back to
                                          # synopoweroff after NAS_SAFE_TIMEOUT_S. poweroff = v1 (NAS needs its button)
       NAS_SAFE_TIMEOUT_S: "240"
+      NAS_CUT_AFTER_S: "60"              # v1.2: Safe Mode still draws 38 W (test #2, 07/12/2026) → this long
+                                         # after Safe Mode is seen, HA switches the NAS outlet off; back on
+                                         # when the grid returns (0 = never cut)
+      HA_URL: http://192.168.2.21:8123
+      NAS_OUTLET: switch.den_power_strip_rack_switch_4        # Tapo P316M outlet 4 (power-on behavior: on)
+      NAS_OUTLET_POWER: sensor.den_power_strip_rack_power_4
       P1_RUNTIME_S: "900"
       P1_CHARGE: "50"
       P2_AFTER_S: "600"                  # fase 2: minipc

@@ -257,6 +257,64 @@ class TestRule(Base):
         self.assertIn("NAS em modo seguro", txt)
         self.assertIn("modo seguro", self.store.q("SELECT text FROM outbox WHERE kind='fall'")[0]["text"])
 
+    def _ha(self, ok=True, state="off"):
+        calls = []
+
+        def sw(eid, entity, on):
+            calls.append(("on" if on else "off", entity))
+            self.ex._record(eid, f"ha {'turn_on' if on else 'turn_off'}", entity, self.clock.now(),
+                            0 if ok else 1, "")
+            return ok
+        self.ex.ha_switch = sw
+        self.ex.ha_state = lambda entity: state if "switch" in entity else "38.0"
+        return calls
+
+    def test_nas_outlet_cut_60s_after_safemode(self):
+        self._live_nas(lambda n: (255, "Connection refused"))
+        ha = self._ha()
+        self.run_to(140, R())                                      # (the worker's wait moves the fake clock)
+        self.assertEqual(ha, [("off", "switch.den_power_strip_rack_switch_4")])
+        d = self.e.ep["data"]
+        self.assertGreaterEqual(d["outlet_off"] - d["off"]["nas"], 60)
+        txt = self.store.q("SELECT text FROM outbox WHERE kind='phase1'")[0]["text"]
+        self.assertIn("tomada desligada", txt)
+        self.assertIn("desligo a tomada", self.store.q("SELECT text FROM outbox WHERE kind='fall'")[0]["text"])
+
+    def test_nas_outlet_not_cut_if_grid_returns_first(self):
+        def grid_back_now(n):                                      # the grid returns during the 60-s wait
+            self.e.ep["state"] = "return"
+            return 255, "Connection refused"
+        self._live_nas(grid_back_now)
+        ha = self._ha()
+        self.run_to(90, R())
+        self.assertEqual(ha, [])
+        self.assertNotIn("outlet_off", self.e.ep["data"])
+
+    def test_nas_outlet_back_on_before_nas_wol(self):
+        self._live_nas(lambda n: (255, "Connection refused"))
+        ha = self._ha()
+        self.ex.wol = lambda eid, target: ha.append(("wol", target)) or True
+        self.run_to(700, R())                                      # cut done, phases 1-3
+        self.pr.state = {n: ("down", 0) for n in ("minipc", "pve", "ha", "docker", "nas", "nas_ssh")}
+        self.run_to(712, R(ob=False))
+        self.run_to(840, R(ob=False))
+        self.assertNotIn(("on", "switch.den_power_strip_rack_switch_4"), ha)   # HA not up yet
+        for n in ("minipc", "pve", "ha", "docker"):
+            self.pr.state[n] = ("open", 0)
+        self.run_to(850, R(ob=False))
+        self.assertIn(("on", "switch.den_power_strip_rack_switch_4"), ha)
+        self.assertNotIn(("wol", "nas"), ha)                       # DSM gets 2 min to boot by itself
+        self.run_to(980, R(ob=False))
+        self.assertIn(("wol", "nas"), ha)
+        self.assertLess(ha.index(("on", "switch.den_power_strip_rack_switch_4")), ha.index(("wol", "nas")))
+
+    def test_nas_outlet_cut_failure_is_reported(self):
+        self._live_nas(lambda n: (255, "Connection refused"))
+        self._ha(ok=False)
+        self.run_to(140, R())
+        txt = self.store.q("SELECT text FROM outbox WHERE kind='phase1'")[0]["text"]
+        self.assertIn("tomada NÃO desligada", txt)
+
     def test_nas_falls_back_to_poweroff_if_still_mounted(self):
         calls = self._live_nas(lambda n: (0, "1"))
         self.run_to(90, R())
