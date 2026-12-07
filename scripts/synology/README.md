@@ -11,6 +11,9 @@ Claude runs on) by its bare MagicDNS name:
 | Copyparty | `http://mia-nas-ds918plus:3923` | See `mia-synology/docker/copyparty/` |
 | InfluxDB 2 | `http://192.168.2.15:8086` (rack LAN) | Thermal-model store. See `mia-synology/docker/influxdb/` |
 
+**Power off / on remotely (Wake-on-LAN from mia-raspberrypi), timelines and the
+UPS (falta de energia) behaviour:** [`mia-synology/README.md`](mia-synology/README.md).
+
 ## LLM access — SSH
 
 Credentials live in the repo-root `.env`, MIA section:
