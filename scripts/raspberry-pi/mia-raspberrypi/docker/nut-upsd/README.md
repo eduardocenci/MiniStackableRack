@@ -18,6 +18,10 @@ setting, silence the beeper or command a shutdown of the UPS through this server
 
 The UPS must stay named `ups` in `ups.conf`: a Synology asks for exactly `ups@<server>`.
 
+**Power-outage strategy (falta de energia, desligamento em fases, religamento)
+and its tests:** [`scripts/ups/mia-ups/`](../../../../ups/mia-ups/README.md) — the device's own page (loads per
+outlet, lessons, phases, test protocol).
+
 ## Operate
 
 ```bash

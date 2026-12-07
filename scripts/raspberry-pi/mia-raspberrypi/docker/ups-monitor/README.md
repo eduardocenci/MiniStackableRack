@@ -21,7 +21,8 @@ Not verified yet: a real outage (the UPS has only been seen `OL`).
 mia-proxmox on low battery and no wake-up when power returns — mia-proxmox has
 no NUT client. (The NAS reacts on its own: it is a DSM UPS client of `nut-upsd`
 and enters Safe Mode at low battery — `scripts/synology/mia-synology/README.md`.) The minipc can be powered off and woken remotely (Wake-on-LAN
-from this Pi, `~/wol.py`), but that is manual; timeline and status in
+from this Pi, `~/wol.py`), but that is manual — the proposed automatic strategy
+(phases, messages, test protocol) is [`scripts/ups/mia-ups/`](../../../../ups/mia-ups/README.md); timeline and status in
 `scripts/proxmox/mia-proxmox/README.md` → *Remote power off / on*.
 
 ## Operate

@@ -603,7 +603,9 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     `python3 ~/wol.py nas` on the Pi (ping +2 min 27 s, DSM +2 min 48 s,
     VMwindows back by itself +7 min 36 s). Unlike the minipc, the NAS IS a
     NUT client of the Pi's `nut-upsd` (DSM UPS, Safe Mode at low battery).
-    Everything in `scripts/synology/mia-synology/README.md`. The tailnet showed `mia-proxmox` as
+    Everything in `scripts/synology/mia-synology/README.md`.
+  - **Power-outage strategy for the whole mia rack** (who shuts down when, the
+    WhatsApp messages, how it comes back, the test log): `scripts/ups/mia-ups/`. The tailnet showed `mia-proxmox` as
     `active` the whole time it was off (stale control-plane state, rx counter
     frozen) — trust the LAN ping, not `tailscale status`.
   - `devtool.py run` does **not** forward stdin: `… "python3 -" < wol.py` sends
