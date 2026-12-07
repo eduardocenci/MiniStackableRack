@@ -10,7 +10,7 @@ serves the readings on **`:3493`** (NUT protocol), on the LAN and on the tailnet
 | Who | How |
 |---|---|
 | `ups-monitor` (same Pi) | `LIST VAR ups` on `127.0.0.1:3493` every 1 s → WhatsApp alerts + globalnet card |
-| `mia-nas-ds918plus` | DSM UPS client, type "Synology UPS server", server `192.168.2.10` — **not enabled yet** (the shutdown rules are still to be defined); the path is proven: `upsc ups@192.168.2.10` on the NAS answers |
+| `mia-nas-ds918plus` | DSM UPS client, type "Synology UPS server", server `192.168.2.10` — **enabled** (found live 2026-12-07; this row said "not enabled yet" until then): `upsc -c ups` lists `192.168.2.15`; DSM enters Safe Mode at low battery (`delay_time -1`), does not command the UPS off. Details: `scripts/synology/mia-synology/README.md` → *Power outage* |
 
 **Read-only.** `upsd.users` has one account (`monuser` / `secret`, the fixed pair a
 Synology uses — not a secret) with no `actions` and no `instcmds`: nobody can change a
@@ -29,7 +29,9 @@ python scripts/devtool.py run mia-raspberrypi "docker logs --tail 30 nut-upsd"
 
 Readings on 26/11/2026: `ups.status OL`, input/output 118 V, load 20 % of 600 W,
 battery 100 %, runtime 1560 s, `battery.runtime.low 300`, `battery.charge.low 10`,
-transfer 88–139 V.
+transfer 88–139 V. Live on 2026-12-07: `battery.runtime.low` **600** (no longer 300),
+`battery.charge.low` 10, runtime 1710 s at ~20 % load — LB (and the NAS's Safe Mode)
+comes when runtime drops under 10 min.
 
 ## Install / update
 
