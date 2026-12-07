@@ -11,6 +11,22 @@ Proxmox host of the mia rack. LAN `192.168.2.20/24` (vmbr0, static; subnet 192.1
 
 No vzdump backup job is configured on this host (checked 2026-10-29).
 
+## Remote power off / on — Wake-on-LAN (verified 2026-12-07)
+
+The minipc (Beelink SER, nic0 `b0:41:6f:07:e3:42`, Realtek r8169) wakes on a
+magic packet. `systemd/wol-nic0.service` (oneshot `ethtool -s nic0 wol g`)
+keeps it armed across kernel/driver updates. Deploy: copy it to
+`/etc/systemd/system/`, `systemctl daemon-reload && systemctl enable --now wol-nic0.service`;
+check `ethtool nic0 | grep Wake-on` → `Wake-on: g`.
+
+- Off: `devtool.py run mia-proxmox "setsid nohup sh -c 'sleep 5; systemctl poweroff' >/dev/null 2>&1 </dev/null &"`
+- On: `devtool.py run mia-raspberrypi "python3 ~/wol.py"` (script:
+  [`../../raspberry-pi/mia-raspberrypi/wol.py`](../../raspberry-pi/mia-raspberrypi/wol.py))
+
+The GL KVM at mia has **no ATX board** — it cannot press the power button.
+Test log, proof of a real cold start, and the fallback: `REMOTE_ACCESS.md`
+→ *MIA site specifics* → "Switching the mia minipc off and on remotely".
+
 ## Tailnet forwards for mia HA (`systemd/`)
 
 **mia HA cannot originate connections to the tailnet** (its Tailscale add-on
