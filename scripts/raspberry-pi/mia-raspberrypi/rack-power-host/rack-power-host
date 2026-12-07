@@ -1,0 +1,18 @@
+#!/bin/sh
+# rack-power-host — the ONLY thing the rack-power key may run on mia-raspberrypi itself
+# (forced command in ~eduardocenci/.ssh/authorized_keys, from 127.0.0.1 only).
+# The rack-power container (scripts/raspberry-pi/mia-raspberrypi/docker/rack-power/)
+# uses it to turn the Pi's monitor off/on (X11 :0, no DPMS → xrandr) and to power the
+# Pi off at the end of an outage (phase 4).
+# Installed at /usr/local/bin/rack-power-host (root:root 755).
+X="env DISPLAY=:0 XAUTHORITY=/home/eduardocenci/.Xauthority"
+case "$SSH_ORIGINAL_COMMAND" in
+  monitor-off) $X xrandr --output HDMI-1 --off && echo "monitor off" ;;
+  monitor-on)  $X xrandr --output HDMI-1 --auto && echo "monitor on" ;;
+  poweroff)    logger -t rack-power "poweroff requested by rack-power (end of battery)"
+               sudo -n /usr/bin/systemctl poweroff && echo "poweroff queued" ;;
+  bootinfo)    echo "boot_id $(cat /proc/sys/kernel/random/boot_id)"; echo "up since $(uptime -s)"
+               journalctl --list-boots --no-pager 2>/dev/null | tail -n 3
+               journalctl -b -1 --no-pager -o short-iso 2>/dev/null | tail -n 40 ;;
+  *) echo "rack-power-host: not allowed: $SSH_ORIGINAL_COMMAND" >&2; exit 2 ;;
+esac

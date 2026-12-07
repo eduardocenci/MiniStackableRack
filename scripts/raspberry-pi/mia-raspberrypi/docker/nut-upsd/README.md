@@ -9,12 +9,19 @@ serves the readings on **`:3493`** (NUT protocol), on the LAN and on the tailnet
 
 | Who | How |
 |---|---|
-| `ups-monitor` (same Pi) | `LIST VAR ups` on `127.0.0.1:3493` every 1 s → WhatsApp alerts + globalnet card |
+| `rack-power` (same Pi, since 2026-12-06) | `LIST VAR ups` every 1 s → the phased shutdown of the rack on battery + WhatsApp with the phase chart; at the end of the battery `INSTCMD ups shutdown.return` as `rackpower` (`../rack-power/`) |
+| `ups-monitor` (same Pi) | `LIST VAR ups` on `127.0.0.1:3493` every 1 s → episodes + globalnet card (`MODE=log` since 2026-12-06; it sent the WhatsApp alerts until then) |
 | `mia-nas-ds918plus` | DSM UPS client, type "Synology UPS server", server `192.168.2.10` — **enabled** (found live 2026-12-07; this row said "not enabled yet" until then): `upsc -c ups` lists `192.168.2.15`; DSM enters Safe Mode at low battery (`delay_time -1`), does not command the UPS off. Details: `scripts/synology/mia-synology/README.md` → *Power outage* |
 
-**Read-only.** `upsd.users` has one account (`monuser` / `secret`, the fixed pair a
-Synology uses — not a secret) with no `actions` and no `instcmds`: nobody can change a
-setting, silence the beeper or command a shutdown of the UPS through this server.
+**Accounts.** `monuser` / `secret` (the fixed pair a Synology uses — not a secret) has
+no `actions` and no `instcmds`: it can only read. Since 2026-12-06 `entrypoint.sh` adds
+**`rackpower`** when `nut-upsd.env` (chmod 600, not in git) sets `RACKPOWER_PASSWORD`:
+it may send `shutdown.return` and `shutdown.stop` and nothing else (checked: any other
+command → `ERR ACCESS-DENIED`). Nobody can change a setting or silence the beeper.
+`ups.conf` sets `offdelay 60` / `ondelay 120` (were 20 / 30): after `shutdown.return`
+the output goes off in 60 s — the Pi is already halted — and comes back when the grid
+returns. Root `.env` key for that password: `MIA_UPS_NUT_RACKPOWER_PW` (live
+copies: `~/nut-upsd/nut-upsd.env` and `~/rack-power/rack-power.env` on the Pi).
 
 The UPS must stay named `ups` in `ups.conf`: a Synology asks for exactly `ups@<server>`.
 

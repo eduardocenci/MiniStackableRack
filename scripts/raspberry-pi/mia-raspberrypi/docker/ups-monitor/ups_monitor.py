@@ -68,6 +68,10 @@ class Config:
         self.alert_after_s = f("ALERT_AFTER_S", "10")
         self.restore_confirm_s = f("RESTORE_CONFIRM_S", "10")
         self.low_pct = f("LOW_BATTERY_PCT", "20")
+        # % and the LB flag are ignored for this long after the outage starts: the
+        # CyberPower's charge collapses 100 → 53 % in 10 s when loaded and recovers (mia
+        # 26/11/2026: a false 🟠 at 54 % after 11 s). 0 = no hold-off (bnu, ara).
+        self.low_holdoff_s = f("LOW_HOLDOFF_S", "0")
         self.input_min_v = f("INPUT_MIN_V", "80")
         self.sample_s = f("SAMPLE_S", "60")
         self.sample_battery_s = f("SAMPLE_BATTERY_S", "10")
@@ -307,7 +311,8 @@ class Engine:
                         ch["min_input_v"] = vin
                     if ch:
                         self.store.update_episode(ep, **ch)
-                low = batt < self.cfg.low_pct or r["flags"]["low_battery"]
+                low = (now - ep["start_ts"] >= self.cfg.low_holdoff_s
+                       and (batt < self.cfg.low_pct or r["flags"]["low_battery"]))
                 if ep["fall_alert_ts"] is None and (now - ep["start_ts"] >= self.cfg.alert_after_s or low):
                     self._alert("fall", ep, r, now)
                 if low and ep["low_alert_ts"] is None:

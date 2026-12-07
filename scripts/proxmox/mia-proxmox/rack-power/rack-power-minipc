@@ -1,0 +1,18 @@
+#!/bin/sh
+# rack-power-minipc — the ONLY thing mia-raspberrypi's rack-power key may run on
+# mia-proxmox (forced command in /root/.ssh/authorized_keys, from 192.168.2.10 only).
+# Phase 2 of the mia power-outage strategy powers the minipc off cleanly
+# (pve-guests stops HA and the LXCs first; ~59 s to dark), and after power-on the
+# Pi pulls the boot/shutdown evidence. Strategy: scripts/ups/mia-ups/README.md.
+# Installed at /usr/local/sbin/rack-power-minipc (root:root 755).
+case "$SSH_ORIGINAL_COMMAND" in
+  poweroff)     logger -t rack-power "poweroff requested by mia-raspberrypi rack-power (power outage)"
+                setsid sh -c 'sleep 2; systemctl poweroff' >/dev/null 2>&1 </dev/null &
+                echo "poweroff in 2 s" ;;
+  bootinfo)     echo "boot_id $(cat /proc/sys/kernel/random/boot_id)"; echo "up since $(uptime -s)"
+                journalctl --list-boots --no-pager | tail -n 3; qm list; pct list ;;
+  journal-prev) journalctl -b -1 --no-pager -o short-iso-precise | tail -n 150 ;;
+  journal-boot) journalctl -b 0 --no-pager -o short-iso-precise \
+                  | grep -E 'Linux version|Startup finished|pve-guests|qmstart|vzstart|Started (pve|lxc)' | head -n 80 ;;
+  *) echo "rack-power-minipc: not allowed: $SSH_ORIGINAL_COMMAND" >&2; exit 2 ;;
+esac

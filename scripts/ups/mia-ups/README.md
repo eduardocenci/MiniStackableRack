@@ -4,10 +4,12 @@ Nobreak do rack da mia, estratégia de falta de energia: desligamento suave em
 fases (NAS → minipc → Raspberry Pi por último), avisos no WhatsApp (Casa Miami)
 e religamento automático quando a energia volta. Os testes ficam em [`tests/`](tests/).
 
-> **Status (2026-12-07): strategy v1 = DESIGN, not implemented.** What runs
-> today only alerts (see *What happens today*). The pieces to build are listed
-> in *Implementation*; after that comes the full test (*Test protocol*), its
-> evidence goes to `tests/`, and a lessons-learned pass tunes v1 → v2.
+> **Status (2026-12-06): strategy v1 is LIVE** — `rack-power` on
+> mia-raspberrypi ([`../../raspberry-pi/mia-raspberrypi/docker/rack-power/`](../../raspberry-pi/mia-raspberrypi/docker/rack-power/README.md)),
+> `MODE=live` (Casa Miami), `ACTIONS=on`, since 2026-12-06 20:42 EST. A dry run
+> of a whole outage at 60× sent its six messages to Casa SmokeTests the same
+> evening. Next: Eduardo's full test (*Test protocol*), its report to `tests/`,
+> then lessons learned → v2.
 
 ## The device
 
@@ -15,10 +17,10 @@ e religamento automático quando a energia volta. Os testes ficam em [`tests/`](
 |---|---|
 | Model | **CyberPower CP1000PFCLCD** — 1000 VA / 600 W, sine wave, 2 × 12 V lead-acid (24 V) |
 | Data | USB → `mia-raspberrypi` since 2026-11-26, read by the `nut-upsd` container ([`../../raspberry-pi/mia-raspberrypi/docker/nut-upsd/`](../../raspberry-pi/mia-raspberrypi/docker/nut-upsd/README.md), NUT `usbhid-ups`, `:3493`) |
-| Alerts | `ups-monitor` on the same Pi ([`../../raspberry-pi/mia-raspberrypi/docker/ups-monitor/`](../../raspberry-pi/mia-raspberrypi/docker/ups-monitor/README.md)) → WhatsApp **Casa Miami** |
+| Alerts + shutdown | **`rack-power`** on the same Pi (since 2026-12-06) → phases below + WhatsApp **Casa Miami** with the phase chart. `ups-monitor` ([`../../raspberry-pi/mia-raspberrypi/docker/ups-monitor/`](../../raspberry-pi/mia-raspberrypi/docker/ups-monitor/README.md)) keeps recording the episodes for the globalnet card, `MODE=log` (it sent the alerts 26/11 → 06/12) |
 | Output | feeds the Tapo P316M **Power Strip Rack** (`192.168.2.52`) — every rack load goes through that strip (strip total 124 W ≈ UPS 120 W) |
-| Live values (2026-12-07) | load 20–21 % ≈ **120–125 W**; `battery.runtime` 1440–1710 s at 100 % (UPS's own estimate); `battery.runtime.low` **600**, `battery.charge.low` 10, `battery.charge.warning` 20; `ups.delay.shutdown` 20, `ups.delay.start` 30 |
-| Instant commands the UPS supports | `shutdown.return` (cut the output, bring it back when the grid returns), `shutdown.stayoff`, `shutdown.stop`, `load.off(.delay)`, `load.on(.delay)`, beeper, battery test. `nut-upsd` exposes **none** of them today (read-only by design) |
+| Live values (2026-12-07) | load 20–21 % ≈ **120–125 W**; `battery.runtime` 1440–1710 s at 100 % (UPS's own estimate); `battery.runtime.low` **600**, `battery.charge.low` 10, `battery.charge.warning` 20; `ups.delay.shutdown` **60**, `ups.delay.start` **120** (`nut-upsd` `offdelay`/`ondelay` since 2026-12-06; were 20 / 30) |
+| Instant commands the UPS supports | `shutdown.return` (cut the output, bring it back when the grid returns), `shutdown.stayoff`, `shutdown.stop`, `load.off(.delay)`, `load.on(.delay)`, beeper, battery test. Through `nut-upsd` only the **`rackpower`** account may send any, and only `shutdown.return` / `shutdown.stop` (since 2026-12-06, for `rack-power`); `monuser` stays read-only |
 
 ## What is on it — measured 2026-12-07
 
@@ -28,7 +30,7 @@ and from the UPS load during today's off/on tests.
 | Outlet | Device(s) | Running | Off | Remote off | Remote on |
 |---|---|---|---|---|---|
 | 1 | Verizon 5G Home (internet) | 6.5 W | — | — | — |
-| 3 | **Rack**: minipc `mia-proxmox` + network (UCG Max gateway, switches) + GL KVM | 48–52 W, of which **minipc ≈ 12 W** (UPS load 20 % → 18 % when it went off) and network + KVM ≈ 38 W | minipc ~1 W (WoL standby) | minipc: SSH `systemctl poweroff`, **59 s** to dark | minipc: WoL from the Pi, ping **+37 s**, everything **+2 min** |
+| 3 | **Rack**: minipc `mia-proxmox` + network (UCG Max gateway, switches) + GL KVM | 48–52 W at idle, of which **minipc ≈ 12 W idle** (UPS load 20 % → 18 % when it went off; ±6 W, the UPS reads in 1 % = 6 W steps) and network + KVM ≈ 37 W. **Under load the minipc draws ~26 W**: 11-30 03:30 → 12-04 08:45 UTC LXC 102 (`mia-proxmox-docker`, senior) held ~36 % of the host CPU (host load avg 65–75) and outlet 3 sat at **62–64 W** for 4 days (week median 62 W) | minipc ~1 W (WoL standby) | minipc: SSH `systemctl poweroff`, **59 s** to dark | minipc: WoL from the Pi, ping **+37 s**, everything **+2 min** |
 | 4 | **NAS** `mia-nas-ds918plus` | 39–48 W (51 W boot peak) | **0.7 W** | stop VMM guest, then `synopoweroff`: **~3 min 10 s** | WoL from the Pi, ping **+2 min 27 s**, everything **+7 min 36 s** |
 | 5 | Anker USB supply: **Raspberry Pi 4 + monitor** | 21.9 W = **Pi ≈ 4.5 W + monitor ≈ 17 W** (measured: monitor signal off → 4.2–4.7 W) | — | monitor: `xrandr --output HDMI-1 --off` from the Pi (back with `--auto`); Pi: `shutdown` | Pi boots whenever power is applied |
 | 2, 6 | Milwaukee charger, empty | 0 W | | | |
@@ -49,14 +51,14 @@ The GL KVM has no ATX board.
 | **2026-12-07, mia** — WoL tests | minipc off in 59 s, back in ~2 min; NAS off in ~3 min (VMM guest must be stopped first — `synopoweroff` refuses silently otherwise), back in ~7½ min; tailnet status lags minutes behind reality | Orchestrate from the **Pi over the LAN**, confirm with LAN ping, never `tailscale status`. Wake order: minipc first (fast, HA), NAS second |
 | **2026-12-07, mia** — config found live | The NAS is already a DSM UPS client of `nut-upsd` (Safe Mode at low battery, restart automatically when power returns); the minipc has no UPS client; BIOS *Always On* on the minipc | Keep the NAS's own client as a backstop; the orchestrator does the real work |
 
-## What happens today (before v1)
+## What happened before v1 (until 2026-12-06)
 
 1. Grid lost → after 10 s 🔴 *Falta de energia* (Casa Miami). Nothing shuts down.
 2. All loads (~125 W) run on battery until the UPS dies (UPS estimate ~24–28 min; never measured to the end at mia). The NAS may enter Safe Mode at LB.
 3. Hard cut: minipc, NAS (if not in Safe Mode), Pi, network all lose power.
 4. Grid back → UPS output on → minipc (Always On), NAS (auto-restart), Pi boot by themselves; `ups-monitor` sends ✅ with the dark gap.
 
-## Strategy v1 (proposed)
+## Strategy v1 (live since 2026-12-06)
 
 **Principles.** Shed what is not needed during an outage early and by time;
 keep the **Raspberry Pi + network + 5G** (the only path for WhatsApp) to the end;
@@ -73,7 +75,7 @@ evidence on the Pi.
 | **1 · NAS** | **3 min** on battery · or runtime < 15 min / charge < 50 % held 60 s after the first 2 min | Pi turns its monitor off (−17 W); stop VMM guest `VMwindows`, then `synopoweroff` the NAS (~3 min) | ~63 W | 🟡 *Fase 1: NAS desligado às hh:mm (levou x min). Carga 125 → 65 W.* |
 | **2 · minipc** | **10 min** · or runtime < 10 min / charge < 35 % held 60 s | `systemctl poweroff` on mia-proxmox (HA, senior, runner; ~1 min) | **~51 W** (network 38 + 5G 6.5 + Pi 4.5 + standby 2) | 🟡 *Fase 2: minipc desligado às hh:mm — Home Assistant e senior fora.* |
 | 3 · só o Pi | — | Pi + network keep running: Pi keeps sampling, keeps WhatsApp alive | ~51 W | — |
-| **4 · fim** | runtime < 4 min · or LB / charge < 15 % held 30 s (never in the first 2 min) | ⚫ last message; Pi `upsmon` raises FSD → Pi halts → NUT sends **`shutdown.return`**: output off after `ups.delay.shutdown` 20 s, back `ups.delay.start` 30 s after the grid returns | 0 W | ⚫ *Bateria no fim: o Raspberry Pi desliga agora e o nobreak corta a saída. Internet e rack fora até a energia voltar — tudo religa sozinho.* |
+| **4 · fim** | runtime < 4 min · or LB / charge < 15 % held 30 s (never in the first 2 min) | ⚫ last message (waits until it is sent) → `rack-power` sends NUT **`shutdown.return`** (account `rackpower`) → the Pi powers itself off; the nobreak cuts its output **60 s** after the command (`offdelay`) and restores it when the grid returns (`ondelay` 120 s) | 0 W | ⚫ *Bateria no fim: o Raspberry Pi desliga agora e o nobreak corta a saída. Internet e rack fora até a energia voltar — tudo religa sozinho.* |
 
 If the grid returns during phases 0–3, pending phases are cancelled.
 
@@ -113,25 +115,33 @@ flowchart TD
 - **Nothing comes back** within 15 min → ⚠ *NAS / minipc não voltou* with the last
   reading.
 
-## Implementation (to build after Eduardo's OK)
+## Implementation (built 2026-12-06)
 
 | Piece | Where | What |
 |---|---|---|
-| `rack-power` container (new) | mia-raspberrypi `docker/rack-power/` | state machine above, reading `nut-upsd` every 1 s; runs the phase actions, WoL (`wol.py`), confirmations by LAN ping; WhatsApp via WAHA (same creds pattern as `ups-monitor`); **evidence recorder** (below); `/api/timeline`, `/api/report` |
-| NUT primary on the Pi | `nut-upsd` + host `upsmon` | add one local admin user allowed `instcmds = shutdown.return` (the `monuser` account stays read-only); Pi `upsmon` primary with `SHUTDOWNCMD`/`POWERDOWNFLAG`, so the halt ends with the UPS cutting and restoring the output |
-| minipc access | mia-proxmox `authorized_keys` | a key for the Pi limited by `command="systemctl poweroff"` |
-| NAS access | env file on the Pi (chmod 600, not in git) | DSM user + sudo password for `synowebapi … Guest.Action shutdown` and `synopoweroff` |
-| `ups-monitor` fix | its rule | ignore % and LB in the first 2 min of an episode (the 26/11 false 🟠) |
-| NAS DSM UPS client | DSM | keep as backstop; set from the test result (Safe Mode at onset or not) |
-| Monitor | Pi | phase 1: `DISPLAY=:0 XAUTHORITY=/home/eduardocenci/.Xauthority xrandr --output HDMI-1 --off` (verified 2026-12-07: 21.9 → 4.5 W); back with `--auto` on power return. X has no DPMS extension; the container needs the X socket or runs it through the host |
-| Registration | globalnet | `architecture.yaml` (`kind: docker` under mia-raspberrypi), runbook `rack-power`, `make fleet` clean |
+| `rack-power` container | mia-raspberrypi `docker/rack-power/` (`:8796`) | the phases above, reading `nut-upsd` every 1 s; actions over ssh with forced commands; Wake-on-LAN; WhatsApp via the bnu WAHA with the **phase chart** (`chart.py`: a bar per minute on battery by load, every trigger as a red dashed line with its rule, the current phase, **AGORA**); the evidence recorder and `/api/report`. 15 offline tests run at image build; `--simulate` runs a whole outage against a fake UPS |
+| NUT | `nut-upsd` (`entrypoint.sh`, `ups.conf`) | account `rackpower` (`shutdown.return`, `shutdown.stop` only; password in `~/nut-upsd/nut-upsd.env` and `~/rack-power/rack-power.env` on the Pi); `offdelay 60`, `ondelay 120`. Checked: login OK, any other command `ERR ACCESS-DENIED` |
+| Pi itself | `/usr/local/bin/rack-power-host` ← `../../raspberry-pi/mia-raspberrypi/rack-power-host/` | forced command: `monitor-off` · `monitor-on` · `poweroff` · `bootinfo` (monitor off/on checked live) |
+| minipc | `/usr/local/sbin/rack-power-minipc` ← `../../proxmox/mia-proxmox/rack-power/` | forced command, `from="192.168.2.10"`: `poweroff` · `bootinfo` · `journal-prev` · `journal-boot` |
+| NAS | `~globalnet/bin/rack-power-nas.sh` ← `../../synology/mia-synology/rack-power/` | forced command, `from="192.168.2.10"`: `vm-list` · `vm-running` · `vm-stop` · `poweroff` · `bootinfo` · `log` (sudo password = first stdin line, from `rack-power.env`) |
+| `ups-monitor` (mia) | `docker/ups-monitor/compose.yml` | `MODE=log` (no WhatsApp — `rack-power` sends them, with the chart) and `LOW_HOLDOFF_S=120` (the 26/11 false 🟠) |
+| NAS DSM UPS client | DSM | kept as backstop; decide after the test (Safe Mode at onset or not) |
+| Registration | globalnet | `mia_rack_power` in `architecture.yaml`, runbook `rack-power`, fleet check clean for it |
 
-WhatsApp wording above is a draft: what goes to Casa Miami is Eduardo's call.
+Messages (wording in `rack_power.py` → `Engine.text()`; examples from the dry run):
+
+- 🔴 *MIA — Falta de energia* às 20:41. O rack está no nobreak: carga 123 W · bateria 99 % · autonomia estimada 23 min. Plano: aos 3 min desligo o NAS e o monitor do Pi; aos 10 min o minipc (Home Assistant, senior). O Raspberry Pi, a rede e a internet ficam até o fim e avisam aqui.
+- 🟡 *MIA — Fase 1 concluída* — gatilho: 3 min na bateria (20:44). NAS desligado às 20:47 (levou 3 min 10 s); monitor do Pi apagado às 20:44. Agora: carga 64 W · … Próximo: minipc aos 10 min na bateria.
+- 🟡 *MIA — Fase 2 concluída* — gatilho: 10 min na bateria (20:51). minipc desligado às 20:52 — Home Assistant e senior fora. Fase 3: só o Raspberry Pi, a rede e a internet. …
+- ⚫ *MIA — Bateria no fim* — autonomia 3 min · bateria 14 %, após 49 min na bateria. O Raspberry Pi desliga agora e o nobreak corta a saída em seguida …
+- 🟢 *MIA — Energia voltou* … → ✅ *MIA — Rack de volta*: minipc em 2 min 47 s, Home Assistant em …, NAS em … (link to the report) · or ⚠ *… não voltou* after 15 min.
+
+The wording is Eduardo's call — change it in `Engine.text()`.
 
 ## Test protocol — full outage test
 
 **Before.** All green on globalnet; UPS charged (≥ 95 %, `OL`); `rack-power` in
-`MODE=live`; someone on site or reachable for the end (to plug back in); the
+`MODE=live` + `ACTIONS=on` with every probe `open` (`curl http://mia-raspberrypi:8796/api/status`); someone on site or reachable for the end (to plug back in); the
 Pi's clock synced; note boot ids of Pi, minipc and NAS.
 
 **Run.**

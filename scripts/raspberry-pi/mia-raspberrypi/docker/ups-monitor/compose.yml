@@ -22,7 +22,10 @@ services:
     env_file: ups-monitor.env
     environment:
       TZ: America/New_York             # message clock (the Pi itself runs America/Manaus)
-      MODE: live                       # log | shadow (SmokeTests) | live — live since 26/11/2026 (Eduardo created Casa Miami)
+      # log | shadow (SmokeTests) | live. live 26/11 → 06/12/2026; since then the WhatsApp of a
+      # mia outage comes from rack-power (with the phase chart) — this one only records the
+      # episodes and feeds the globalnet Nobreak card (pedido Eduardo 06/12/2026).
+      MODE: log
       SITE_LABEL: MIA
       ALERT_JID: "120363429486096634@g.us"   # Casa Miami (= MIA_WHATSAPP_GROUP_JID)
       TEST_JID: "120363410899542847@g.us"    # Casa SmokeTests (= SMOKETESTS_WHATSAPP_GROUP_JID): shadow + POST /api/test
@@ -33,6 +36,7 @@ services:
       ALERT_AFTER_S: "10"              # shorter transfers to battery are counted, not messaged
       RESTORE_CONFIRM_S: "10"
       LOW_BATTERY_PCT: "20"
+      LOW_HOLDOFF_S: "120"             # ignore % and LB in the first 2 min (26/11/2026 false 🟠 at 54 %)
       INPUT_MIN_V: "80"                # 120 V grid; the UPS itself transfers below 88 V
       # When the battery runs out the volta says so. Through the Tapo strip this nobreak
       # powers essentially every device of the site (Eduardo 26/11/2026).

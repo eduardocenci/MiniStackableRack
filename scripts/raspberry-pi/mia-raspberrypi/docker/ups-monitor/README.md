@@ -8,7 +8,8 @@ USB; it reads the UPS from the **`nut-upsd`** container of the same Pi
 
 | | |
 |---|---|
-| Mode | **`live`** since 26/11/2026 — messages go to **Casa Miami** (`ALERT_JID` = `MIA_WHATSAPP_GROUP_JID`); it ran in `shadow` (Casa SmokeTests, `[sombra]`) for its first hours. The repo said `shadow` until 05/12/2026: the go-live was made on the Pi only and copied back then |
+| Mode | **`log`** since 06/12/2026 — the WhatsApp of a mia outage comes from [`rack-power`](../rack-power/README.md) (phased shutdown + the phase chart); this one keeps recording the episodes for the globalnet Nobreak card. Was **`live`** to Casa Miami 26/11 → 06/12/2026 (`shadow` for its first hours) |
+| Low hold-off | `LOW_HOLDOFF_S=120`: battery % and the LB flag are ignored in the first 2 min of an outage (26/11/2026: 100 → 53 % in 10 s gave a false 🟠 at 54 %). Default 0 — the bnu and ara twins are unchanged |
 | Poll | `POLL_S=1` (nut-upsd itself polls the UPS every 1 s) |
 | Readings | input/output V, load % and estimated watts (`load_w` = % × 600 W), battery %, runtime (the UPS's estimate), battery V. No temperature |
 | Outage | `ups.status` contains `OB` and no self-test is running, or input < 80 V |
