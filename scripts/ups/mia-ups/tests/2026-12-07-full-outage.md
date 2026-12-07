@@ -100,7 +100,9 @@ early (see *Lessons* 4).
 - **Recharge**: after an episode closes, the 60-s samples stay tied to it until the
   battery is full (100 %, no `CHRG`). Event `recharged` gives the recharge time; the
   report has a *Recharge* section (one row per 15 min). Episode #1 is being recorded
-  now (28 % at 04:29, still `OL CHRG`).
+  now (28 % at 04:29, still `OL CHRG`). For this episode only, the start of the count
+  is the pre-NTP "grid back" of 04:14:39 instead of ≈ 04:22:50, so subtract ~8 min
+  from its `recharged` time.
 - 19 offline tests (`test_end_drains_without_ups_command`, `test_end_action_return_is_v1`,
   `test_recharge_is_tracked_until_full`, `test_chart_triggers_follow_config`, …) run at image build.
 
