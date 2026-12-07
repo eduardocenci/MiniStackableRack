@@ -9,7 +9,8 @@ Pi-only tail is compressed so the first triggers stay readable):
     rede + 5G + Pi (always on) · monitor · minipc · NAS
 
 - every trigger is a red dashed vertical line with its rule written next to it:
-  "GATILHO FASE 1 · 3 min na bateria (ou autonomia < 15 min)" …
+  "GATILHO FASE 1 · 1 min na bateria (ou autonomia < 15 min)" … (rack_power passes
+  them from its live thresholds: chart_triggers())
 - the phase band on top: the current phase in colour, the others grey;
 - AGORA: a vertical line at the current minute; bars before it are what happened
   (devices as they really went off, black tick = UPS load measured), bars after it
@@ -66,14 +67,14 @@ def _font(size, bold=False):
 
 def default_plan():
     """Planned minutes (on battery) at which each load is gone, strategy v1."""
-    return {"monitor": 3.0, "nas": 6.2, "minipc": 11.0, "end": 55.0}
+    return {"monitor": 1.0, "nas": 7.2, "minipc": 11.0, "end": 40.0}   # NAS ~6.2 min after phase 1 (07/12/2026)
 
 
 def default_triggers():
     return [
-        (3.0, "GATILHO FASE 1", "3 min na bateria", "(ou autonomia < 15 min / bateria < 50 %)", 1),
+        (1.0, "GATILHO FASE 1", "1 min na bateria", "(ou autonomia < 15 min / bateria < 50 %)", 1),
         (10.0, "GATILHO FASE 2", "10 min na bateria", "(ou autonomia < 10 min / bateria < 35 %)", 2),
-        (None, "GATILHO FIM", "autonomia < 4 min", "(ou nobreak sinaliza bateria baixa)", 4),
+        (None, "GATILHO FIM", "autonomia < 4 min", "(ou bateria < 15 % / nobreak sinaliza bateria baixa)", 4),
     ]
 
 
@@ -189,6 +190,7 @@ def render(now_min=None, phase=0, plan=None, measured=None, title=None, subtitle
 
     # triggers
     rows = [146, 146, 146]
+    placed = []   # label boxes already drawn: a label that would overlap one goes a row lower
     for i, (t, head, rule, alt, ph) in enumerate(triggers):
         t = plan["end"] if t is None else t
         x = ax.x(t)
@@ -200,6 +202,9 @@ def render(now_min=None, phase=0, plan=None, measured=None, title=None, subtitle
             lines[1] = (f"≈ {t:.0f} min · {rule}", f_m, INK)
         wmaxl = max(d.textlength(s, font=f) for s, f, _ in lines)
         tx = x + 8 if x + 8 + wmaxl < W - 10 else x - 8 - wmaxl
+        while any(tx < bx1 and tx + wmaxl > bx0 and ty < by1 and ty + 62 > by0 for bx0, by0, bx1, by1 in placed):
+            ty += 72
+        placed.append((tx - 6, ty - 6, tx + wmaxl + 6, ty + 66))
         pad = 4
         d.rectangle([tx - pad, ty - pad, tx + wmaxl + pad, ty + 62], fill=BG)
         for j, (s, f, c) in enumerate(lines):

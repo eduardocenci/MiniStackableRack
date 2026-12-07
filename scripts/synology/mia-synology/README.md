@@ -87,19 +87,42 @@ Unlike the minipc, **the NAS is already a UPS client**: DSM → Hardware & Power
 `192.168.2.10` = the `nut-upsd` container on mia-raspberrypi
 (`../../raspberry-pi/mia-raspberrypi/docker/nut-upsd/`), listed by
 `upsc -c ups` as client `192.168.2.15`. Settings read 2026-12-07 through
-`SYNO.Core.ExternalDevice.UPS`: *time before Safe Mode* = **until low battery**
-(`delay_time -1`), *shut down the UPS* = **off** (`shutdown_device false`).
+`SYNO.Core.ExternalDevice.UPS`: *time before Safe Mode* was **until low battery**
+(`delay_time -1`); *shut down the UPS* = **off** (`shutdown_device false`).
 
-So on a cut it keeps running on battery until the nobreak signals **LB**
-(`battery.charge.low 10` % or `battery.runtime.low 600` s, live values), then
-DSM enters Safe Mode (stops services, unmounts the volume); when the battery
-runs out and power later returns, *Restart automatically* boots it. **Not
-tested with a real outage**, and not coordinated with the minipc
-(`../../proxmox/mia-proxmox/README.md` → *Power outage*). If the power comes
-back before the battery is empty, the NAS may stay in Safe Mode — then
-`python3 ~/wol.py nas` will not help (it is not off); check it in DSM.
-Since 2026-12-06 **`rack-power`** on the Pi shuts the NAS down at **3 min** on
-battery (phase 1: VMM guests off, then `synopoweroff`, through the forced command
-`~globalnet/bin/rack-power-nas.sh` ← `rack-power/` in this folder) and wakes it with
-Wake-on-LAN when the grid returns; the DSM UPS client stays as the backstop.
+**Since 2026-12-07 (decisão Eduardo): Safe Mode at 1 min** — `delay_time 1`, stored as
+`ups_wait_time="1"` in `/usr/syno/etc/ups/synoups.conf` (DSM: Control Panel ›
+Hardware & Power › UPS › *Time before the system enters Safe Mode*). DSM's `upsmon`
+polls `nut-upsd` every 5 s; `upssched` runs `synoups onbatt` on the outage and
+`synoups lowbatt` at once if the nobreak raises LB. Set it by hand with (as root):
+`/usr/syno/bin/synowebapi --exec api=SYNO.Core.ExternalDevice.UPS version=1 method=set
+enable=true mode='"SLAVE"' net_server_ip='"192.168.2.10"' shutdown_device=false
+ACL_enable=false delay_time=1` (every field is required; strings JSON-quoted).
+
+So on a cut DSM enters Safe Mode (stops services, stops the VM, unmounts the volume).
+**Outage test #2 (2026-12-07, `../../ups/mia-ups/tests/2026-12-07-safemode-outage.md`):**
+- DSM logged `waittimeup` **2 s** after `onbatt` — the 1-min delay was not honoured.
+- The NAS log: "Server is going to Safe Mode" 08:06:04 → VM down 08:07:18 → SSH gone
+  08:08:00 → disk arrays released **08:08:13**, then silence. DSM sends nothing out when
+  Safe Mode is reached (internally: `safe-shutdown.target` active).
+- In Safe Mode the box stays on: **38 W** on outlet 4 (47 W running). Ping answers, every port closed.
+- Grid back while in Safe Mode → DSM **reboots by itself** (`/usr/syno/bin/synoups`
+  `UPSRestart`: "UPS back to On-Line and reboot"), up ~2½ min after the grid.
+
+Since that test (v1.2) rack-power switches outlet 4 **off** 60 s after Safe Mode is seen,
+and on again when the grid returns; outlet 4's *power-on behavior* is `on`. DSM's
+*Restart automatically when power supply issue is fixed* is on (`SYNO.Core.Hardware.PowerRecovery`
+`rc_power_config: true`), so the NAS boots when the outlet gets power again (not yet tested).
+**Outage test 2026-12-07:** after a clean shutdown followed by a power loss the NAS
+does **not** come back: outlet 4 reads 0.0 W (no WoL standby), Wake-on-LAN and an
+outlet off/on cycle do nothing, and *Restart automatically* does not apply after a
+clean shutdown. Press the power button (`../../ups/mia-ups/tests/2026-12-07-full-outage.md`).
+**`rack-power`** on the Pi runs phase 1 at **1 min** on battery (since v1.1; was 3 min):
+it stops the VMM guests and, with `NAS_MODE=safemode` (default since 2026-12-07),
+only confirms that DSM put the NAS in Safe Mode (forced-command word `volume` = 0, or
+the login fails: `~globalnet` with the key and the script is on the unmounted
+`/volume1`). If `/volume1` is still mounted 4 min after phase 1, it falls back to
+`synopoweroff`. 60 s after Safe Mode it switches outlet 4 off through Home Assistant (v1.2).
+Everything goes through `~globalnet/bin/rack-power-nas.sh` ←
+`rack-power/` in this folder; Wake-on-LAN is still sent when the grid returns.
 Strategy v1: [`../../ups/mia-ups/`](../../ups/mia-ups/README.md).

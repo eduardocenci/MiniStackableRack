@@ -6,15 +6,34 @@ outage (estratégia v1 de falta de energia da mia, pedido Eduardo 06/12/2026).
 Strategy (scripts/ups/mia-ups/README.md):
 
   phase 0  on battery ≥ 10 s            🔴 falta de energia (with the plan chart)
-  phase 1  3 min on battery             Pi monitor off · VMM guests off · NAS synopoweroff
+  phase 1  1 min on battery             Pi monitor off · VMM guests off · NAS into Safe Mode
+           (NAS_MODE=safemode, default since 07/12/2026: the NAS's own DSM UPS client
+           enters Safe Mode 1 min on battery — ups_wait_time 1 — and DSM restarts it
+           after the power loss; rack-power only stops the VM and confirms it, and
+           falls back to synopoweroff if /volume1 is still mounted after 4 min.
+           NAS_MODE=poweroff = v1: synopoweroff, which leaves the NAS unable to wake
+           by WoL once it lost power — test 07/12/2026)
+           v1.2: Safe Mode still draws 38 W (test #2, 07/12/2026), so NAS_CUT_AFTER_S
+           (60 s) after Safe Mode is seen, Home Assistant switches the NAS's Tapo outlet
+           off (NAS_OUTLET); when the grid returns, rack-power switches it on again
+           as soon as Home Assistant answers, and DSM boots after the power loss
            (or runtime < 15 min / charge < 50 % held 60 s, after the first 2 min)
   phase 2  10 min                       minipc `systemctl poweroff` (HA, senior)
            (or runtime < 10 min / charge < 35 % held 60 s, after the first 2 min)
   phase 3  —                            only the Pi + network + 5G (~51 W)
   phase 4  runtime < 4 min, or LB / charge < 15 %, held 30 s (never in the first 2 min)
-           ⚫ last message → NUT `shutdown.return` → the Pi powers off → the nobreak
-           cuts its output after ups.delay.shutdown and restores it when the grid
-           returns, so everything boots by itself.
+           ⚫ last message; END_ACTION=drain (default since v1.1, test 07/12/2026): no
+           UPS command, the Pi, the network and the 5G stay up until the battery is
+           empty; the CyberPower then cuts its output and restores it when the grid
+           returns, so everything boots by itself. END_ACTION=return (v1) sent NUT
+           `shutdown.return` and powered the Pi off — but the CP1000PFCLCD turns its
+           output back on after ups.delay.start EVEN ON BATTERY (07/12/2026: back on
+           1 min after the cut, everything booted, battery died 4 min later).
+  clock    the Pi has no RTC: after a power cut it boots with fake-hwclock's last saved
+           time. With an episode open, the service waits for NTP sync (≤ 5 min) before
+           measuring the dark gap (/proc/stat btime is right once the clock is).
+  recharge after the episode closes, the 60-s grid samples stay tied to it until the
+           battery is full again (charge 100 %, no CHRG) → event "recharged".
   grid back (confirmed 10 s): pending phases cancelled; 🟢 energia voltou; after
            2 min of stable grid: monitor on, Wake-on-LAN minipc, then NAS; ✅ rack
            de volta (or ⚠ after 15 min); boot/shutdown logs pulled as evidence.
@@ -107,7 +126,7 @@ class Config:
         self.sample_grid_s = f("SAMPLE_GRID_S", "60")
         self.alert_after_s = f("ALERT_AFTER_S", "10")
         self.holdoff_s = f("HOLDOFF_S", "120")
-        self.p1_after_s = f("P1_AFTER_S", "180")
+        self.p1_after_s = f("P1_AFTER_S", "60")
         self.p1_runtime_s = f("P1_RUNTIME_S", "900")
         self.p1_charge = f("P1_CHARGE", "50")
         self.p2_after_s = f("P2_AFTER_S", "600")
@@ -125,6 +144,18 @@ class Config:
         self.nas_off_timeout_s = f("NAS_OFF_TIMEOUT_S", "300")
         self.minipc_off_timeout_s = f("MINIPC_OFF_TIMEOUT_S", "180")
         self.end_wait_s = f("END_WAIT_S", "120")
+        self.end_action = g("END_ACTION", "drain")        # drain · return (v1, see the docstring)
+        self.nas_mode = g("NAS_MODE", "safemode")          # safemode · poweroff (v1)
+        self.nas_safe_timeout_s = f("NAS_SAFE_TIMEOUT_S", "240")
+        # v1.2 (test of 07/12/2026: Safe Mode still draws 38 W): cut the NAS's outlet this long
+        # after Safe Mode is seen (the arrays were released 13 s after SSH went away); 0 = never
+        self.nas_cut_after_s = f("NAS_CUT_AFTER_S", "60")
+        self.ha_url = g("HA_URL", "http://192.168.2.21:8123").rstrip("/")
+        self.ha_token = g("HA_TOKEN", "")
+        self.nas_outlet = g("NAS_OUTLET", "switch.den_power_strip_rack_switch_4")
+        self.nas_outlet_power = g("NAS_OUTLET_POWER", "sensor.den_power_strip_rack_power_4")
+        self.clock_sync_wait_s = f("CLOCK_SYNC_WAIT_S", "300")
+        self.recharge_full = f("RECHARGE_FULL", "100")
 
     def jid(self):
         return {"live": self.alert_jid, "shadow": self.test_jid}.get(self.mode, "")
@@ -160,6 +191,18 @@ def dur(s):
     return f"{h} h {r // 60:02d} min"
 
 
+def chart_triggers(c):
+    """The red dashed lines of chart.py, written from the live thresholds."""
+    return [
+        (c.p1_after_s / 60, "GATILHO FASE 1", f"{dur(c.p1_after_s)} na bateria",
+         f"(ou autonomia < {c.p1_runtime_s / 60:.0f} min / bateria < {c.p1_charge:.0f} %)", 1),
+        (c.p2_after_s / 60, "GATILHO FASE 2", f"{dur(c.p2_after_s)} na bateria",
+         f"(ou autonomia < {c.p2_runtime_s / 60:.0f} min / bateria < {c.p2_charge:.0f} %)", 2),
+        (None, "GATILHO FIM", f"autonomia < {c.end_runtime_s / 60:.0f} min",
+         f"(ou bateria < {c.end_charge:.0f} % / nobreak sinaliza bateria baixa)", 4),
+    ]
+
+
 def host_boot_ts():
     try:
         with open("/proc/stat") as fh:
@@ -169,6 +212,19 @@ def host_boot_ts():
     except OSError:
         pass
     return None
+
+
+def clock_synced():
+    """True when the kernel clock is NTP-synchronised. The Pi has no RTC: after a power
+    cut it boots with fake-hwclock's last saved time, so boot time and every timestamp
+    are wrong until systemd-timesyncd steps the clock (07/12/2026: "dark 5 s" that was
+    really minutes). ntp_adjtime(modes=0) is read-only and allowed in a container."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.ntp_adjtime(ctypes.create_string_buffer(512)) != 5   # 5 = TIME_ERROR (unsynced)
+    except Exception:
+        return True
 
 
 # ── store ──────────────────────────────────────────────────────────────────────
@@ -275,6 +331,8 @@ class Executor:
 
     TYPICAL = {  # dry-run durations (s), measured 2026-12-07
         ("nas", "vm-stop"): 80, ("nas", "poweroff"): 110, ("minipc", "poweroff"): 59,
+        ("nas", "safemode"): 30,
+        ("nas", "safemode"): 30,
     }
 
     def __init__(self, cfg, store, clock):
@@ -332,6 +390,43 @@ class Executor:
         except OSError as e:
             self._record(eid, f"wol {target}", f"magic packet {mac}", t0, 1, str(e))
             return False
+
+    def _ha(self, path, payload=None, timeout=15):
+        req = urllib.request.Request(f"{self.cfg.ha_url}/api/{path}",
+                                     data=json.dumps(payload).encode() if payload is not None else None,
+                                     method="POST" if payload is not None else "GET",
+                                     headers={"Authorization": f"Bearer {self.cfg.ha_token}",
+                                              "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode() or "null")
+
+    def ha_switch(self, eid, entity, on):
+        """Home Assistant switch.turn_on / turn_off → True when HA accepted it."""
+        service = "turn_on" if on else "turn_off"
+        t0 = self.clock.now()
+        shown = f"HA switch.{service} {entity}"
+        if not self.live:
+            self._record(eid, f"ha {service}", shown, t0, 0, f"[{self.cfg.actions}] not run")
+            return True
+        if not self.cfg.ha_token:
+            self._record(eid, f"ha {service}", shown, t0, 1, "HA_TOKEN not configured")
+            return False
+        try:
+            self._ha(f"services/switch/{service}", {"entity_id": entity})
+            rc, out = 0, "ok"
+        except (OSError, ValueError) as e:     # URLError / HTTPError / timeout / bad JSON
+            rc, out = 1, repr(e)
+        self._record(eid, f"ha {service}", shown, t0, rc, out)
+        return rc == 0
+
+    def ha_state(self, entity):
+        """→ the entity's state string, or None (dry run, no token, HA down)."""
+        if not self.live or not self.cfg.ha_token:
+            return None
+        try:
+            return (self._ha(f"states/{entity}", timeout=8) or {}).get("state")
+        except (OSError, ValueError):
+            return None
 
     def instcmd(self, eid, cmd):
         t0 = self.clock.now()
@@ -423,6 +518,11 @@ class Engine:
                 store.save(self.ep)
             log(f"resumed episode #{self.ep['id']} state={self.ep['state']} phase={self.ep['phase']}")
             self.pr.episode_id = self.ep["id"]
+        else:
+            rech = self._recharging()
+            if rech:   # grid samples written while the recharge was not yet tracked
+                store.x("UPDATE samples SET episode_id=? WHERE episode_id IS NULL AND ts>?",
+                        (rech["id"], rech["end_ts"]))
 
     # ── helpers
     def t_on(self, now):
@@ -490,10 +590,29 @@ class Engine:
             if self.ep:
                 self.store.save(self.ep)
 
+    def _recharging(self):
+        """The last closed episode whose battery is not full again yet, or None."""
+        last = self.store.last_episode()
+        if not last or not last["end_ts"] or "recharged_ts" in last["data"]:
+            return None
+        mc = last["data"].get("min_charge")     # 0.0 = battery emptied (07/12/2026): not falsy here
+        return last if mc is not None and mc < self.cfg.recharge_full else None
+
     def _grid_sample(self, r, now):
-        if now - self.last_grid_sample >= self.cfg.sample_grid_s:
-            self.store.sample(now, None, r)
-            self.last_grid_sample = now
+        if now - self.last_grid_sample < self.cfg.sample_grid_s:
+            return
+        self.last_grid_sample = now
+        rech = self._recharging()
+        self.store.sample(now, rech["id"] if rech else None, r)
+        if rech and (r["charge"] or 0) >= self.cfg.recharge_full and "CHRG" not in (r["status"] or ""):
+            d = rech["data"]
+            d["recharged_ts"] = now
+            since = d.get("restored_ts") or rech["end_ts"]
+            self.store.save(rech)
+            self.store.event(now, rech["id"], "recharged",
+                             f"battery full again {dur(now - since)} after the grid returned "
+                             f"(from {d.get('min_charge')} %)")
+            log(f"[recharged] episode #{rech['id']}: {dur(now - since)}")
 
     def _open(self, r, now):
         self.ep = self.store.new_episode(now, {"start_charge": r["charge"], "start_load_w": r["load_w"],
@@ -622,6 +741,50 @@ class Engine:
             self.clock.sleep(1)
         return None
 
+    def _wait_nas_safe(self, eid, pw, t_start):
+        """→ ts the NAS was seen in DSM Safe Mode, or None after NAS_SAFE_TIMEOUT_S.
+        Safe Mode = /volume1 unmounted. The rack-power key (~globalnet/.ssh) and the
+        forced command live on /volume1, so once it is gone the login itself fails
+        (ssh rc 255): that counts as Safe Mode too, as does the NAS not answering at all."""
+        while self.clock.now() - t_start < self.cfg.nas_safe_timeout_s:
+            if self._cancelled(eid):
+                return None
+            rc, out = self.ex.ssh(eid, "nas", "volume", stdin=pw, timeout=20)
+            if (rc == 0 and out.strip() == "0") or rc == 255 or self.pr.get("nas") == "down":
+                return self.clock.now()
+            self.clock.sleep(10)
+        return None
+
+    def _cut_nas_outlet(self, eid, safe_ts):
+        """NAS_CUT_AFTER_S after Safe Mode was seen, switch the NAS's outlet off (HA is still
+        up: the minipc goes only in phase 2). DSM gives no 'Safe Mode reached' signal outside:
+        SSH goes first, the arrays ~15 s later (test #2), hence the fixed wait."""
+        c = self.cfg
+        if c.nas_cut_after_s <= 0:
+            return
+        while self.clock.now() - safe_ts < c.nas_cut_after_s:
+            if self._cancelled(eid):
+                return
+            self.clock.sleep(1)
+        if self._cancelled(eid):
+            return
+        before = self.ex.ha_state(c.nas_outlet_power)
+        ok = self.ex.ha_switch(eid, c.nas_outlet, False)
+        if ok and self.ex.live:
+            self.clock.sleep(5)
+            state = self.ex.ha_state(c.nas_outlet)
+            ok = state == "off"
+            if not ok:
+                self.store.event(self.clock.now(), eid, "fail", f"NAS outlet still '{state}' after turn_off")
+        now = self.clock.now()
+        with self.lock:
+            if self.ep and self.ep["id"] == eid:
+                self.ep["data"]["outlet_off"] = now if ok else None
+                self.store.save(self.ep)
+        self.store.event(now, eid, "outlet" if ok else "fail",
+                         f"NAS outlet {'off' if ok else 'NOT off'} ({c.nas_outlet}; was {before} W) "
+                         f"{dur(now - safe_ts)} after Safe Mode was seen")
+
     def _monitor_off(self, eid):
         rc, _ = self.ex.ssh(eid, "pi", "monitor-off", timeout=20)
         self._mark_off(eid, "monitor", self.clock.now() if rc == 0 else None,
@@ -632,13 +795,17 @@ class Engine:
             self._mark_off(eid, "nas", self.clock.now(), "já estava desligado")
             return
         pw = self.cfg.nas_password + "\n"
+        safe = self.cfg.nas_mode == "safemode"
         if not self.ex.live:
             self.ex.ssh(eid, "nas", "vm-stop", stdin=pw)
             self.clock.sleep(self.ex.TYPICAL[("nas", "vm-stop")])
-            self.ex.ssh(eid, "nas", "poweroff", stdin=pw)
-            self.clock.sleep(self.ex.TYPICAL[("nas", "poweroff")])
-            self._mark_off(eid, "nas", self.clock.now(), f"[{self.cfg.actions}] tempo típico")
+            last = "volume" if safe else "poweroff"
+            self.ex.ssh(eid, "nas", last, stdin=pw)
+            self.clock.sleep(self.ex.TYPICAL[("nas", "safemode" if safe else "poweroff")])
+            self._mark_off(eid, "nas", self.clock.now(),
+                           "modo seguro" if safe else f"[{self.cfg.actions}] tempo típico")
             return
+        t_start = self.clock.now()
         self.ex.ssh(eid, "nas", "vm-stop", stdin=pw, timeout=60)
         t0 = self.clock.now()
         while self.clock.now() - t0 < self.cfg.nas_vm_timeout_s:
@@ -647,9 +814,22 @@ class Engine:
             rc, out = self.ex.ssh(eid, "nas", "vm-running", stdin=pw, timeout=30)
             if rc == 0 and out.strip() == "0":
                 break
+            if safe and rc == 255:      # Safe Mode already unmounted /volume1 (our key lives there)
+                break
             self.clock.sleep(10)
         if self._cancelled(eid):
             return
+        if safe:
+            ts = self._wait_nas_safe(eid, pw, t_start)
+            if ts:
+                self._mark_off(eid, "nas", ts, "modo seguro")
+                self._cut_nas_outlet(eid, ts)
+                return
+            if self._cancelled(eid):
+                return
+            self.store.event(self.clock.now(), eid, "fallback",
+                             f"NAS still has /volume1 mounted {dur(self.clock.now() - t_start)} after phase 1 "
+                             f"— DSM Safe Mode did not happen; synopoweroff instead")
         rc, out = self.ex.ssh(eid, "nas", "poweroff", stdin=pw, timeout=60)
         if rc != 0:
             self._mark_off(eid, "nas", None, f"synopoweroff rc={rc} {out.strip()[-120:]}")
@@ -695,9 +875,13 @@ class Engine:
                 return
             self.ep["data"]["end_ts"] = self.clock.now()
             self.store.save(self.ep)
-        self.ex.instcmd(eid, "shutdown.return")
-        self.event("halt", "Pi powering off; the nobreak cuts its output after ups.delay.shutdown")
-        self.ex.ssh(eid, "pi", "poweroff", timeout=20)
+        if self.cfg.end_action == "return":
+            self.ex.instcmd(eid, "shutdown.return")
+            self.event("halt", "Pi powering off; the nobreak cuts its output after ups.delay.shutdown")
+            self.ex.ssh(eid, "pi", "poweroff", timeout=20)
+        else:
+            self.event("drain", "no UPS command: the Pi, the network and the 5G run until the battery "
+                                "is empty; the nobreak restores its output when the grid returns")
 
     # ── grid back
     def _restored(self, r, now):
@@ -737,7 +921,17 @@ class Engine:
                 key = "minipc" if "minipc" not in w else "minipc2"
                 w[key] = now
                 self.ex.wol(eid, "minipc")
-        nas_due = "minipc" in d["back"] or ("minipc" in w and now - w["minipc"] >= 240)
+        if "outlet_off" in d and "outlet" not in w and "nas" not in d["back"]:
+            # HA lives on the minipc: try as soon as it answers, then every 30 s
+            if self.pr.open("ha") and now - w.get("outlet_try", 0) >= 30:
+                w["outlet_try"] = now
+                if self.ex.ha_switch(eid, c.nas_outlet, True):
+                    w["outlet"] = now
+                    self.event("outlet", f"NAS outlet on ({c.nas_outlet}) {dur(now - d['restored_ts'])} "
+                                         f"after the grid returned")
+        cut = "outlet_off" in d
+        nas_due = ("minipc" in d["back"] or ("minipc" in w and now - w["minipc"] >= 240)) and \
+            (not cut or ("outlet" in w and now - w["outlet"] >= 120))   # DSM boots by itself; WoL = fallback
         if "nas" not in d["back"] and nas_due:
             if "nas" not in w or (now - w["nas"] >= 600 and "nas2" not in w):
                 key = "nas" if "nas" not in w else "nas2"
@@ -785,13 +979,23 @@ class Engine:
             if off.get(dev):
                 started = d["phase_ts"].get("1" if dev in ("nas", "monitor") else "2")
                 took = f" (levou {dur(off[dev] - started)})" if started and dev != "monitor" else ""
-                return f"{label} desligado às {hhmm(off[dev], tz)}{took}"
+                state = "em modo seguro" if notes.get(dev) == "modo seguro" else "desligado"
+                cut = ""
+                if dev == "nas" and "outlet_off" in d:
+                    cut = (f", tomada desligada às {hhmm(d['outlet_off'], tz)}" if d["outlet_off"]
+                           else ", ⚠ tomada NÃO desligada (Home Assistant)")
+                return f"{label} {state} às {hhmm(off[dev], tz)}{took}{cut}"
             return f"⚠ {label} NÃO confirmou o desligamento — {notes.get(dev, 'sem resposta')}"
 
         if kind == "fall":
             return (f"🔴 *{S} — Falta de energia* às {hhmm(ep['start_ts'], tz)}. O rack está no nobreak: "
                     f"{self._now_status(now)}.\n"
-                    f"Plano: aos {dur(c.p1_after_s)} desligo o NAS e o monitor do Pi; aos {dur(c.p2_after_s)} o minipc "
+                    + (f"Plano: com {dur(c.p1_after_s)} o NAS entra em modo seguro"
+                       + (" e desligo a tomada dele" if c.nas_cut_after_s > 0 else "")
+                       + "; apago o monitor do Pi; "
+                       if c.nas_mode == "safemode" else
+                       f"Plano: aos {dur(c.p1_after_s)} desligo o NAS e o monitor do Pi; ")
+                    + f"aos {dur(c.p2_after_s)} o minipc "
                     f"(Home Assistant, senior). O Raspberry Pi, a rede e a internet ficam até o fim e avisam aqui.")
         if kind == "phase1":
             return (f"🟡 *{S} — Fase 1 concluída* — gatilho: {trig.get('1')} ({hhmm(d['phase_ts']['1'], tz)}).\n"
@@ -803,9 +1007,13 @@ class Engine:
                     f"Fase 3: só o Raspberry Pi, a rede e a internet. {self._now_status(now)}. "
                     f"Aviso de novo antes do fim (autonomia < {c.end_runtime_s / 60:.0f} min).")
         if kind == "end":
+            if c.end_action == "return":
+                return (f"⚫ *{S} — Bateria no fim* — {trig.get('4')}, após {dur(t)} na bateria.\n"
+                        f"O Raspberry Pi desliga agora e o nobreak corta a saída em seguida: internet e rack fora "
+                        f"até a energia voltar. Quando voltar, tudo religa sozinho e eu aviso.")
             return (f"⚫ *{S} — Bateria no fim* — {trig.get('4')}, após {dur(t)} na bateria.\n"
-                    f"O Raspberry Pi desliga agora e o nobreak corta a saída em seguida: internet e rack fora "
-                    f"até a energia voltar. Quando voltar, tudo religa sozinho e eu aviso.")
+                    f"O Raspberry Pi, a rede e a internet seguem até a bateria acabar (poucos minutos); aí o "
+                    f"rack apaga. Quando a energia voltar, o nobreak religa sozinho e eu aviso.")
         if kind == "restore_simple":
             return (f"✅ *{S} — Energia voltou* às {hhmm(d['restored_ts'], tz)} — {dur(d['restored_ts'] - ep['start_ts'])} "
                     f"na bateria (mínimo {d.get('min_charge', 0):.0f} %). Nada foi desligado.")
@@ -825,8 +1033,20 @@ class Engine:
             if kind == "back":
                 return f"✅ *{S} — Rack de volta*: {line} (contado da volta da energia). Relatório: {rep}"
             miss = ", ".join({"minipc": "minipc", "ha": "Home Assistant", "nas": "NAS"}[n] for n in d["missing"])
-            return (f"⚠ *{S} — {miss} não voltou* {dur(c.return_check_s)} após a energia voltar. {line}. "
-                    f"Wake-on-LAN já enviado duas vezes. Relatório: {rep}")
+            w = d.get("woke", {})
+            wol = "; ".join(f"Wake-on-LAN {label}: {sum(k in w for k in (dev, dev + '2'))}×"
+                            for dev, label in (("minipc", "minipc"), ("nas", "NAS")) if dev in d["missing"]
+                            or (dev == "minipc" and "ha" in d["missing"]))
+            if "nas" in d["missing"] and "outlet_off" in d and "outlet" not in w:
+                hint = (f" Não consegui religar a tomada do NAS ({c.nas_outlet}): ligue no Home Assistant "
+                        "ou no botão da régua.")
+            else:
+                hint = None
+            hint = hint or ((" O NAS devia ter voltado sozinho do modo seguro: aperte o botão dele." if c.nas_mode == "safemode"
+                     else " O NAS não acorda por Wake-on-LAN depois de ficar sem energia desligado: "
+                          "precisa apertar o botão dele.") if "nas" in d["missing"] else "")
+            return (f"⚠ *{S} — {miss} não voltou* {dur(now - d['restored_ts'])} após a energia voltar. {line}. "
+                    f"{wol}.{hint} Relatório: {rep}")
         raise ValueError(kind)
 
     def chart_png(self, now, kind=None):
@@ -840,9 +1060,10 @@ class Engine:
         p2 = d["phase_ts"].get("2")
         off = d["off"]
         rel = lambda ts: (ts - ep["start_ts"]) / 60
+        nas_dt = 1.5 if c.nas_mode == "safemode" else 6.2   # Safe Mode: to be measured; synopoweroff 6.2 (07/12)
         plan = {
             "monitor": rel(off["monitor"]) if off.get("monitor") else (rel(p1) if p1 else c.p1_after_s / 60),
-            "nas": rel(off["nas"]) if off.get("nas") else (rel(p1) + 3.2 if p1 else c.p1_after_s / 60 + 3.2),
+            "nas": rel(off["nas"]) if off.get("nas") else (rel(p1) + nas_dt if p1 else c.p1_after_s / 60 + nas_dt),
             "minipc": rel(off["minipc"]) if off.get("minipc") else (rel(p2) + 1 if p2 else c.p2_after_s / 60 + 1),
         }
         rt = (self.reading or {}).get("runtime")
@@ -851,7 +1072,7 @@ class Engine:
         elif ep["phase"] >= 3 and rt:
             plan["end"] = t_min + max(0.5, (rt - c.end_runtime_s) / 60)
         else:
-            plan["end"] = 55.0
+            plan["end"] = 40.0      # test 07/12/2026: phase 4 at 39 min (charge 14 %)
         rows = self.store.q("SELECT CAST((ts-?)/60 AS INT) AS m, AVG(load_w) AS w FROM samples "
                             "WHERE episode_id=? AND ts<=? GROUP BY m", (ep["start_ts"], ep["id"], end_t))
         measured = {r["m"]: r["w"] for r in rows}
@@ -872,7 +1093,8 @@ class Engine:
             now_label = f"ENERGIA VOLTOU · {now_min:.0f} min"
         try:
             return self.chart.render(now_min, phase, plan=plan, measured=measured, title=title, subtitle=sub,
-                                     now_label=now_label, footer=f"episódio #{ep['id']} · {hhmm(ep['start_ts'], c.tz)}")
+                                     now_label=now_label, triggers=chart_triggers(c),
+                                     footer=f"episódio #{ep['id']} · {hhmm(ep['start_ts'], c.tz)}")
         except Exception as e:
             log(f"chart failed: {e!r}")
             return None
@@ -986,7 +1208,10 @@ def report(store, cfg, eid):
            f"- grid back: {utc(d.get('restored_ts'))} UTC ({rel(d.get('restored_ts'))})",
            f"- dark (Pi off): {utc(d.get('dark_from'))} → {utc(d.get('dark_to'))} UTC"
            + (f" = {dur(d['dark_to'] - d['dark_from'])}" if d.get("dark_to") else ""),
-           f"- mode {cfg.mode} · actions {cfg.actions}", "",
+           f"- battery full again: {utc(d.get('recharged_ts'))} UTC"
+           + (f" = {dur(d['recharged_ts'] - (d.get('restored_ts') or ep['end_ts']))} after the grid returned"
+              if d.get("recharged_ts") else (" — still recharging" if ep.get("end_ts") else "")),
+           f"- mode {cfg.mode} · actions {cfg.actions} · end {cfg.end_action}", "",
            "## Phases", "", "| Phase | UTC | t | Trigger |", "|---|---|---|---|"]
     for p, ts in sorted(d.get("phase_ts", {}).items()):
         out.append(f"| {p} {PHASE_NAME[int(p)]} | {utc(ts)} | {rel(ts)} | {d['trigger'].get(p, '')} |")
@@ -1010,9 +1235,16 @@ def report(store, cfg, eid):
     out += ["", "## Battery — one row per minute", "", "| t (min) | status | charge % | runtime s | load W | input V | battery V |",
             "|---|---|---|---|---|---|---|"]
     for s in store.q("SELECT CAST((ts-?)/60 AS INT) AS m, status, MIN(charge) c, MIN(runtime) r, AVG(load_w) w, "
-                     "MIN(input_v) v, MIN(battery_v) b FROM samples WHERE episode_id=? GROUP BY m ORDER BY m",
-                     (ep["start_ts"], eid)):
+                     "MIN(input_v) v, MIN(battery_v) b FROM samples WHERE episode_id=? AND ts<=? GROUP BY m ORDER BY m",
+                     (ep["start_ts"], eid, ep.get("end_ts") or 1e12)):
         out.append(f"| {s['m']} | {s['status']} | {s['c']} | {s['r']} | {s['w']:.0f} | {s['v']} | {s['b']} |")
+    if ep.get("end_ts"):
+        r0 = d.get("restored_ts") or ep["end_ts"]
+        out += ["", "## Recharge — one row per 15 min after the grid returned", "",
+                "| t after grid | status | charge % | runtime s | load W |", "|---|---|---|---|---|"]
+        for s in store.q("SELECT CAST((ts-?)/900 AS INT) AS k, status, MAX(charge) c, MAX(runtime) r, AVG(load_w) w "
+                         "FROM samples WHERE episode_id=? AND ts>? GROUP BY k ORDER BY k", (r0, eid, ep["end_ts"])):
+            out.append(f"| {dur(s['k'] * 900)} | {s['status']} | {s['c']} | {s['r']} | {s['w']:.0f} |")
     out += ["", "## Reachability changes (LAN probes every 5 s)", "", "| UTC | t | Probe | State |", "|---|---|---|---|"]
     last = {}
     for p in store.q("SELECT ts, name, state FROM probes WHERE episode_id=? ORDER BY ts", (eid,)):
@@ -1102,10 +1334,17 @@ def run(cfg, clock=None, prober_probe=tcp_probe, ups_reader=None, stop=None, ser
     prober = Prober(cfg, store, prober_probe)
     ex = Executor(cfg, store, clock)
     outbox = Outbox(cfg, store)
+    if type(clock) is Clock and store.open_episode() and not clock_synced():
+        t0 = time.monotonic()
+        log("episode open and clock not NTP-synced (no RTC) — waiting before measuring the dark gap")
+        while not clock_synced() and time.monotonic() - t0 < cfg.clock_sync_wait_s:
+            time.sleep(2)
+        log(f"clock {'synced' if clock_synced() else 'STILL NOT synced'} after {time.monotonic() - t0:.0f} s")
     engine = Engine(cfg, store, clock, ex, prober, outbox, chart, boot_ts=host_boot_ts())
     stop = stop or threading.Event()
     log(f"rack-power: mode={cfg.mode} actions={cfg.actions} ups={cfg.ups_dev} http=:{cfg.port} "
-        f"p1={cfg.p1_after_s:g}s p2={cfg.p2_after_s:g}s end<runtime {cfg.end_runtime_s:g}s")
+        f"p1={cfg.p1_after_s:g}s p2={cfg.p2_after_s:g}s end<runtime {cfg.end_runtime_s:g}s end={cfg.end_action} "
+        f"nas={cfg.nas_mode} cut={cfg.nas_cut_after_s:g}s ha_token={'yes' if cfg.ha_token else 'NO'}")
     threading.Thread(target=probe_loop, args=(cfg, prober, clock, stop), daemon=True).start()
     threading.Thread(target=outbox_loop, args=(outbox, clock, stop), daemon=True).start()
     if serve:

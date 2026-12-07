@@ -603,8 +603,17 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     stopping the VMM guest VMwindows (~3 min 10 s in all), on with
     `python3 ~/wol.py nas` on the Pi (ping +2 min 27 s, DSM +2 min 48 s,
     VMwindows back by itself +7 min 36 s). Unlike the minipc, the NAS IS a
-    NUT client of the Pi's `nut-upsd` (DSM UPS, Safe Mode at low battery).
-    Everything in `scripts/synology/mia-synology/README.md`.
+    NUT client of the Pi's `nut-upsd` (DSM UPS: Safe Mode **1 min** into an outage since
+    2026-12-07, was at low battery — `ups_wait_time` in `/usr/syno/etc/ups/synoups.conf`).
+    **WoL does NOT work once the NAS has lost power while off** (outage test
+    2026-12-07: outlet 4 at 0.0 W instead of 0.7 W, three magic packets and an
+    outlet off/on cycle did nothing): after a long outage it needs its power
+    button. *Restart automatically when power supply issue is fixed* covers only
+    an unclean power loss, not a NAS that was shut down first.
+    **In DSM Safe Mode it is unreachable but still on** (ping only, 38 W) and
+    reboots by itself when the grid returns; since v1.2 rack-power cuts its
+    Tapo outlet 4 via Home Assistant 60 s after Safe Mode (power-on behavior
+    `on`). Everything in `scripts/synology/mia-synology/README.md`.
   - **Power-outage strategy for the whole mia rack** (who shuts down when, the
     WhatsApp messages, how it comes back, the test log): `scripts/ups/mia-ups/`.
     Run by **`rack-power`** on mia-raspberrypi (`:8796`, `/api/status`,
@@ -615,7 +624,8 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     `vm-list`, `poweroff`…) and refuse anything else. To use them by hand from the Pi:
     `ssh -i /var/lib/rack-power/ssh/id_ed25519 root@192.168.2.20 bootinfo`. The UPS
     command goes through the NUT account `rackpower` (`shutdown.return` /
-    `shutdown.stop` only). The tailnet showed `mia-proxmox` as
+    `shutdown.stop` only) — **not sent since v1.1 (2026-12-07)**: the CP1000PFCLCD
+    turns its output back on after `ondelay` even on battery. The tailnet showed `mia-proxmox` as
     `active` the whole time it was off (stale control-plane state, rx counter
     frozen) — trust the LAN ping, not `tailscale status`.
   - `devtool.py run` does **not** forward stdin: `… "python3 -" < wol.py` sends
@@ -1135,7 +1145,7 @@ so plain `ssh` works non-interactively.
 | Windows 11 VM | `<region>-win11` | ~~SSH~~ → guest agent (§4) → RDP | `eduardocenci` | ~~key~~ **broken** | **SSH key auth REJECTED on all four win11 VMs since ≤2026-08-28** (paramiko AuthenticationException; no password fallback). Use the QEMU guest agent (`devtool.py guest <site> <vmid>`), which works on all four. Default shell is **PowerShell**. No SFTP — `push`/`pull` go through base64 |
 | Raspberry Pi | `<region>-raspberrypi` | SSH | `eduardocenci` | **key**, else `RASPBERRYPI_PW` | SFTP OK. `sudo` is passwordless on bnu/mia/bg but **asks a password on fln** (seen 2026-08-26, mia confirmed 2026-08-29) — plain `docker` works everywhere (user in `docker` group); for root-only cmds on fln pipe the password: `devtool.ssh_run(dev, "sudo -S <cmd>", input_bytes=(ENV["RASPBERRYPI_PW"]+"\n").encode())`. **Plain OpenSSH from this machine is NOT reliable on the rack Pis** (2026-09-01): bnu/bg answered `Permission denied (publickey)` to the key, mia/fln had no known host key — `devtool.py run` (paramiko, key → `RASPBERRYPI_PW` fallback) worked on all four; ara-raspberrypi accepts plain `ssh` with the key. **Git Bash rewrites POSIX-looking arguments before Python sees them (MSYS path conversion)**: `devtool.py pull bnu-proxmox /tmp/x.tgz out.tgz` was asked for `C:/Users/eduar/AppData/Local/Temp/x.tgz` (remote `/tmp` → Windows temp, 2026-10-29) and long local `/c/Users/.../AppData/Local/Temp/claude/...` paths come out truncated — prefix the call with `MSYS_NO_PATHCONV=1` (or run it from PowerShell) and `push`/`pull` work as designed (SFTP, a 57 KB file OK). The `echo <base64> \| base64 -d > /tmp/x.sh` trick through `run` is capped by the Windows command line (`Argument list too long` at ~75 KB of base64) — bigger files go `push` → `/tmp` on the Proxmox host → `pct push 101 /tmp/x <path in the LXC>`. `run`/`guest` read the channel with a 120 s timeout (`ssh_run(timeout=120)`): a longer remote job dies with `PipeTimeout` while the job itself may keep running — launch anything slow with `nohup … > log 2>&1 &` and poll (psvis `render_test.py`, 2026-10-29). **Line endings (2026-09-10)**: this checkout has `core.autocrlf=true` — the index is LF but working-tree text files are CRLF (`git ls-files --eol <path>` → `i/lf w/crlf`), so anything shipped verbatim from the tree (`cat f \| ssh … 'cat > f'`, scp, base64) lands with `\r`; a `#!/usr/bin/env python3` shebang then dies with `env: 'python3\r': No such file or directory` (the rebuilt `canteiro-timelapse` on ara lost the 16:00 grab that way). Ship the raw blob — `git cat-file -p HEAD:<path>` (NOT `git show HEAD:<path>`, which applies the CRLF conversion here) — or run `sed -i 's/\r$//' <file>` on the target before building. **WAN speedtest on demand**: `curl -X POST "http://<site>-raspberrypi:5000/api/speedtest/run?wait=1"` (~20 s, returns the stored row; Ookla CLI → Cloudflare fallback), history at `GET /api/speedtest?limit=N` — see globalnet `docs/runbooks/monitoring.md` → *WAN speedtest* |
 | GL-KVM | `<region>-glkvm` | SSH → web `http://<host>` | `root` | **key**, else `GLKVM_PW` | **mia: no ATX power board** — the KVM cannot press the minipc's power button; power-on is Wake-on-LAN from the Pi (MIA site specifics). Runs **dropbear**: keys live in `/etc/dropbear/authorized_keys`, not just `~/.ssh`. SFTP may fail → devtool falls back to base64 |
-| Synology NAS | `mia-nas-ds918plus` (alias `mia-nas`) | SSH → DSM web `:5000` | `MIA_NAS_SSH_LOGIN` | **key**, else `MIA_NAS_SSH_PW` | Only at mia. Power off/on remotely: `synopoweroff` (stop VMM guests first — it refuses silently while one runs) + WoL `python3 ~/wol.py nas` on mia-raspberrypi; see `scripts/synology/mia-synology/README.md`. Docker still needs root: `echo $PW \| sudo -S docker …`; compose is v1 at `/usr/local/bin/docker-compose` |
+| Synology NAS | `mia-nas-ds918plus` (alias `mia-nas`) | SSH → DSM web `:5000` | `MIA_NAS_SSH_LOGIN` | **key**, else `MIA_NAS_SSH_PW` | Only at mia. Power off/on remotely: `synopoweroff` (stop VMM guests first — it refuses silently while one runs) + WoL `python3 ~/wol.py nas` on mia-raspberrypi (not after the NAS lost power while off — press its button); see `scripts/synology/mia-synology/README.md`. Docker still needs root: `echo $PW \| sudo -S docker …`; compose is v1 at `/usr/local/bin/docker-compose` |
 
 **Rule:** use the highest-priority interface that works, and fall back down the
 list. Never open a browser unless every CLI/API option is exhausted.

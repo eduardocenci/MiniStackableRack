@@ -1,7 +1,7 @@
-# rack-power (mia) — the mia rack on battery: phases (NAS + monitor at 3 min, minipc at
-# 10 min, the Pi last), WhatsApp with the phase chart, NUT shutdown.return at the end,
+# rack-power (mia) — the mia rack on battery: phases (NAS + monitor at 1 min, minipc at
+# 10 min, the Pi last until the battery is empty), WhatsApp with the phase chart,
 # Wake-on-LAN when the grid returns, and the evidence of every outage
-# (estratégia v1 de falta de energia, pedido Eduardo 06/12/2026).
+# (estratégia v1 de falta de energia, pedido Eduardo 06/12/2026; v1.1 after the test of 07/12/2026).
 #
 # Authoritative copy: scripts/raspberry-pi/mia-raspberrypi/docker/rack-power/
 # Live copy:          mia-raspberrypi:~/rack-power/   (docker compose up -d --build)
@@ -20,7 +20,8 @@ services:
     restart: unless-stopped
     init: true
     # WAHA_URL / WAHA_KEY / WAHA_SESSION (as ups-monitor.env), NUT_PASSWORD (= nut-upsd.env
-    # RACKPOWER_PASSWORD), NAS_PASSWORD (root .env MIA_NAS_SSH_PW) — chmod 600, NOT in git
+    # RACKPOWER_PASSWORD), NAS_PASSWORD (root .env MIA_NAS_SSH_PW), HA_TOKEN (root .env
+    # MIA_HA_TOKEN; switches the NAS outlet) — chmod 600, NOT in git
     env_file: rack-power.env
     environment:
       TZ: America/New_York               # message clock
@@ -42,7 +43,17 @@ services:
       # strategy v1 (scripts/ups/mia-ups/README.md) — change here AND in that README
       ALERT_AFTER_S: "10"
       HOLDOFF_S: "120"                   # % / runtime / LB never act in the first 2 min
-      P1_AFTER_S: "180"                  # fase 1: NAS + monitor
+      P1_AFTER_S: "60"                   # fase 1: NAS + monitor (was 180 until the test of 07/12/2026)
+      NAS_MODE: safemode                 # fase 1: the NAS's own DSM UPS client enters Safe Mode at 1 min
+                                         # (ups_wait_time 1); rack-power stops the VM, confirms, falls back to
+                                         # synopoweroff after NAS_SAFE_TIMEOUT_S. poweroff = v1 (NAS needs its button)
+      NAS_SAFE_TIMEOUT_S: "240"
+      NAS_CUT_AFTER_S: "60"              # v1.2: Safe Mode still draws 38 W (test #2, 07/12/2026) → this long
+                                         # after Safe Mode is seen, HA switches the NAS outlet off; back on
+                                         # when the grid returns (0 = never cut)
+      HA_URL: http://192.168.2.21:8123
+      NAS_OUTLET: switch.den_power_strip_rack_switch_4        # Tapo P316M outlet 4 (power-on behavior: on)
+      NAS_OUTLET_POWER: sensor.den_power_strip_rack_power_4
       P1_RUNTIME_S: "900"
       P1_CHARGE: "50"
       P2_AFTER_S: "600"                  # fase 2: minipc
@@ -52,6 +63,8 @@ services:
       END_RUNTIME_S: "240"               # fase 4: fim
       END_CHARGE: "15"
       END_HOLD_S: "30"
+      END_ACTION: drain                  # drain: no UPS command, the Pi runs until the battery is empty
+                                         # (return = v1 shutdown.return: the CyberPower restarted on battery)
       RESTORE_CONFIRM_S: "10"
       RETURN_STABLE_S: "120"             # grid stable this long before Wake-on-LAN
       RETURN_CHECK_S: "900"              # ⚠ if something is not back after 15 min
