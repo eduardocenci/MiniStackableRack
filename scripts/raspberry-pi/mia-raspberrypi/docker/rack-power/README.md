@@ -1,12 +1,14 @@
 # rack-power (mia) — the mia rack on battery
 
 Desligamento suave do rack da mia quando falta energia, em fases (NAS e monitor →
-minipc → Raspberry Pi por último), avisos no WhatsApp **com o gráfico de fases**
-(Casa Miami), corte e religamento pelo nobreak, Wake-on-LAN quando a energia volta e
-o registro de cada falta (evidências do teste). Estratégia, números e testes:
+minipc → Raspberry Pi por último, até a bateria acabar), avisos no WhatsApp **com o
+gráfico de fases** (Casa Miami), Wake-on-LAN quando a energia volta, o registro de
+cada falta (evidências do teste) e o tempo de recarga da bateria depois. Estratégia, números e testes:
 [`../../../../ups/mia-ups/`](../../../../ups/mia-ups/README.md).
 
-Container on **mia-raspberrypi**, `:8796`, since 2026-12-06. Live copy
+Container on **mia-raspberrypi**, `:8796`, since 2026-12-06; **v1.1** since 2026-12-07
+after the first full outage test
+([`tests/2026-12-07-full-outage.md`](../../../../ups/mia-ups/tests/2026-12-07-full-outage.md)). Live copy
 `~/rack-power/` (`docker compose up -d --build`), data `/var/lib/rack-power/`
 (`rack-power.db`, `ssh/id_ed25519`).
 
@@ -15,17 +17,19 @@ Container on **mia-raspberrypi**, `:8796`, since 2026-12-06. Live copy
 | Phase | Trigger (first that happens) | Action | WhatsApp |
 |---|---|---|---|
 | 0 · espera | on battery ≥ 10 s | — | 🔴 *Falta de energia* + plan chart |
-| 1 · NAS + monitor | **3 min** · or runtime < 15 min / charge < 50 % held 60 s | Pi monitor off (`xrandr`), VMM guests off, NAS `synopoweroff`; waits for the NAS to stop answering | 🟡 *Fase 1 concluída* (NAS off at hh:mm, took x min) |
+| 1 · NAS + monitor | **1 min** (was 3 until 07/12) · or runtime < 15 min / charge < 50 % held 60 s | Pi monitor off (`xrandr`), VMM guests off, NAS `synopoweroff`; waits for the NAS to stop answering (~6 min) | 🟡 *Fase 1 concluída* (NAS off at hh:mm, took x min) |
 | 2 · minipc | **10 min** · or runtime < 10 min / charge < 35 % held 60 s | minipc `systemctl poweroff`; waits for dark | 🟡 *Fase 2 concluída* · agora fase 3 |
-| 3 · só o Pi | — | Pi + network + 5G (~51 W) | — |
-| 4 · fim | runtime < 4 min · or LB / charge < 15 % held 30 s | ⚫ message (waits until sent) → NUT `shutdown.return` → Pi powers off; the nobreak cuts its output 60 s after the command and restores it when the grid returns | ⚫ *Bateria no fim* |
+| 3 · só o Pi | — | Pi + network + 5G (42 W measured) | — |
+| 4 · fim | runtime < 4 min · or LB / charge < 15 % held 30 s | ⚫ message; `END_ACTION=drain`: **no UPS command**, the Pi keeps recording until the battery is empty; the nobreak stays off and restores its output when the grid returns (`END_ACTION=return` = v1's `shutdown.return` + Pi poweroff — the CyberPower then restarts on battery: do not use) | ⚫ *Bateria no fim* |
 | volta | grid back 10 s | pending phases cancelled; after 2 min of stable grid: monitor on, WoL minipc, then WoL NAS (again once if needed) | 🟢 *Energia voltou* → ✅ *Rack de volta* (times) or ⚠ after 15 min |
 
 % / runtime / LB never act in the first 2 min of an outage (`HOLDOFF_S`): the
 CyberPower's charge collapses 100 → 53 % in 10 s when loaded (mia, 26/11/2026). A
-short outage (< 3 min) sends 🔴 and ✅ only. After the Pi itself was off (the battery
-ran out, phase 4), the next boot finds the open episode, records the dark gap and
-runs the power-on checks.
+short outage (< 1 min) sends 🔴 and ✅ only. After the Pi itself was off (the battery
+ran out), the next boot finds the open episode, **waits for NTP sync** (the Pi has no
+RTC: it boots with fake-hwclock's last saved time), records the dark gap and runs the
+power-on checks. The NAS does not answer Wake-on-LAN after it lost power while off:
+the ⚠ message then says to press its button.
 
 Every message carries a PNG from `chart.py`: one stacked bar per minute on battery
 (rede + 5G + Pi · monitor · minipc · NAS), every trigger as a red dashed line with
@@ -34,6 +38,10 @@ minute, measured UPS load as white ticks. Preview: `GET /api/chart.png?minute=7&
 
 The WhatsApp of a mia outage comes **only from here** since 2026-12-06:
 `ups-monitor` stays as the recorder for the globalnet Nobreak card, `MODE=log`.
+
+**Recharge.** After the episode closes, the 60-s samples stay tied to it until the
+battery is full (charge 100 %, no `CHRG`); the event `recharged` gives the time from
+the grid's return, and the report has a *Recharge* section.
 
 ## Evidence (for the test reports)
 
@@ -61,8 +69,9 @@ After the power-on it pulls `bootinfo` + the previous boot's journal from the mi
 | `MODE` | `log` (no WhatsApp) · `shadow` (Casa SmokeTests) · **`live`** (Casa Miami) |
 | `ACTIONS` | `off` (watch only) · `dry` (log every command, simulate the timings) · **`on`** |
 
-Thresholds are env vars in `compose.yml` (`P1_AFTER_S`, `P2_AFTER_S`, `END_RUNTIME_S`…);
-change them there **and** in the strategy README.
+Thresholds are env vars in `compose.yml` (`P1_AFTER_S` 60, `P2_AFTER_S` 600,
+`END_RUNTIME_S` 240, `END_ACTION` drain…); change them there **and** in the strategy
+README.
 
 ## Remote actions — one key, pinned by forced commands
 
@@ -76,8 +85,8 @@ list of words and refuses anything else:
 | mia-proxmox (minipc) | `/root/.ssh`, `from="192.168.2.10"` | `/usr/local/sbin/rack-power-minipc` ← [`scripts/proxmox/mia-proxmox/rack-power/`](../../../../proxmox/mia-proxmox/rack-power/rack-power-minipc) | `poweroff` `bootinfo` `journal-prev` `journal-boot` |
 | mia NAS | `~globalnet/.ssh`, `from="192.168.2.10"` | `~globalnet/bin/rack-power-nas.sh` ← [`scripts/synology/mia-synology/rack-power/`](../../../../synology/mia-synology/rack-power/rack-power-nas.sh) | `vm-list` `vm-running` `vm-stop` `poweroff` `bootinfo` `log` (sudo password = first stdin line) |
 
-The NUT command uses the `rackpower` account of `nut-upsd` (`shutdown.return`,
-`shutdown.stop` only); `nut-upsd` now has `offdelay 60` / `ondelay 120`.
+The NUT account `rackpower` of `nut-upsd` (`shutdown.return`, `shutdown.stop` only)
+is used only with `END_ACTION=return` — not live since v1.1.
 Wake-on-LAN: magic packets to `192.168.2.255:9,7` (minipc `b0:41:6f:07:e3:42`, NAS LAN 2
 `00:11:32:94:c2:48`), same as `~/wol.py`.
 

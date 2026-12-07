@@ -1,7 +1,7 @@
-# rack-power (mia) — the mia rack on battery: phases (NAS + monitor at 3 min, minipc at
-# 10 min, the Pi last), WhatsApp with the phase chart, NUT shutdown.return at the end,
+# rack-power (mia) — the mia rack on battery: phases (NAS + monitor at 1 min, minipc at
+# 10 min, the Pi last until the battery is empty), WhatsApp with the phase chart,
 # Wake-on-LAN when the grid returns, and the evidence of every outage
-# (estratégia v1 de falta de energia, pedido Eduardo 06/12/2026).
+# (estratégia v1 de falta de energia, pedido Eduardo 06/12/2026; v1.1 after the test of 07/12/2026).
 #
 # Authoritative copy: scripts/raspberry-pi/mia-raspberrypi/docker/rack-power/
 # Live copy:          mia-raspberrypi:~/rack-power/   (docker compose up -d --build)
@@ -42,7 +42,7 @@ services:
       # strategy v1 (scripts/ups/mia-ups/README.md) — change here AND in that README
       ALERT_AFTER_S: "10"
       HOLDOFF_S: "120"                   # % / runtime / LB never act in the first 2 min
-      P1_AFTER_S: "180"                  # fase 1: NAS + monitor
+      P1_AFTER_S: "60"                   # fase 1: NAS + monitor (was 180 until the test of 07/12/2026)
       P1_RUNTIME_S: "900"
       P1_CHARGE: "50"
       P2_AFTER_S: "600"                  # fase 2: minipc
@@ -52,6 +52,8 @@ services:
       END_RUNTIME_S: "240"               # fase 4: fim
       END_CHARGE: "15"
       END_HOLD_S: "30"
+      END_ACTION: drain                  # drain: no UPS command, the Pi runs until the battery is empty
+                                         # (return = v1 shutdown.return: the CyberPower restarted on battery)
       RESTORE_CONFIRM_S: "10"
       RETURN_STABLE_S: "120"             # grid stable this long before Wake-on-LAN
       RETURN_CHECK_S: "900"              # ⚠ if something is not back after 15 min

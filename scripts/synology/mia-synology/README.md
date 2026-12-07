@@ -98,8 +98,12 @@ tested with a real outage**, and not coordinated with the minipc
 (`../../proxmox/mia-proxmox/README.md` → *Power outage*). If the power comes
 back before the battery is empty, the NAS may stay in Safe Mode — then
 `python3 ~/wol.py nas` will not help (it is not off); check it in DSM.
-Since 2026-12-06 **`rack-power`** on the Pi shuts the NAS down at **3 min** on
-battery (phase 1: VMM guests off, then `synopoweroff`, through the forced command
+**Outage test 2026-12-07:** after a clean shutdown followed by a power loss the NAS
+does **not** come back: outlet 4 reads 0.0 W (no WoL standby), Wake-on-LAN and an
+outlet off/on cycle do nothing, and *Restart automatically* does not apply after a
+clean shutdown. Press the power button (`../../ups/mia-ups/tests/2026-12-07-full-outage.md`).
+Since 2026-12-06 **`rack-power`** on the Pi shuts the NAS down at **1 min** on
+battery since v1.1 (was 3 min) (phase 1: VMM guests off, then `synopoweroff`, through the forced command
 `~globalnet/bin/rack-power-nas.sh` ← `rack-power/` in this folder) and wakes it with
 Wake-on-LAN when the grid returns; the DSM UPS client stays as the backstop.
 Strategy v1: [`../../ups/mia-ups/`](../../ups/mia-ups/README.md).

@@ -4,12 +4,13 @@ Nobreak do rack da mia, estratégia de falta de energia: desligamento suave em
 fases (NAS → minipc → Raspberry Pi por último), avisos no WhatsApp (Casa Miami)
 e religamento automático quando a energia volta. Os testes ficam em [`tests/`](tests/).
 
-> **Status (2026-12-06): strategy v1 is LIVE** — `rack-power` on
+> **Status (2026-12-07): strategy v1.1 is LIVE** — `rack-power` on
 > mia-raspberrypi ([`../../raspberry-pi/mia-raspberrypi/docker/rack-power/`](../../raspberry-pi/mia-raspberrypi/docker/rack-power/README.md)),
-> `MODE=live` (Casa Miami), `ACTIONS=on`, since 2026-12-06 20:42 EST. A dry run
-> of a whole outage at 60× sent its six messages to Casa SmokeTests the same
-> evening. Next: Eduardo's full test (*Test protocol*), its report to `tests/`,
-> then lessons learned → v2.
+> `MODE=live` (Casa Miami), `ACTIONS=on`. v1 went live 2026-12-06 20:42 EST; the
+> first full outage test (07/12, [`tests/2026-12-07-full-outage.md`](tests/2026-12-07-full-outage.md)) gave v1.1 the same night: phase 1 at
+> **1 min**, **no `shutdown.return`** (the CyberPower restarts its output on battery),
+> NTP-safe dark gap, recharge time. Open for v2: the NAS after a long outage
+> (it needs its button; see the test).
 
 ## The device
 
@@ -20,7 +21,7 @@ e religamento automático quando a energia volta. Os testes ficam em [`tests/`](
 | Alerts + shutdown | **`rack-power`** on the same Pi (since 2026-12-06) → phases below + WhatsApp **Casa Miami** with the phase chart. `ups-monitor` ([`../../raspberry-pi/mia-raspberrypi/docker/ups-monitor/`](../../raspberry-pi/mia-raspberrypi/docker/ups-monitor/README.md)) keeps recording the episodes for the globalnet card, `MODE=log` (it sent the alerts 26/11 → 06/12) |
 | Output | feeds the Tapo P316M **Power Strip Rack** (`192.168.2.52`) — every rack load goes through that strip (strip total 124 W ≈ UPS 120 W) |
 | Live values (2026-12-07) | load 20–21 % ≈ **120–125 W**; `battery.runtime` 1440–1710 s at 100 % (UPS's own estimate); `battery.runtime.low` **600**, `battery.charge.low` 10, `battery.charge.warning` 20; `ups.delay.shutdown` **60**, `ups.delay.start` **120** (`nut-upsd` `offdelay`/`ondelay` since 2026-12-06; were 20 / 30) |
-| Instant commands the UPS supports | `shutdown.return` (cut the output, bring it back when the grid returns), `shutdown.stayoff`, `shutdown.stop`, `load.off(.delay)`, `load.on(.delay)`, beeper, battery test. Through `nut-upsd` only the **`rackpower`** account may send any, and only `shutdown.return` / `shutdown.stop` (since 2026-12-06, for `rack-power`); `monuser` stays read-only |
+| Instant commands the UPS supports | `shutdown.return` (cut the output, bring it back after `ups.delay.start` — **even on battery** on this model, test 2026-12-07: not used), `shutdown.stayoff`, `shutdown.stop`, `load.off(.delay)`, `load.on(.delay)`, beeper, battery test. Through `nut-upsd` only the **`rackpower`** account may send any, and only `shutdown.return` / `shutdown.stop` (since 2026-12-06, for `rack-power`); `monuser` stays read-only |
 
 ## What is on it — measured 2026-12-07
 
@@ -49,6 +50,7 @@ The GL KVM has no ATX board.
 | **2026-11-26, mia** — 5-min test on battery (episode #1, 19:25:42–19:30:55 UTC, the day the UPS was wired) | Battery % fell **100 → 53 % in 10 s**, then wandered 53–69 %; the 🟠 "abaixo de 20 %" went out **at 54 %** after 11 s (the low rule also fires on the UPS low-battery flag); runtime estimate jumped to 11 min; ended at 59 % | **Never act on % or LB in the first minutes of an episode.** Time on battery is the primary trigger; % / runtime / LB are guards with a hold-off. The NAS, a NUT client set to "until low battery", may enter Safe Mode seconds into any outage → must be checked in the test |
 | **2026-12-05, bnu** — first real outage, 43 min on battery | Battery read **100 % for 26 min**, then 98 → 1 % in 17 min; the runtime estimate averaged the whole outage and said "~10 min" 1.5 min before death; the whole rack went dark hard; everything booted by itself ~11 min later | % is not linear and estimates lie late → **shed loads early, by time**. A hard cut is survivable but unclean → finish with a controlled cut (`shutdown.return`) |
 | **2026-12-07, mia** — WoL tests | minipc off in 59 s, back in ~2 min; NAS off in ~3 min (VMM guest must be stopped first — `synopoweroff` refuses silently otherwise), back in ~7½ min; tailnet status lags minutes behind reality | Orchestrate from the **Pi over the LAN**, confirm with LAN ping, never `tailscale status`. Wake order: minipc first (fast, HA), NAS second |
+| **2026-12-07, mia** — full outage test, v1 ([`tests/2026-12-07-full-outage.md`](tests/2026-12-07-full-outage.md)) | Phases on time; phase 4 at **39 min** (14 %); after `shutdown.return` the nobreak cut its output and **turned it back on 1 min later, on battery** → minipc and Pi booted, battery dead 4 min later; the NAS (shut down cleanly, then without power) did not answer WoL or an outlet cycle; Pi clock wrong after the cut | **Never send `shutdown.return`**: drain to empty, the UPS restores on grid return. NAS needs another path (v2). Phase 1 at 1 min (Eduardo). Wait for NTP before timing the dark gap |
 | **2026-12-07, mia** — config found live | The NAS is already a DSM UPS client of `nut-upsd` (Safe Mode at low battery, restart automatically when power returns); the minipc has no UPS client; BIOS *Always On* on the minipc | Keep the NAS's own client as a backstop; the orchestrator does the real work |
 
 ## What happened before v1 (until 2026-12-06)
@@ -61,10 +63,11 @@ The GL KVM has no ATX board.
 ## Strategy v1 (live since 2026-12-06)
 
 **Principles.** Shed what is not needed during an outage early and by time;
-keep the **Raspberry Pi + network + 5G** (the only path for WhatsApp) to the end;
-the Pi turns itself off last and has the nobreak cut and restore the power, so
-everything comes back by itself; Wake-on-LAN covers the case where the grid
-returns before that. Every step announces itself on WhatsApp and is recorded as
+keep the **Raspberry Pi + network + 5G** (the only path for WhatsApp) to the end,
+until the battery is empty: the nobreak then stays off and restores its output
+when the grid returns, so everything with *Always On* comes back by itself (v1
+had the Pi halt and send `shutdown.return` — the CyberPower restarted on battery,
+test 07/12); Wake-on-LAN covers the case where the grid returns before that. Every step announces itself on WhatsApp and is recorded as
 evidence on the Pi.
 
 ### Shutdown — on battery
@@ -72,12 +75,16 @@ evidence on the Pi.
 | Phase | Trigger (first that happens) | Action | Load after | Message (Casa Miami) |
 |---|---|---|---|---|
 | 0 · espera | on battery ≥ 10 s | nothing — blips (bnu: nine of 2–8 s) never act | ~125 W | 🔴 *Falta de energia* (exists) |
-| **1 · NAS** | **3 min** on battery · or runtime < 15 min / charge < 50 % held 60 s after the first 2 min | Pi turns its monitor off (−17 W); stop VMM guest `VMwindows`, then `synopoweroff` the NAS (~3 min) | ~63 W | 🟡 *Fase 1: NAS desligado às hh:mm (levou x min). Carga 125 → 65 W.* |
-| **2 · minipc** | **10 min** · or runtime < 10 min / charge < 35 % held 60 s | `systemctl poweroff` on mia-proxmox (HA, senior, runner; ~1 min) | **~51 W** (network 38 + 5G 6.5 + Pi 4.5 + standby 2) | 🟡 *Fase 2: minipc desligado às hh:mm — Home Assistant e senior fora.* |
-| 3 · só o Pi | — | Pi + network keep running: Pi keeps sampling, keeps WhatsApp alive | ~51 W | — |
-| **4 · fim** | runtime < 4 min · or LB / charge < 15 % held 30 s (never in the first 2 min) | ⚫ last message (waits until it is sent) → `rack-power` sends NUT **`shutdown.return`** (account `rackpower`) → the Pi powers itself off; the nobreak cuts its output **60 s** after the command (`offdelay`) and restores it when the grid returns (`ondelay` 120 s) | 0 W | ⚫ *Bateria no fim: o Raspberry Pi desliga agora e o nobreak corta a saída. Internet e rack fora até a energia voltar — tudo religa sozinho.* |
+| **1 · NAS** | **1 min** on battery (v1: 3 min) · or runtime < 15 min / charge < 50 % held 60 s after the first 2 min | Pi turns its monitor off (−17 W); stop VMM guest `VMwindows` (~2 min), then `synopoweroff` the NAS (~2¾ min): dark ~6 min after the trigger | ~63 W | 🟡 *Fase 1: NAS desligado às hh:mm (levou x min). Carga 125 → 65 W.* |
+| **2 · minipc** | **10 min** · or runtime < 10 min / charge < 35 % held 60 s | `systemctl poweroff` on mia-proxmox (HA, senior, runner; ~1 min) | **42 W** measured 07/12 (estimated ~51 W: network 38 + 5G 6.5 + Pi 4.5 + standby 2) | 🟡 *Fase 2: minipc desligado às hh:mm — Home Assistant e senior fora.* |
+| 3 · só o Pi | — | Pi + network keep running: Pi keeps sampling, keeps WhatsApp alive | **42 W** measured | — |
+| **4 · fim** | runtime < 4 min · or LB / charge < 15 % held 30 s (never in the first 2 min) | ⚫ last message; **no UPS command** (`END_ACTION=drain`): the Pi, the network and the 5G run until the battery is empty (~5 min more); the nobreak stays off and restores its output when the grid returns | 42 W → 0 | ⚫ *Bateria no fim: o Raspberry Pi, a rede e a internet seguem até a bateria acabar; aí o rack apaga. Quando a energia voltar, o nobreak religa sozinho.* |
 
 If the grid returns during phases 0–3, pending phases are cancelled.
+
+**Measured 2026-12-07** (v1, phase 1 at 3 min): phase 4 at **39 min** (14 %), empty at
+≈ 45 min; the Pi-only phase drew 42 W ≈ 1.6 %/min. The estimate below (kept for the
+record) expected ~55 min: the battery holds less than the UPS's own model.
 
 **Energy budget** (estimate on the UPS's own model: 1710 s at 120 W ≈ 57 Wh usable).
 
@@ -102,7 +109,7 @@ flowchart TD
   V["Energia volta"] --> Q{"Pi ainda ligado?"}
   Q -->|"sim — fases 1–2 rodaram"| A1["✅ Energia voltou (10 s)<br/>rede estável por 2 min"]
   A1 --> A2["WoL minipc → espera ping<br/>WoL NAS"]
-  Q -->|"não — nobreak cortou a saída"| B1["nobreak religa a saída (+30 s)<br/>minipc e NAS ligam sozinhos<br/>(Always On / auto-restart)"]
+  Q -->|"não — a bateria acabou"| B1["nobreak religa a saída com a rede<br/>minipc liga sozinho (Always On)<br/>NAS NÃO: precisa do botão"]
   B1 --> B2["Pi boota, registra o apagão<br/>✅ com o tempo no escuro"]
   A2 --> C["Pi confere em até 12 min:<br/>WoL de novo no que faltar"]
   B2 --> C
@@ -120,7 +127,7 @@ flowchart TD
 | Piece | Where | What |
 |---|---|---|
 | `rack-power` container | mia-raspberrypi `docker/rack-power/` (`:8796`) | the phases above, reading `nut-upsd` every 1 s; actions over ssh with forced commands; Wake-on-LAN; WhatsApp via the bnu WAHA with the **phase chart** (`chart.py`: a bar per minute on battery by load, every trigger as a red dashed line with its rule, the current phase, **AGORA**); the evidence recorder and `/api/report`. 15 offline tests run at image build; `--simulate` runs a whole outage against a fake UPS |
-| NUT | `nut-upsd` (`entrypoint.sh`, `ups.conf`) | account `rackpower` (`shutdown.return`, `shutdown.stop` only; password in `~/nut-upsd/nut-upsd.env` and `~/rack-power/rack-power.env` on the Pi); `offdelay 60`, `ondelay 120`. Checked: login OK, any other command `ERR ACCESS-DENIED` |
+| NUT | `nut-upsd` (`entrypoint.sh`, `ups.conf`) | account `rackpower` (`shutdown.return`, `shutdown.stop` only; password in `~/nut-upsd/nut-upsd.env` and `~/rack-power/rack-power.env` on the Pi); `offdelay 60`, `ondelay 120`. Checked: login OK, any other command `ERR ACCESS-DENIED`. **Unused since v1.1**: `shutdown.return` restarts the output on battery |
 | Pi itself | `/usr/local/bin/rack-power-host` ← `../../raspberry-pi/mia-raspberrypi/rack-power-host/` | forced command: `monitor-off` · `monitor-on` · `poweroff` · `bootinfo` (monitor off/on checked live) |
 | minipc | `/usr/local/sbin/rack-power-minipc` ← `../../proxmox/mia-proxmox/rack-power/` | forced command, `from="192.168.2.10"`: `poweroff` · `bootinfo` · `journal-prev` · `journal-boot` |
 | NAS | `~globalnet/bin/rack-power-nas.sh` ← `../../synology/mia-synology/rack-power/` | forced command, `from="192.168.2.10"`: `vm-list` · `vm-running` · `vm-stop` · `poweroff` · `bootinfo` · `log` (sudo password = first stdin line, from `rack-power.env`) |
@@ -130,11 +137,11 @@ flowchart TD
 
 Messages (wording in `rack_power.py` → `Engine.text()`; examples from the dry run):
 
-- 🔴 *MIA — Falta de energia* às 20:41. O rack está no nobreak: carga 123 W · bateria 99 % · autonomia estimada 23 min. Plano: aos 3 min desligo o NAS e o monitor do Pi; aos 10 min o minipc (Home Assistant, senior). O Raspberry Pi, a rede e a internet ficam até o fim e avisam aqui.
-- 🟡 *MIA — Fase 1 concluída* — gatilho: 3 min na bateria (20:44). NAS desligado às 20:47 (levou 3 min 10 s); monitor do Pi apagado às 20:44. Agora: carga 64 W · … Próximo: minipc aos 10 min na bateria.
+- 🔴 *MIA — Falta de energia* às 20:41. O rack está no nobreak: carga 123 W · bateria 99 % · autonomia estimada 23 min. Plano: aos 1 min desligo o NAS e o monitor do Pi; aos 10 min o minipc (Home Assistant, senior). O Raspberry Pi, a rede e a internet ficam até o fim e avisam aqui.
+- 🟡 *MIA — Fase 1 concluída* — gatilho: 1 min na bateria (20:42). NAS desligado às 20:47 (levou 3 min 10 s); monitor do Pi apagado às 20:44. Agora: carga 64 W · … Próximo: minipc aos 10 min na bateria.
 - 🟡 *MIA — Fase 2 concluída* — gatilho: 10 min na bateria (20:51). minipc desligado às 20:52 — Home Assistant e senior fora. Fase 3: só o Raspberry Pi, a rede e a internet. …
-- ⚫ *MIA — Bateria no fim* — autonomia 3 min · bateria 14 %, após 49 min na bateria. O Raspberry Pi desliga agora e o nobreak corta a saída em seguida …
-- 🟢 *MIA — Energia voltou* … → ✅ *MIA — Rack de volta*: minipc em 2 min 47 s, Home Assistant em …, NAS em … (link to the report) · or ⚠ *… não voltou* after 15 min.
+- ⚫ *MIA — Bateria no fim* — autonomia 8 min · bateria 14 %, após 39 min na bateria. O Raspberry Pi, a rede e a internet seguem até a bateria acabar (poucos minutos); aí o rack apaga …
+- 🟢 *MIA — Energia voltou* … → ✅ *MIA — Rack de volta*: minipc em 2 min 47 s, Home Assistant em …, NAS em … (link to the report) · or ⚠ *… não voltou* after 15 min (with the real WoL count and, for the NAS, "precisa apertar o botão dele").
 
 The wording is Eduardo's call — change it in `Engine.text()`.
 
@@ -146,11 +153,14 @@ Pi's clock synced; note boot ids of Pi, minipc and NAS.
 
 **Run.**
 1. Unplug the nobreak from the wall (not the strip). Write down the time.
-2. Do nothing. Expected: 🔴 at +10 s, 🟡 fase 1 at +3 min, 🟡 fase 2 at +10 min,
-   ⚫ at ~55 min, then the rack goes dark.
+2. Do nothing. Expected (v1.1): 🔴 at +10 s, 🟡 fase 1 at ~+7 min (trigger at 1 min,
+   message when the NAS is dark), 🟡 fase 2 at +11 min, ⚫ at ~39 min, the rack dark
+   ~5 min later when the battery is empty.
 3. Wait ≥ 5 min dark, then plug the nobreak back in.
-4. Expected: output on +30 s after the grid, minipc and NAS boot by themselves,
-   Pi reports the dark gap, then ✅ *Rack de volta*.
+4. Expected: output on with the grid (seen ~1 min in the v1 test), minipc and Pi boot by
+   themselves, Pi waits for NTP and reports the dark gap; the NAS needs its button
+   (v2 open), so ⚠ *NAS não voltou* at 15 min unless someone pressed it.
+   Afterwards: the episode's *Recharge* section gives the recharge time.
 5. Optional second run (case A): unplug, wait until fase 2 is confirmed, plug back
    → WoL path.
 

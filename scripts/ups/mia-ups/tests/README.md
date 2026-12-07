@@ -5,6 +5,7 @@ Protocol: [`../README.md`](../README.md#test-protocol--full-outage-test).
 
 | Date | Test | Strategy | Result | File |
 |---|---|---|---|---|
+| 2026-12-07 | **Full outage** — nobreak unplugged until the battery was empty, then plugged back | v1 → v1.1 | phases OK; nobreak restarted on battery after `shutdown.return`; NAS did not come back | [2026-12-07-full-outage.md](2026-12-07-full-outage.md) |
 | 2026-12-07 | Dry run of a whole outage at 60× (`rack-power --simulate`, fake UPS, nothing switched) — 6 messages with the chart to Casa SmokeTests, in order | v1 | pass | report printed by the run (`~/rack-power/sim.log` on the Pi) |
 | 2026-12-07 | Remote off/on of the minipc and the NAS (Wake-on-LAN from the Pi) — no outage | — | pass | [2026-12-07-wol-minipc-nas.md](2026-12-07-wol-minipc-nas.md) |
 | 2026-11-26 | 5 min on battery (UPS unplugged), alerts only | before v1 | alerts sent; false 🟠 at 54 % | [2026-11-26-5min-on-battery.md](2026-11-26-5min-on-battery.md) |

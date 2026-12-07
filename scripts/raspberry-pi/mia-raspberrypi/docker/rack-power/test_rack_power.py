@@ -78,25 +78,27 @@ class TestRule(Base):
         self.assertIsNone(self.e.ep)
 
     def test_short_outage_only_alerts(self):
-        self.run_to(60, R())
+        self.run_to(50, R())
         self.assertEqual(self.kinds(), ["fall"])
-        self.run_to(80, R(ob=False))
+        self.run_to(70, R(ob=False))
         self.assertEqual(self.kinds(), ["fall", "restore_simple"])
         self.assertIsNone(self.e.ep)
         self.assertEqual(self.actions(), [])
 
     def test_collapsed_percent_in_first_minutes_does_nothing(self):
         # 2026-11-26: 100 → 53 % in 10 s and the LB flag — must not act before 2 min
+        # (phase 1 runs on its 1-min timer, but nothing past it)
         self.run_to(119, R(charge=12, runtime=200, lb=True))
-        self.assertEqual(self.e.ep["phase"], 0)
-        self.assertEqual(self.actions(), [])
+        self.assertEqual(self.e.ep["phase"], 1)
+        self.assertEqual(self.e.ep["data"]["trigger"]["1"], "1 min na bateria")
+        self.assertNotIn("minipc poweroff", self.actions())
 
-    def test_phase1_at_three_minutes(self):
-        self.run_to(179, R())
+    def test_phase1_at_one_minute(self):
+        self.run_to(59, R())
         self.assertEqual(self.e.ep["phase"], 0)
-        self.run_to(200, R())
+        self.run_to(80, R())
         self.assertGreaterEqual(self.e.ep["phase"], 1)
-        self.assertEqual(self.e.ep["data"]["trigger"]["1"], "3 min na bateria")
+        self.assertEqual(self.e.ep["data"]["trigger"]["1"], "1 min na bateria")
         acts = self.actions()
         self.assertIn("pi monitor-off", acts)
         self.assertIn("nas vm-stop", acts)
@@ -107,7 +109,7 @@ class TestRule(Base):
         # phase 2 normally at 10 min; a low charge held 60 s (after the 2-min hold-off) brings it forward
         low = lambda t: R(charge=30 if t >= 125 else 100)
         self.run_to(170, low)
-        self.assertEqual(self.e.ep["phase"], 0)       # 45 s held, needs 60
+        self.assertEqual(self.e.ep["phase"], 1)       # 45 s held, needs 60 (phase 1 is the 1-min timer)
         self.run_to(190, low)
         self.assertGreaterEqual(self.e.ep["phase"], 2)
         self.assertIn("bateria 30 %", self.e.ep["data"]["trigger"]["2"])
@@ -119,22 +121,34 @@ class TestRule(Base):
         self.assertEqual(self.kinds(), ["fall", "phase1", "phase2"])
         self.assertIn("minipc", self.e.ep["data"]["off"])
 
-    def test_end_runs_shutdown_return_then_pi_off(self):
+    def test_end_drains_without_ups_command(self):
+        # 07/12/2026: shutdown.return made the CyberPower restart its output on battery
         rt = lambda t: R(runtime=200 if t >= 900 else 1500)
         self.run_to(960, rt)
         self.assertEqual(self.e.ep["phase"], 4)
         acts = self.actions()
+        self.assertNotIn("nut shutdown.return", acts)
+        self.assertNotIn("pi poweroff", acts)
+        self.assertEqual(self.kinds()[-1], "end")
+        self.assertIn("até a bateria acabar", self.store.q("SELECT text FROM outbox WHERE kind='end'")[0]["text"])
+        self.assertEqual(self.e.ep["state"], "outage")   # still recording until the Pi dies
+
+    def test_end_action_return_is_v1(self):
+        self.cfg.end_action = "return"
+        rt = lambda t: R(runtime=200 if t >= 900 else 1500)
+        self.run_to(960, rt)
+        acts = self.actions()
         self.assertIn("nut shutdown.return", acts)
         self.assertEqual(acts[-1], "pi poweroff")
-        self.assertEqual(self.kinds()[-1], "end")
 
     def test_early_end_runs_every_phase_in_order(self):
         rt = lambda t: R(runtime=100)
         self.run_to(200, rt)
         self.assertEqual(self.e.ep["phase"], 4)
         acts = self.actions()
-        self.assertLess(acts.index("nas poweroff"), acts.index("nut shutdown.return"))
-        self.assertLess(acts.index("minipc poweroff"), acts.index("nut shutdown.return"))
+        self.assertIn("nas poweroff", acts)
+        self.assertIn("minipc poweroff", acts)
+        self.assertEqual(self.kinds()[-1], "end")
 
     def test_grid_back_wakes_minipc_then_nas(self):
         self.run_to(700, R())                              # phases 1-3 done
@@ -162,6 +176,9 @@ class TestRule(Base):
         self.run_to(712 + 905, R(ob=False))
         self.assertEqual(self.kinds()[-1], "missing")
         self.assertEqual(self.actions().count("wol minipc"), 2)
+        txt = self.store.q("SELECT text FROM outbox WHERE kind='missing'")[0]["text"]
+        self.assertIn("Wake-on-LAN minipc: 2×", txt)
+        self.assertIn("apertar o botão", txt)
 
     def test_dark_episode_is_resumed_on_boot(self):
         self.run_to(960, lambda t: R(runtime=200 if t >= 900 else 1500))
@@ -182,7 +199,29 @@ class TestRule(Base):
         self.run_to(700, R())
         md = rp.report(self.store, self.cfg, self.e.ep["id"])
         self.assertIn("## Phases", md)
-        self.assertIn("3 min na bateria", md)
+        self.assertIn("1 min na bateria", md)
+
+    def test_recharge_is_tracked_until_full(self):
+        low = lambda t: R(charge=40)
+        self.run_to(130, low)
+        chg = lambda t: dict(R(ob=False, charge=60), status="OL CHRG")
+        self.run_to(145, chg)                             # grid back after phase 1 → power-on path
+        while self.e.ep:
+            self.pr.state = {n: ("open", 0) for n in ("minipc", "pve", "ha", "docker", "nas", "nas_ssh")}
+            self.run_to(self.clock.now() - self.t0 + 5, chg)
+        eid = self.store.last_episode()["id"]
+        self.run_to(self.clock.now() - self.t0 + 300, chg, step=30)
+        self.assertNotIn("recharged_ts", self.store.episode(eid)["data"])
+        self.run_to(self.clock.now() - self.t0 + 130, R(ob=False, charge=100), step=30)
+        ep = self.store.episode(eid)
+        self.assertIn("recharged_ts", ep["data"])
+        self.assertIn("## Recharge", rp.report(self.store, self.cfg, eid))
+        self.assertTrue(self.store.q("SELECT 1 FROM samples WHERE episode_id=? AND ts>?", (eid, ep["end_ts"])))
+
+    def test_chart_triggers_follow_config(self):
+        tr = rp.chart_triggers(self.cfg)
+        self.assertEqual(tr[0][0], 1.0)
+        self.assertEqual(tr[0][2], "1 min na bateria")
 
     def test_log_mode_does_not_queue_for_sending(self):
         self.cfg.mode = "log"

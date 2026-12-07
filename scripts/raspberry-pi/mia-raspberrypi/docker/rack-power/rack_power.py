@@ -6,15 +6,24 @@ outage (estratégia v1 de falta de energia da mia, pedido Eduardo 06/12/2026).
 Strategy (scripts/ups/mia-ups/README.md):
 
   phase 0  on battery ≥ 10 s            🔴 falta de energia (with the plan chart)
-  phase 1  3 min on battery             Pi monitor off · VMM guests off · NAS synopoweroff
+  phase 1  1 min on battery             Pi monitor off · VMM guests off · NAS synopoweroff
            (or runtime < 15 min / charge < 50 % held 60 s, after the first 2 min)
   phase 2  10 min                       minipc `systemctl poweroff` (HA, senior)
            (or runtime < 10 min / charge < 35 % held 60 s, after the first 2 min)
   phase 3  —                            only the Pi + network + 5G (~51 W)
   phase 4  runtime < 4 min, or LB / charge < 15 %, held 30 s (never in the first 2 min)
-           ⚫ last message → NUT `shutdown.return` → the Pi powers off → the nobreak
-           cuts its output after ups.delay.shutdown and restores it when the grid
-           returns, so everything boots by itself.
+           ⚫ last message; END_ACTION=drain (default since v1.1, test 07/12/2026): no
+           UPS command, the Pi, the network and the 5G stay up until the battery is
+           empty; the CyberPower then cuts its output and restores it when the grid
+           returns, so everything boots by itself. END_ACTION=return (v1) sent NUT
+           `shutdown.return` and powered the Pi off — but the CP1000PFCLCD turns its
+           output back on after ups.delay.start EVEN ON BATTERY (07/12/2026: back on
+           1 min after the cut, everything booted, battery died 4 min later).
+  clock    the Pi has no RTC: after a power cut it boots with fake-hwclock's last saved
+           time. With an episode open, the service waits for NTP sync (≤ 5 min) before
+           measuring the dark gap (/proc/stat btime is right once the clock is).
+  recharge after the episode closes, the 60-s grid samples stay tied to it until the
+           battery is full again (charge 100 %, no CHRG) → event "recharged".
   grid back (confirmed 10 s): pending phases cancelled; 🟢 energia voltou; after
            2 min of stable grid: monitor on, Wake-on-LAN minipc, then NAS; ✅ rack
            de volta (or ⚠ after 15 min); boot/shutdown logs pulled as evidence.
@@ -107,7 +116,7 @@ class Config:
         self.sample_grid_s = f("SAMPLE_GRID_S", "60")
         self.alert_after_s = f("ALERT_AFTER_S", "10")
         self.holdoff_s = f("HOLDOFF_S", "120")
-        self.p1_after_s = f("P1_AFTER_S", "180")
+        self.p1_after_s = f("P1_AFTER_S", "60")
         self.p1_runtime_s = f("P1_RUNTIME_S", "900")
         self.p1_charge = f("P1_CHARGE", "50")
         self.p2_after_s = f("P2_AFTER_S", "600")
@@ -125,6 +134,9 @@ class Config:
         self.nas_off_timeout_s = f("NAS_OFF_TIMEOUT_S", "300")
         self.minipc_off_timeout_s = f("MINIPC_OFF_TIMEOUT_S", "180")
         self.end_wait_s = f("END_WAIT_S", "120")
+        self.end_action = g("END_ACTION", "drain")        # drain · return (v1, see the docstring)
+        self.clock_sync_wait_s = f("CLOCK_SYNC_WAIT_S", "300")
+        self.recharge_full = f("RECHARGE_FULL", "100")
 
     def jid(self):
         return {"live": self.alert_jid, "shadow": self.test_jid}.get(self.mode, "")
@@ -160,6 +172,18 @@ def dur(s):
     return f"{h} h {r // 60:02d} min"
 
 
+def chart_triggers(c):
+    """The red dashed lines of chart.py, written from the live thresholds."""
+    return [
+        (c.p1_after_s / 60, "GATILHO FASE 1", f"{dur(c.p1_after_s)} na bateria",
+         f"(ou autonomia < {c.p1_runtime_s / 60:.0f} min / bateria < {c.p1_charge:.0f} %)", 1),
+        (c.p2_after_s / 60, "GATILHO FASE 2", f"{dur(c.p2_after_s)} na bateria",
+         f"(ou autonomia < {c.p2_runtime_s / 60:.0f} min / bateria < {c.p2_charge:.0f} %)", 2),
+        (None, "GATILHO FIM", f"autonomia < {c.end_runtime_s / 60:.0f} min",
+         f"(ou bateria < {c.end_charge:.0f} % / nobreak sinaliza bateria baixa)", 4),
+    ]
+
+
 def host_boot_ts():
     try:
         with open("/proc/stat") as fh:
@@ -169,6 +193,19 @@ def host_boot_ts():
     except OSError:
         pass
     return None
+
+
+def clock_synced():
+    """True when the kernel clock is NTP-synchronised. The Pi has no RTC: after a power
+    cut it boots with fake-hwclock's last saved time, so boot time and every timestamp
+    are wrong until systemd-timesyncd steps the clock (07/12/2026: "dark 5 s" that was
+    really minutes). ntp_adjtime(modes=0) is read-only and allowed in a container."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.ntp_adjtime(ctypes.create_string_buffer(512)) != 5   # 5 = TIME_ERROR (unsynced)
+    except Exception:
+        return True
 
 
 # ── store ──────────────────────────────────────────────────────────────────────
@@ -423,6 +460,11 @@ class Engine:
                 store.save(self.ep)
             log(f"resumed episode #{self.ep['id']} state={self.ep['state']} phase={self.ep['phase']}")
             self.pr.episode_id = self.ep["id"]
+        else:
+            rech = self._recharging()
+            if rech:   # grid samples written while the recharge was not yet tracked
+                store.x("UPDATE samples SET episode_id=? WHERE episode_id IS NULL AND ts>?",
+                        (rech["id"], rech["end_ts"]))
 
     # ── helpers
     def t_on(self, now):
@@ -490,10 +532,29 @@ class Engine:
             if self.ep:
                 self.store.save(self.ep)
 
+    def _recharging(self):
+        """The last closed episode whose battery is not full again yet, or None."""
+        last = self.store.last_episode()
+        if (last and last["end_ts"] and "recharged_ts" not in last["data"]
+                and (last["data"].get("min_charge") or 100) < self.cfg.recharge_full):
+            return last
+        return None
+
     def _grid_sample(self, r, now):
-        if now - self.last_grid_sample >= self.cfg.sample_grid_s:
-            self.store.sample(now, None, r)
-            self.last_grid_sample = now
+        if now - self.last_grid_sample < self.cfg.sample_grid_s:
+            return
+        self.last_grid_sample = now
+        rech = self._recharging()
+        self.store.sample(now, rech["id"] if rech else None, r)
+        if rech and (r["charge"] or 0) >= self.cfg.recharge_full and "CHRG" not in (r["status"] or ""):
+            d = rech["data"]
+            d["recharged_ts"] = now
+            since = d.get("restored_ts") or rech["end_ts"]
+            self.store.save(rech)
+            self.store.event(now, rech["id"], "recharged",
+                             f"battery full again {dur(now - since)} after the grid returned "
+                             f"(from {d.get('min_charge')} %)")
+            log(f"[recharged] episode #{rech['id']}: {dur(now - since)}")
 
     def _open(self, r, now):
         self.ep = self.store.new_episode(now, {"start_charge": r["charge"], "start_load_w": r["load_w"],
@@ -695,9 +756,13 @@ class Engine:
                 return
             self.ep["data"]["end_ts"] = self.clock.now()
             self.store.save(self.ep)
-        self.ex.instcmd(eid, "shutdown.return")
-        self.event("halt", "Pi powering off; the nobreak cuts its output after ups.delay.shutdown")
-        self.ex.ssh(eid, "pi", "poweroff", timeout=20)
+        if self.cfg.end_action == "return":
+            self.ex.instcmd(eid, "shutdown.return")
+            self.event("halt", "Pi powering off; the nobreak cuts its output after ups.delay.shutdown")
+            self.ex.ssh(eid, "pi", "poweroff", timeout=20)
+        else:
+            self.event("drain", "no UPS command: the Pi, the network and the 5G run until the battery "
+                                "is empty; the nobreak restores its output when the grid returns")
 
     # ── grid back
     def _restored(self, r, now):
@@ -803,9 +868,13 @@ class Engine:
                     f"Fase 3: só o Raspberry Pi, a rede e a internet. {self._now_status(now)}. "
                     f"Aviso de novo antes do fim (autonomia < {c.end_runtime_s / 60:.0f} min).")
         if kind == "end":
+            if c.end_action == "return":
+                return (f"⚫ *{S} — Bateria no fim* — {trig.get('4')}, após {dur(t)} na bateria.\n"
+                        f"O Raspberry Pi desliga agora e o nobreak corta a saída em seguida: internet e rack fora "
+                        f"até a energia voltar. Quando voltar, tudo religa sozinho e eu aviso.")
             return (f"⚫ *{S} — Bateria no fim* — {trig.get('4')}, após {dur(t)} na bateria.\n"
-                    f"O Raspberry Pi desliga agora e o nobreak corta a saída em seguida: internet e rack fora "
-                    f"até a energia voltar. Quando voltar, tudo religa sozinho e eu aviso.")
+                    f"O Raspberry Pi, a rede e a internet seguem até a bateria acabar (poucos minutos); aí o "
+                    f"rack apaga. Quando a energia voltar, o nobreak religa sozinho e eu aviso.")
         if kind == "restore_simple":
             return (f"✅ *{S} — Energia voltou* às {hhmm(d['restored_ts'], tz)} — {dur(d['restored_ts'] - ep['start_ts'])} "
                     f"na bateria (mínimo {d.get('min_charge', 0):.0f} %). Nada foi desligado.")
@@ -825,8 +894,14 @@ class Engine:
             if kind == "back":
                 return f"✅ *{S} — Rack de volta*: {line} (contado da volta da energia). Relatório: {rep}"
             miss = ", ".join({"minipc": "minipc", "ha": "Home Assistant", "nas": "NAS"}[n] for n in d["missing"])
-            return (f"⚠ *{S} — {miss} não voltou* {dur(c.return_check_s)} após a energia voltar. {line}. "
-                    f"Wake-on-LAN já enviado duas vezes. Relatório: {rep}")
+            w = d.get("woke", {})
+            wol = "; ".join(f"Wake-on-LAN {label}: {sum(k in w for k in (dev, dev + '2'))}×"
+                            for dev, label in (("minipc", "minipc"), ("nas", "NAS")) if dev in d["missing"]
+                            or (dev == "minipc" and "ha" in d["missing"]))
+            hint = (" O NAS não acorda por Wake-on-LAN depois de ficar sem energia desligado: "
+                    "precisa apertar o botão dele." if "nas" in d["missing"] else "")
+            return (f"⚠ *{S} — {miss} não voltou* {dur(now - d['restored_ts'])} após a energia voltar. {line}. "
+                    f"{wol}.{hint} Relatório: {rep}")
         raise ValueError(kind)
 
     def chart_png(self, now, kind=None):
@@ -842,7 +917,7 @@ class Engine:
         rel = lambda ts: (ts - ep["start_ts"]) / 60
         plan = {
             "monitor": rel(off["monitor"]) if off.get("monitor") else (rel(p1) if p1 else c.p1_after_s / 60),
-            "nas": rel(off["nas"]) if off.get("nas") else (rel(p1) + 3.2 if p1 else c.p1_after_s / 60 + 3.2),
+            "nas": rel(off["nas"]) if off.get("nas") else (rel(p1) + 6.2 if p1 else c.p1_after_s / 60 + 6.2),
             "minipc": rel(off["minipc"]) if off.get("minipc") else (rel(p2) + 1 if p2 else c.p2_after_s / 60 + 1),
         }
         rt = (self.reading or {}).get("runtime")
@@ -851,7 +926,7 @@ class Engine:
         elif ep["phase"] >= 3 and rt:
             plan["end"] = t_min + max(0.5, (rt - c.end_runtime_s) / 60)
         else:
-            plan["end"] = 55.0
+            plan["end"] = 40.0      # test 07/12/2026: phase 4 at 39 min (charge 14 %)
         rows = self.store.q("SELECT CAST((ts-?)/60 AS INT) AS m, AVG(load_w) AS w FROM samples "
                             "WHERE episode_id=? AND ts<=? GROUP BY m", (ep["start_ts"], ep["id"], end_t))
         measured = {r["m"]: r["w"] for r in rows}
@@ -872,7 +947,8 @@ class Engine:
             now_label = f"ENERGIA VOLTOU · {now_min:.0f} min"
         try:
             return self.chart.render(now_min, phase, plan=plan, measured=measured, title=title, subtitle=sub,
-                                     now_label=now_label, footer=f"episódio #{ep['id']} · {hhmm(ep['start_ts'], c.tz)}")
+                                     now_label=now_label, triggers=chart_triggers(c),
+                                     footer=f"episódio #{ep['id']} · {hhmm(ep['start_ts'], c.tz)}")
         except Exception as e:
             log(f"chart failed: {e!r}")
             return None
@@ -986,7 +1062,10 @@ def report(store, cfg, eid):
            f"- grid back: {utc(d.get('restored_ts'))} UTC ({rel(d.get('restored_ts'))})",
            f"- dark (Pi off): {utc(d.get('dark_from'))} → {utc(d.get('dark_to'))} UTC"
            + (f" = {dur(d['dark_to'] - d['dark_from'])}" if d.get("dark_to") else ""),
-           f"- mode {cfg.mode} · actions {cfg.actions}", "",
+           f"- battery full again: {utc(d.get('recharged_ts'))} UTC"
+           + (f" = {dur(d['recharged_ts'] - (d.get('restored_ts') or ep['end_ts']))} after the grid returned"
+              if d.get("recharged_ts") else (" — still recharging" if ep.get("end_ts") else "")),
+           f"- mode {cfg.mode} · actions {cfg.actions} · end {cfg.end_action}", "",
            "## Phases", "", "| Phase | UTC | t | Trigger |", "|---|---|---|---|"]
     for p, ts in sorted(d.get("phase_ts", {}).items()):
         out.append(f"| {p} {PHASE_NAME[int(p)]} | {utc(ts)} | {rel(ts)} | {d['trigger'].get(p, '')} |")
@@ -1010,9 +1089,16 @@ def report(store, cfg, eid):
     out += ["", "## Battery — one row per minute", "", "| t (min) | status | charge % | runtime s | load W | input V | battery V |",
             "|---|---|---|---|---|---|---|"]
     for s in store.q("SELECT CAST((ts-?)/60 AS INT) AS m, status, MIN(charge) c, MIN(runtime) r, AVG(load_w) w, "
-                     "MIN(input_v) v, MIN(battery_v) b FROM samples WHERE episode_id=? GROUP BY m ORDER BY m",
-                     (ep["start_ts"], eid)):
+                     "MIN(input_v) v, MIN(battery_v) b FROM samples WHERE episode_id=? AND ts<=? GROUP BY m ORDER BY m",
+                     (ep["start_ts"], eid, ep.get("end_ts") or 1e12)):
         out.append(f"| {s['m']} | {s['status']} | {s['c']} | {s['r']} | {s['w']:.0f} | {s['v']} | {s['b']} |")
+    if ep.get("end_ts"):
+        r0 = d.get("restored_ts") or ep["end_ts"]
+        out += ["", "## Recharge — one row per 15 min after the grid returned", "",
+                "| t after grid | status | charge % | runtime s | load W |", "|---|---|---|---|---|"]
+        for s in store.q("SELECT CAST((ts-?)/900 AS INT) AS k, status, MAX(charge) c, MAX(runtime) r, AVG(load_w) w "
+                         "FROM samples WHERE episode_id=? AND ts>? GROUP BY k ORDER BY k", (r0, eid, ep["end_ts"])):
+            out.append(f"| {dur(s['k'] * 900)} | {s['status']} | {s['c']} | {s['r']} | {s['w']:.0f} |")
     out += ["", "## Reachability changes (LAN probes every 5 s)", "", "| UTC | t | Probe | State |", "|---|---|---|---|"]
     last = {}
     for p in store.q("SELECT ts, name, state FROM probes WHERE episode_id=? ORDER BY ts", (eid,)):
@@ -1102,10 +1188,16 @@ def run(cfg, clock=None, prober_probe=tcp_probe, ups_reader=None, stop=None, ser
     prober = Prober(cfg, store, prober_probe)
     ex = Executor(cfg, store, clock)
     outbox = Outbox(cfg, store)
+    if type(clock) is Clock and store.open_episode() and not clock_synced():
+        t0 = time.monotonic()
+        log("episode open and clock not NTP-synced (no RTC) — waiting before measuring the dark gap")
+        while not clock_synced() and time.monotonic() - t0 < cfg.clock_sync_wait_s:
+            time.sleep(2)
+        log(f"clock {'synced' if clock_synced() else 'STILL NOT synced'} after {time.monotonic() - t0:.0f} s")
     engine = Engine(cfg, store, clock, ex, prober, outbox, chart, boot_ts=host_boot_ts())
     stop = stop or threading.Event()
     log(f"rack-power: mode={cfg.mode} actions={cfg.actions} ups={cfg.ups_dev} http=:{cfg.port} "
-        f"p1={cfg.p1_after_s:g}s p2={cfg.p2_after_s:g}s end<runtime {cfg.end_runtime_s:g}s")
+        f"p1={cfg.p1_after_s:g}s p2={cfg.p2_after_s:g}s end<runtime {cfg.end_runtime_s:g}s end={cfg.end_action}")
     threading.Thread(target=probe_loop, args=(cfg, prober, clock, stop), daemon=True).start()
     threading.Thread(target=outbox_loop, args=(outbox, clock, stop), daemon=True).start()
     if serve:
