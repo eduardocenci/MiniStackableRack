@@ -12,7 +12,9 @@ missing half: a 1920x540 PNG with five blocks, redrawn every minute —
                       still open, each "agendado DD/MM" (a scheduling slip was filed) or "sem
                       agendamento" (sheet tab Financeiro, same spreadsheet as the plan). Under a
                       title FALLING DUE with no payment scheduled: PAGAR / NÃO PAGAR / A CONFERIR
-                      and what it is about, up to 3 lines (the "[pagar: …]" mark in Observações)
+                      and what it is about, up to 3 lines (the "[pagar: …]" mark in Observações).
+                      After them, in blue, AGUARDANDO ENTREGA/NF: approved payments with no due
+                      date yet (07/12/2026) - supplier, amount, expected delivery or "sem data"
   ENTREGAS            deliveries of the last Diário de Obra (Drive Diario/<date>/diario.json)
   VEÍCULOS NA OBRA    the day's unique vehicles (cars, pickups, vans, trucks), one photo every 5 s,
                       under VENCIMENTOS (30/11/2026) - see the section of the same name
@@ -539,7 +541,70 @@ def dia_util(d: dt.date) -> dt.date:
     Holidays are not known here - the scrutiny writes the real deadline in the mark's text."""
     return d + dt.timedelta(days={5: 2, 6: 1}.get(d.weekday(), 0))
 # Financeiro tab, 0-based columns (layout v7 — home-ara finance/sheets_client.py FIELD)
-FC = {"id": 0, "fornecedor": 3, "parcela": 9, "data_nf": 10, "numero": 11, "valor_nf": 14, "pago": 20, "obs": 22}
+FC = {"id": 0, "fornecedor": 3, "descricao": 5, "parcela": 9, "data_nf": 10, "numero": 11, "valor_nf": 14,
+      "pagamento": 19, "pago": 20, "obs": 22}
+
+# An approved payment with NO due date yet (pedido Eduardo 07/12/2026, CON-092 Tupi Guarani: the
+# supplier's Pix code was in T, the scrutiny said "wait for the delivery and the NF-e", and the title
+# showed up nowhere because the loop below skipped every row without a due date). A row with no due
+# date whose Observações carry the mark "[pagar: aguardando — …]" or "[pagar: sim — …]" is listed in
+# `aguardando` - its own kind, "aguardando entrega/NF": never overdue, never "pagar", after the dated
+# titles. A row without the mark stays out (contract parcels "por medição" / "na entrega" would flood
+# the card); home-ara scripts/pendencias.py lists those with a payment code in T for the round to mark.
+# Expected date: "entrega / prevista / chega DD/MM" in the mark (then the note), else the first open
+# delivery of the last Diário for the same contract, else none ("sem data").
+PREVISTO_RE = re.compile(r"(?:entrega|entregue|previst[oa]|chega(?:da)?|despacho)\D{0,14}?(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?",
+                         re.I)
+VALOR_RE = re.compile(r"R\$\s*([\d.]+,\d{2})")
+
+
+def pix_valor(code: str) -> float:
+    """The amount (EMV tag 54) of a Pix "copia e cola" BR Code; 0.0 when there is none."""
+    code, i = (code or "").strip(), 0
+    if not code.startswith("000201"):
+        return 0.0
+    while i + 4 <= len(code):
+        tag, n = code[i:i + 2], code[i + 2:i + 4]
+        if not n.isdigit():
+            return 0.0
+        val = code[i + 4:i + 4 + int(n)]
+        if tag == "54":
+            try:
+                return float(val)
+            except ValueError:
+                return 0.0
+        i += 4 + int(n)
+    return 0.0
+
+
+def previsto_de(textos: list[str], hoje: dt.date) -> dt.date | None:
+    """The first "entrega 16/12"-like date of the texts, in the year that puts it nearest today."""
+    for t in textos:
+        m = PREVISTO_RE.search(t or "")
+        if not m:
+            continue
+        d, mth = int(m.group(1)), int(m.group(2))
+        try:
+            if m.group(3):
+                y = int(m.group(3))
+                return dt.date(y + 2000 if y < 100 else y, mth, d)
+            cands = [dt.date(hoje.year + k, mth, d) for k in (-1, 0, 1)]
+        except ValueError:
+            continue
+        return min(cands, key=lambda c: abs((c - hoje).days))
+    return None
+
+
+def previsto_diario(cid: str, dj: dict | None, hoje: dt.date) -> dt.date | None:
+    """The expected date of the first delivery of contract `cid` the last Diário has still open."""
+    for e in (dj or {}).get("entregas") or []:
+        m = re.search(r"CON-0*(\d+[A-Z]?)", e.get("contrato") or "")
+        if not m or m.group(1).lstrip("0") != cid.lstrip("0") or e.get("status") == "ok":
+            continue
+        mp = re.search(r"(\d{1,2})/(\d{1,2})", e.get("previsto") or "")
+        if mp:
+            return previsto_de([f"entrega {mp.group(1)}/{mp.group(2)}"], hoje)
+    return None
 
 
 def _money(s: str) -> float:
@@ -592,6 +657,8 @@ def src_venc() -> dict:
     hi_aberto = hoje + dt.timedelta(days=VENC_DIAS_ABERTO) if VENC_DIAS_ABERTO else dt.date.max
     cid, forn, tit, antigos_n, antigos_total = "", "", [], 0, 0.0
     antigos: list[dict] = []
+    espera: list[dict] = []
+    dj = (CACHE.get("diario") or {}).get("data")
     guias_n, guias_total = 0, 0.0
     agend_n, agend_total = 0, 0.0
     for r in rows[2:]:
@@ -625,6 +692,25 @@ def src_venc() -> dict:
             if mk and not mo.group(3) and venc < dt.date(int(mk.group(3)), int(mk.group(2)), int(mk.group(1))):
                 venc = venc.replace(year=year + 1)
         if venc is None:
+            pagar, desc, nota = pagar_marca(obs)
+            if pagar in ("sim", "aguardando"):           # an approved payment still without a due date
+                v = valor or pix_valor(r[FC["pagamento"]])
+                if not v:
+                    mv = VALOR_RE.search(desc) or VALOR_RE.search(nota)
+                    v = _money(mv.group(1)) if mv else 0.0
+                prev = previsto_de([desc, nota], hoje)
+                fonte = "observação" if prev else ""
+                if not prev:
+                    prev = previsto_diario(cid, dj, hoje)
+                    fonte = "diário" if prev else ""
+                num = r[FC["numero"]].strip().lstrip("0")
+                espera.append({"quem": _vendor(forn), "contrato": cid,
+                               "o_que": ("NF " + num if num else "parcela " + parcela if parcela else "pedido"),
+                               "descricao": " ".join(r[FC["descricao"]].split())[:160], "valor": round(v, 2),
+                               "previsto": prev.isoformat() if prev else None, "previsto_fonte": fonte,
+                               "pagar": pagar, "desc": desc, "obs": nota,
+                               "pix": r[FC["pagamento"]].strip().startswith("000201"),
+                               "codigo": bool(r[FC["pagamento"]].strip())})
             continue
         if not valor:
             mv = re.search(r"R\$\s*([\d.]+,\d{2})", obs)
@@ -654,7 +740,10 @@ def src_venc() -> dict:
                     "valor": round(valor, 2), "agendado": ag, "pagar": pagar, "desc": desc, "obs": nota})
     tit.sort(key=lambda t: (t["venc"], -t["valor"]))
     antigos.sort(key=lambda a: a["venc"], reverse=True)          # the most recent of the old ones first
+    espera.sort(key=lambda t: (t["previsto"] or "9999", -t["valor"]))   # dated first, soonest first
     return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2), "antigos": antigos,
+            "aguardando": espera, "aguardando_n": len(espera),
+            "aguardando_total": round(sum(t["valor"] for t in espera), 2),
             "guias_fora_n": guias_n, "guias_fora_total": round(guias_total, 2),
             "agendados_fora_n": agend_n, "agendados_fora_total": round(agend_total, 2)}
 
@@ -1434,9 +1523,15 @@ def render() -> Image.Image:
 
         # Before an open title falling due is left out, its guidance gives up lines - one at a
         # time, the tallest (then the later) first - down to one line each.
+        # Approved payments still without a due date (07/12/2026) keep the room of their section
+        # header and ONE item at the foot of the card, whatever the dated titles need: a dated title
+        # that does not fit goes into its section's "+ N" line, the waiting one stays visible.
+        esp = d.get("aguardando") or []
+        res = LSEC + LN + LS + 4 if esp else 0
+        ye_d = ye - res
         abertos = [t for t in avencer if not t["agendado"]]
         so_abertos = [{i for i, t in enumerate(avencer) if not t["agendado"]}, set()]
-        while abertos and altura(so_abertos) > ye - y:
+        while abertos and altura(so_abertos) > ye_d - y:
             alto = max(abertos, key=lambda t: (orient(t, False, False), t["venc"]))
             if maxl.get(id(alto), 3) == 1:
                 break
@@ -1451,12 +1546,12 @@ def render() -> Image.Image:
                 + [(1, i) for i, t in enumerate(vencidos) if t["agendado"]])
         for si, i in fila:
             pick[si].add(i)
-            if altura(pick) > ye - y:
+            if altura(pick) > ye_d - y:
                 pick[si].discard(i)
         for (titulo, lista, late), k in zip(secs, pick):
             if not lista and late:
                 continue
-            if y + LSEC + LPLUS > ye:
+            if y + LSEC + LPLUS > ye_d:
                 break
             dr.text((xa, y), titulo, font=f_s, fill=RED if late else DIM)
             sem = sum(1 for t in lista if not t["agendado"])
@@ -1479,6 +1574,44 @@ def render() -> Image.Image:
                 dr.text((xa, y), fit(dr, f"+ {len(resto)}{nota} · R$ {brl(sum(x['valor'] for x in resto))}",
                                      fbs, int(xb - xa)), font=fbs, fill=(RED if late else AMBER) if sa else DIM)
                 y += LPLUS
+            y += 4
+        # AGUARDANDO ENTREGA/NF (pedido Eduardo 07/12/2026): approved payments with no due date yet -
+        # supplier, amount, expected date ("sem data" when unknown) and what it is about. Blue, never
+        # "pagar" nor overdue; as many as fit, the rest in one "+ N" line.
+        if esp and y + LSEC + LN + LS <= ye:
+            tot = f"{len(esp)} · R$ {brl(sum(t['valor'] for t in esp))}" if len(esp) > 1 else ""
+            dr.text((xa, y), "AGUARDANDO ENTREGA/NF", font=f_s, fill=BLUE)
+            if tot:
+                dr.text((xb - dr.textlength(tot, font=f_s), y), tot, font=f_s, fill=BLUE)
+            y += LSEC
+            for i, t in enumerate(esp):
+                falta = len(esp) - i
+                if y + LN + LS + (LPLUS if falta > 1 else 0) > ye and i:
+                    resto = esp[i:]
+                    dr.text((xa, y), fit(dr, f"+ {len(resto)} aguardando · R$ {brl(sum(x['valor'] for x in resto))}",
+                                         fbs, int(xb - xa)), font=fbs, fill=BLUE)
+                    y += LPLUS
+                    break
+                y0 = y
+                v = "R$ " + brl(t["valor"]) if t["valor"] else "valor a definir"
+                vw = dr.textlength(v, font=fb)
+                dr.text((xb - vw, y), v, font=fb, fill=FG)
+                dr.text((xa, y), fit(dr, t["quem"], fb, int(xb - xa - vw - 14)), font=fb, fill=FG)
+                y += LN
+                pv = dt.date.fromisoformat(t["previsto"]) if t.get("previsto") else None
+                st = "aguardando entrega" if pv and pv >= hoje else "aguardando NF"
+                sw = dr.textlength(st, font=fbs)
+                dr.ellipse((xb - sw - 20, y + 5, xb - sw - 10, y + 15) if cv else (xb - sw - 22, y + 6, xb - sw - 10, y + 18),
+                           fill=BLUE)
+                dr.text((xb - sw, y), st, font=fbs, fill=BLUE)
+                quando = f"entrega {WD_PT[pv.weekday()]} {pv:%d/%m}" if pv else "sem data"
+                sobre = t.get("desc") or t.get("descricao") or t["o_que"]
+                dr.text((xa, y), fit(dr, f"{quando} · {sobre}", fbs, int(xb - xa - sw - 34)), font=fbs, fill=DIM)
+                y += LS
+                zonas.append({"x": int(xa), "y": int(y0), "w": int(xb - xa), "h": int(y - y0),
+                              "titulo": f"{t['quem']} · R$ {brl(t['valor'])} · {quando} · aguardando entrega/NF",
+                              "pagar": f"AGUARDANDO — {t['desc']}" if t.get("desc") else "",
+                              "texto": t.get("obs", "")})
             y += 4
         # The room the tall panel leaves (28/11/2026): the open titles OLDER than the window, one
         # line each, most recent first - until then only the count and the sum at the bottom.
