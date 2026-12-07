@@ -30,7 +30,7 @@ and from the UPS load during today's off/on tests.
 | 1 | Verizon 5G Home (internet) | 6.5 W | — | — | — |
 | 3 | **Rack**: minipc `mia-proxmox` + network (UCG Max gateway, switches) + GL KVM | 48–52 W, of which **minipc ≈ 12 W** (UPS load 20 % → 18 % when it went off) and network + KVM ≈ 38 W | minipc ~1 W (WoL standby) | minipc: SSH `systemctl poweroff`, **59 s** to dark | minipc: WoL from the Pi, ping **+37 s**, everything **+2 min** |
 | 4 | **NAS** `mia-nas-ds918plus` | 39–48 W (51 W boot peak) | **0.7 W** | stop VMM guest, then `synopoweroff`: **~3 min 10 s** | WoL from the Pi, ping **+2 min 27 s**, everything **+7 min 36 s** |
-| 5 | Anker USB supply: **Raspberry Pi + monitor** | 21.5 W (Pi ≈ 6–7 W, monitor ≈ 15 W — estimate) | — | Pi: `shutdown` | Pi boots whenever power is applied |
+| 5 | Anker USB supply: **Raspberry Pi 4 + monitor** | 21.9 W = **Pi ≈ 4.5 W + monitor ≈ 17 W** (measured: monitor signal off → 4.2–4.7 W) | — | monitor: `xrandr --output HDMI-1 --off` from the Pi (back with `--auto`); Pi: `shutdown` | Pi boots whenever power is applied |
 | 2, 6 | Milwaukee charger, empty | 0 W | | | |
 
 The gateway, switches and KVM share outlet 3 with the minipc, and the strip is
@@ -70,9 +70,9 @@ evidence on the Pi.
 | Phase | Trigger (first that happens) | Action | Load after | Message (Casa Miami) |
 |---|---|---|---|---|
 | 0 · espera | on battery ≥ 10 s | nothing — blips (bnu: nine of 2–8 s) never act | ~125 W | 🔴 *Falta de energia* (exists) |
-| **1 · NAS** | **3 min** on battery · or runtime < 15 min / charge < 50 % held 60 s after the first 2 min | Pi blanks its monitor; stop VMM guest `VMwindows`, then `synopoweroff` the NAS (~3 min) | ~65 W | 🟡 *Fase 1: NAS desligado às hh:mm (levou x min). Carga 125 → 65 W.* |
-| **2 · minipc** | **10 min** · or runtime < 10 min / charge < 35 % held 60 s | `systemctl poweroff` on mia-proxmox (HA, senior, runner; ~1 min) | **~53 W** (network 38 + 5G 6.5 + Pi 7 + standby 2) | 🟡 *Fase 2: minipc desligado às hh:mm — Home Assistant e senior fora.* |
-| 3 · só o Pi | — | Pi + network keep running: Pi keeps sampling, keeps WhatsApp alive | ~53 W | — |
+| **1 · NAS** | **3 min** on battery · or runtime < 15 min / charge < 50 % held 60 s after the first 2 min | Pi turns its monitor off (−17 W); stop VMM guest `VMwindows`, then `synopoweroff` the NAS (~3 min) | ~63 W | 🟡 *Fase 1: NAS desligado às hh:mm (levou x min). Carga 125 → 65 W.* |
+| **2 · minipc** | **10 min** · or runtime < 10 min / charge < 35 % held 60 s | `systemctl poweroff` on mia-proxmox (HA, senior, runner; ~1 min) | **~51 W** (network 38 + 5G 6.5 + Pi 4.5 + standby 2) | 🟡 *Fase 2: minipc desligado às hh:mm — Home Assistant e senior fora.* |
+| 3 · só o Pi | — | Pi + network keep running: Pi keeps sampling, keeps WhatsApp alive | ~51 W | — |
 | **4 · fim** | runtime < 4 min · or LB / charge < 15 % held 30 s (never in the first 2 min) | ⚫ last message; Pi `upsmon` raises FSD → Pi halts → NUT sends **`shutdown.return`**: output off after `ups.delay.shutdown` 20 s, back `ups.delay.start` 30 s after the grid returns | 0 W | ⚫ *Bateria no fim: o Raspberry Pi desliga agora e o nobreak corta a saída. Internet e rack fora até a energia voltar — tudo religa sozinho.* |
 
 If the grid returns during phases 0–3, pending phases are cancelled.
@@ -82,14 +82,14 @@ If the grid returns during phases 0–3, pending phases are cancelled.
 | Window | Load | Used | Cumulative |
 |---|---|---|---|
 | 0–3 min | 125 W | 6.3 Wh | 11 % |
-| 3–6 min (NAS stopping, monitor off) | 110 W | 5.5 Wh | 21 % |
-| 6–10 min | 65 W | 4.3 Wh | 28 % |
-| 10–11 min (minipc stopping) | 65 W | 1.1 Wh | 30 % |
-| 11 min → end | 53 W | 40 Wh | → 100 % |
+| 3–6 min (NAS stopping, monitor off) | 108 W | 5.4 Wh | 21 % |
+| 6–10 min | 63 W | 4.2 Wh | 28 % |
+| 10–11 min (minipc stopping) | 63 W | 1.1 Wh | 30 % |
+| 11 min → end | 51 W | 40 Wh | → 100 % |
 
 So everything but the Pi (and the network it needs) is off with **~70 % of the
 battery left** — well above the "last 20 % for the Pi" goal — and the Pi phase
-lasts **~45 min** (linear estimate; lead-acid gives more at low load, an aged
+lasts **~47 min** (linear estimate; lead-acid gives more at low load, an aged
 battery less). Expected total on battery ≈ **55 min**, against ~25 min today.
 The test measures the real numbers.
 
@@ -123,7 +123,7 @@ flowchart TD
 | NAS access | env file on the Pi (chmod 600, not in git) | DSM user + sudo password for `synowebapi … Guest.Action shutdown` and `synopoweroff` |
 | `ups-monitor` fix | its rule | ignore % and LB in the first 2 min of an episode (the 26/11 false 🟠) |
 | NAS DSM UPS client | DSM | keep as backstop; set from the test result (Safe Mode at onset or not) |
-| Monitor | Pi | blank the HDMI output in phase 1 (verify the watts saved) |
+| Monitor | Pi | phase 1: `DISPLAY=:0 XAUTHORITY=/home/eduardocenci/.Xauthority xrandr --output HDMI-1 --off` (verified 2026-12-07: 21.9 → 4.5 W); back with `--auto` on power return. X has no DPMS extension; the container needs the X socket or runs it through the host |
 | Registration | globalnet | `architecture.yaml` (`kind: docker` under mia-raspberrypi), runbook `rack-power`, `make fleet` clean |
 
 WhatsApp wording above is a draft: what goes to Casa Miami is Eduardo's call.
