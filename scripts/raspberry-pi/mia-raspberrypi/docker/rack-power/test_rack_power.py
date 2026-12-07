@@ -218,6 +218,19 @@ class TestRule(Base):
         self.assertIn("## Recharge", rp.report(self.store, self.cfg, eid))
         self.assertTrue(self.store.q("SELECT 1 FROM samples WHERE episode_id=? AND ts>?", (eid, ep["end_ts"])))
 
+    def test_recharge_after_empty_battery(self):
+        # episode #1 of 07/12/2026 ended at 0 % — must still be tracked (0.0 is falsy)
+        self.run_to(130, R(charge=0, runtime=0))
+        chg = lambda t: dict(R(ob=False, charge=28), status="OL CHRG")
+        while self.e.ep:
+            self.pr.state = {n: ("open", 0) for n in ("minipc", "pve", "ha", "docker", "nas", "nas_ssh")}
+            self.run_to(self.clock.now() - self.t0 + 5, chg)
+        eid = self.store.last_episode()["id"]
+        self.assertEqual(self.store.episode(eid)["data"]["min_charge"], 0)
+        self.run_to(self.clock.now() - self.t0 + 130, chg, step=30)
+        self.assertTrue(self.store.q("SELECT 1 FROM samples WHERE episode_id=? AND ts>?",
+                                     (eid, self.store.episode(eid)["end_ts"])))
+
     def test_chart_triggers_follow_config(self):
         tr = rp.chart_triggers(self.cfg)
         self.assertEqual(tr[0][0], 1.0)

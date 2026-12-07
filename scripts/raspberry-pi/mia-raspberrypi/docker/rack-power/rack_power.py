@@ -535,10 +535,10 @@ class Engine:
     def _recharging(self):
         """The last closed episode whose battery is not full again yet, or None."""
         last = self.store.last_episode()
-        if (last and last["end_ts"] and "recharged_ts" not in last["data"]
-                and (last["data"].get("min_charge") or 100) < self.cfg.recharge_full):
-            return last
-        return None
+        if not last or not last["end_ts"] or "recharged_ts" in last["data"]:
+            return None
+        mc = last["data"].get("min_charge")     # 0.0 = battery emptied (07/12/2026): not falsy here
+        return last if mc is not None and mc < self.cfg.recharge_full else None
 
     def _grid_sample(self, r, now):
         if now - self.last_grid_sample < self.cfg.sample_grid_s:
