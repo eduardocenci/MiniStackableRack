@@ -1586,7 +1586,7 @@ root `.env`; the WAHA and Postgres values were generated on the LXC, so on
 drift the LXC wins — `scripts/proxmox/docker/mia-docker/senior/README.md`),
 `mia-raspberrypi:~/rack-power/rack-power.env` (WAHA creds, `MIA_NAS_SSH_PW` as
 `NAS_PASSWORD`, the NUT `rackpower` password) and `~/nut-upsd/nut-upsd.env` (same NUT
-password — generated on the Pi 2026-12-06, not yet in the root `.env` as
+password — generated on the Pi 2026-12-06; root `.env` key
 `MIA_UPS_NUT_RACKPOWER_PW`),
 `bnu-raspberrypi:~/canteiro-jobs/env/canteiro-{watchdog,presenca,sunset-compare}.env`
 (WAHA creds + group JIDs for the canteiro job containers — moved from

@@ -20,8 +20,8 @@ it may send `shutdown.return` and `shutdown.stop` and nothing else (checked: any
 command → `ERR ACCESS-DENIED`). Nobody can change a setting or silence the beeper.
 `ups.conf` sets `offdelay 60` / `ondelay 120` (were 20 / 30): after `shutdown.return`
 the output goes off in 60 s — the Pi is already halted — and comes back when the grid
-returns. Root `.env` key for that password: `MIA_UPS_NUT_RACKPOWER_PW` (to be added —
-the value lives only in the two Pi files).
+returns. Root `.env` key for that password: `MIA_UPS_NUT_RACKPOWER_PW` (live
+copies: `~/nut-upsd/nut-upsd.env` and `~/rack-power/rack-power.env` on the Pi).
 
 The UPS must stay named `ups` in `ups.conf`: a Synology asks for exactly `ups@<server>`.
 
