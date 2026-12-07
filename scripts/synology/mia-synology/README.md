@@ -87,23 +87,33 @@ Unlike the minipc, **the NAS is already a UPS client**: DSM → Hardware & Power
 `192.168.2.10` = the `nut-upsd` container on mia-raspberrypi
 (`../../raspberry-pi/mia-raspberrypi/docker/nut-upsd/`), listed by
 `upsc -c ups` as client `192.168.2.15`. Settings read 2026-12-07 through
-`SYNO.Core.ExternalDevice.UPS`: *time before Safe Mode* = **until low battery**
-(`delay_time -1`), *shut down the UPS* = **off** (`shutdown_device false`).
+`SYNO.Core.ExternalDevice.UPS`: *time before Safe Mode* was **until low battery**
+(`delay_time -1`); *shut down the UPS* = **off** (`shutdown_device false`).
 
-So on a cut it keeps running on battery until the nobreak signals **LB**
-(`battery.charge.low 10` % or `battery.runtime.low 600` s, live values), then
-DSM enters Safe Mode (stops services, unmounts the volume); when the battery
-runs out and power later returns, *Restart automatically* boots it. **Not
-tested with a real outage**, and not coordinated with the minipc
-(`../../proxmox/mia-proxmox/README.md` → *Power outage*). If the power comes
+**Since 2026-12-07 (decisão Eduardo): Safe Mode at 1 min** — `delay_time 1`, stored as
+`ups_wait_time="1"` in `/usr/syno/etc/ups/synoups.conf` (DSM: Control Panel ›
+Hardware & Power › UPS › *Time before the system enters Safe Mode*). DSM's `upsmon`
+polls `nut-upsd` every 5 s; `upssched` runs `synoups onbatt` on the outage and
+`synoups lowbatt` at once if the nobreak raises LB. Set it by hand with (as root):
+`/usr/syno/bin/synowebapi --exec api=SYNO.Core.ExternalDevice.UPS version=1 method=set
+enable=true mode='"SLAVE"' net_server_ip='"192.168.2.10"' shutdown_device=false
+ACL_enable=false delay_time=1` (every field is required; strings JSON-quoted).
+
+So on a cut DSM enters Safe Mode 1 min in (stops services, unmounts the volume);
+when the battery runs out and power later returns, *Restart automatically* should
+boot it. **Not tested with a real outage yet**; nor what it does when the grid
+returns while it is still in Safe Mode, nor its draw in Safe Mode (outlet 4 in HA). If the power comes
 back before the battery is empty, the NAS may stay in Safe Mode — then
 `python3 ~/wol.py nas` will not help (it is not off); check it in DSM.
 **Outage test 2026-12-07:** after a clean shutdown followed by a power loss the NAS
 does **not** come back: outlet 4 reads 0.0 W (no WoL standby), Wake-on-LAN and an
 outlet off/on cycle do nothing, and *Restart automatically* does not apply after a
 clean shutdown. Press the power button (`../../ups/mia-ups/tests/2026-12-07-full-outage.md`).
-Since 2026-12-06 **`rack-power`** on the Pi shuts the NAS down at **1 min** on
-battery since v1.1 (was 3 min) (phase 1: VMM guests off, then `synopoweroff`, through the forced command
-`~globalnet/bin/rack-power-nas.sh` ← `rack-power/` in this folder) and wakes it with
-Wake-on-LAN when the grid returns; the DSM UPS client stays as the backstop.
+**`rack-power`** on the Pi runs phase 1 at **1 min** on battery (since v1.1; was 3 min):
+it stops the VMM guests and, with `NAS_MODE=safemode` (default since 2026-12-07),
+only confirms that DSM put the NAS in Safe Mode (forced-command word `volume` = 0, or
+the login fails: `~globalnet` with the key and the script is on the unmounted
+`/volume1`). If `/volume1` is still mounted 4 min after phase 1, it falls back to
+`synopoweroff`. Everything goes through `~globalnet/bin/rack-power-nas.sh` ←
+`rack-power/` in this folder; Wake-on-LAN is still sent when the grid returns.
 Strategy v1: [`../../ups/mia-ups/`](../../ups/mia-ups/README.md).

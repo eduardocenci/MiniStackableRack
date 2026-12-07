@@ -603,7 +603,8 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     stopping the VMM guest VMwindows (~3 min 10 s in all), on with
     `python3 ~/wol.py nas` on the Pi (ping +2 min 27 s, DSM +2 min 48 s,
     VMwindows back by itself +7 min 36 s). Unlike the minipc, the NAS IS a
-    NUT client of the Pi's `nut-upsd` (DSM UPS, Safe Mode at low battery).
+    NUT client of the Pi's `nut-upsd` (DSM UPS: Safe Mode **1 min** into an outage since
+    2026-12-07, was at low battery — `ups_wait_time` in `/usr/syno/etc/ups/synoups.conf`).
     **WoL does NOT work once the NAS has lost power while off** (outage test
     2026-12-07: outlet 4 at 0.0 W instead of 0.7 W, three magic packets and an
     outlet off/on cycle did nothing): after a long outage it needs its power

@@ -6,7 +6,13 @@ outage (estratégia v1 de falta de energia da mia, pedido Eduardo 06/12/2026).
 Strategy (scripts/ups/mia-ups/README.md):
 
   phase 0  on battery ≥ 10 s            🔴 falta de energia (with the plan chart)
-  phase 1  1 min on battery             Pi monitor off · VMM guests off · NAS synopoweroff
+  phase 1  1 min on battery             Pi monitor off · VMM guests off · NAS into Safe Mode
+           (NAS_MODE=safemode, default since 07/12/2026: the NAS's own DSM UPS client
+           enters Safe Mode 1 min on battery — ups_wait_time 1 — and DSM restarts it
+           after the power loss; rack-power only stops the VM and confirms it, and
+           falls back to synopoweroff if /volume1 is still mounted after 4 min.
+           NAS_MODE=poweroff = v1: synopoweroff, which leaves the NAS unable to wake
+           by WoL once it lost power — test 07/12/2026)
            (or runtime < 15 min / charge < 50 % held 60 s, after the first 2 min)
   phase 2  10 min                       minipc `systemctl poweroff` (HA, senior)
            (or runtime < 10 min / charge < 35 % held 60 s, after the first 2 min)
@@ -135,6 +141,10 @@ class Config:
         self.minipc_off_timeout_s = f("MINIPC_OFF_TIMEOUT_S", "180")
         self.end_wait_s = f("END_WAIT_S", "120")
         self.end_action = g("END_ACTION", "drain")        # drain · return (v1, see the docstring)
+        self.nas_mode = g("NAS_MODE", "safemode")          # safemode · poweroff (v1)
+        self.nas_safe_timeout_s = f("NAS_SAFE_TIMEOUT_S", "240")
+        self.nas_mode = g("NAS_MODE", "safemode")          # safemode · poweroff (v1)
+        self.nas_safe_timeout_s = f("NAS_SAFE_TIMEOUT_S", "240")
         self.clock_sync_wait_s = f("CLOCK_SYNC_WAIT_S", "300")
         self.recharge_full = f("RECHARGE_FULL", "100")
 
@@ -312,6 +322,8 @@ class Executor:
 
     TYPICAL = {  # dry-run durations (s), measured 2026-12-07
         ("nas", "vm-stop"): 80, ("nas", "poweroff"): 110, ("minipc", "poweroff"): 59,
+        ("nas", "safemode"): 30,
+        ("nas", "safemode"): 30,
     }
 
     def __init__(self, cfg, store, clock):
@@ -683,6 +695,34 @@ class Engine:
             self.clock.sleep(1)
         return None
 
+    def _wait_nas_safe(self, eid, pw, t_start):
+        """→ ts the NAS was seen in DSM Safe Mode, or None after NAS_SAFE_TIMEOUT_S.
+        Safe Mode = /volume1 unmounted. The rack-power key (~globalnet/.ssh) and the
+        forced command live on /volume1, so once it is gone the login itself fails
+        (ssh rc 255): that counts as Safe Mode too, as does the NAS not answering at all."""
+        while self.clock.now() - t_start < self.cfg.nas_safe_timeout_s:
+            if self._cancelled(eid):
+                return None
+            rc, out = self.ex.ssh(eid, "nas", "volume", stdin=pw, timeout=20)
+            if (rc == 0 and out.strip() == "0") or rc == 255 or self.pr.get("nas") == "down":
+                return self.clock.now()
+            self.clock.sleep(10)
+        return None
+
+    def _wait_nas_safe(self, eid, pw, t_start):
+        """→ ts the NAS was seen in DSM Safe Mode, or None after NAS_SAFE_TIMEOUT_S.
+        Safe Mode = /volume1 unmounted. The rack-power key (~globalnet/.ssh) and the
+        forced command live on /volume1, so once it is gone the login itself fails
+        (ssh rc 255): that counts as Safe Mode too, as does the NAS not answering at all."""
+        while self.clock.now() - t_start < self.cfg.nas_safe_timeout_s:
+            if self._cancelled(eid):
+                return None
+            rc, out = self.ex.ssh(eid, "nas", "volume", stdin=pw, timeout=20)
+            if (rc == 0 and out.strip() == "0") or rc == 255 or self.pr.get("nas") == "down":
+                return self.clock.now()
+            self.clock.sleep(10)
+        return None
+
     def _monitor_off(self, eid):
         rc, _ = self.ex.ssh(eid, "pi", "monitor-off", timeout=20)
         self._mark_off(eid, "monitor", self.clock.now() if rc == 0 else None,
@@ -693,13 +733,17 @@ class Engine:
             self._mark_off(eid, "nas", self.clock.now(), "já estava desligado")
             return
         pw = self.cfg.nas_password + "\n"
+        safe = self.cfg.nas_mode == "safemode"
         if not self.ex.live:
             self.ex.ssh(eid, "nas", "vm-stop", stdin=pw)
             self.clock.sleep(self.ex.TYPICAL[("nas", "vm-stop")])
-            self.ex.ssh(eid, "nas", "poweroff", stdin=pw)
-            self.clock.sleep(self.ex.TYPICAL[("nas", "poweroff")])
-            self._mark_off(eid, "nas", self.clock.now(), f"[{self.cfg.actions}] tempo típico")
+            last = "volume" if safe else "poweroff"
+            self.ex.ssh(eid, "nas", last, stdin=pw)
+            self.clock.sleep(self.ex.TYPICAL[("nas", "safemode" if safe else "poweroff")])
+            self._mark_off(eid, "nas", self.clock.now(),
+                           "modo seguro" if safe else f"[{self.cfg.actions}] tempo típico")
             return
+        t_start = self.clock.now()
         self.ex.ssh(eid, "nas", "vm-stop", stdin=pw, timeout=60)
         t0 = self.clock.now()
         while self.clock.now() - t0 < self.cfg.nas_vm_timeout_s:
@@ -708,9 +752,21 @@ class Engine:
             rc, out = self.ex.ssh(eid, "nas", "vm-running", stdin=pw, timeout=30)
             if rc == 0 and out.strip() == "0":
                 break
+            if safe and rc == 255:      # Safe Mode already unmounted /volume1 (our key lives there)
+                break
             self.clock.sleep(10)
         if self._cancelled(eid):
             return
+        if safe:
+            ts = self._wait_nas_safe(eid, pw, t_start)
+            if ts:
+                self._mark_off(eid, "nas", ts, "modo seguro")
+                return
+            if self._cancelled(eid):
+                return
+            self.store.event(self.clock.now(), eid, "fallback",
+                             f"NAS still has /volume1 mounted {dur(self.clock.now() - t_start)} after phase 1 "
+                             f"— DSM Safe Mode did not happen; synopoweroff instead")
         rc, out = self.ex.ssh(eid, "nas", "poweroff", stdin=pw, timeout=60)
         if rc != 0:
             self._mark_off(eid, "nas", None, f"synopoweroff rc={rc} {out.strip()[-120:]}")
@@ -850,13 +906,17 @@ class Engine:
             if off.get(dev):
                 started = d["phase_ts"].get("1" if dev in ("nas", "monitor") else "2")
                 took = f" (levou {dur(off[dev] - started)})" if started and dev != "monitor" else ""
-                return f"{label} desligado às {hhmm(off[dev], tz)}{took}"
+                state = "em modo seguro" if notes.get(dev) == "modo seguro" else "desligado"
+                return f"{label} {state} às {hhmm(off[dev], tz)}{took}"
             return f"⚠ {label} NÃO confirmou o desligamento — {notes.get(dev, 'sem resposta')}"
 
         if kind == "fall":
             return (f"🔴 *{S} — Falta de energia* às {hhmm(ep['start_ts'], tz)}. O rack está no nobreak: "
                     f"{self._now_status(now)}.\n"
-                    f"Plano: aos {dur(c.p1_after_s)} desligo o NAS e o monitor do Pi; aos {dur(c.p2_after_s)} o minipc "
+                    + (f"Plano: com {dur(c.p1_after_s)} o NAS entra em modo seguro e apago o monitor do Pi; "
+                       if c.nas_mode == "safemode" else
+                       f"Plano: aos {dur(c.p1_after_s)} desligo o NAS e o monitor do Pi; ")
+                    + f"aos {dur(c.p2_after_s)} o minipc "
                     f"(Home Assistant, senior). O Raspberry Pi, a rede e a internet ficam até o fim e avisam aqui.")
         if kind == "phase1":
             return (f"🟡 *{S} — Fase 1 concluída* — gatilho: {trig.get('1')} ({hhmm(d['phase_ts']['1'], tz)}).\n"
@@ -898,8 +958,9 @@ class Engine:
             wol = "; ".join(f"Wake-on-LAN {label}: {sum(k in w for k in (dev, dev + '2'))}×"
                             for dev, label in (("minipc", "minipc"), ("nas", "NAS")) if dev in d["missing"]
                             or (dev == "minipc" and "ha" in d["missing"]))
-            hint = (" O NAS não acorda por Wake-on-LAN depois de ficar sem energia desligado: "
-                    "precisa apertar o botão dele." if "nas" in d["missing"] else "")
+            hint = ((" O NAS devia ter voltado sozinho do modo seguro: aperte o botão dele." if c.nas_mode == "safemode"
+                     else " O NAS não acorda por Wake-on-LAN depois de ficar sem energia desligado: "
+                          "precisa apertar o botão dele.") if "nas" in d["missing"] else "")
             return (f"⚠ *{S} — {miss} não voltou* {dur(now - d['restored_ts'])} após a energia voltar. {line}. "
                     f"{wol}.{hint} Relatório: {rep}")
         raise ValueError(kind)
@@ -915,9 +976,10 @@ class Engine:
         p2 = d["phase_ts"].get("2")
         off = d["off"]
         rel = lambda ts: (ts - ep["start_ts"]) / 60
+        nas_dt = 1.5 if c.nas_mode == "safemode" else 6.2   # Safe Mode: to be measured; synopoweroff 6.2 (07/12)
         plan = {
             "monitor": rel(off["monitor"]) if off.get("monitor") else (rel(p1) if p1 else c.p1_after_s / 60),
-            "nas": rel(off["nas"]) if off.get("nas") else (rel(p1) + 6.2 if p1 else c.p1_after_s / 60 + 6.2),
+            "nas": rel(off["nas"]) if off.get("nas") else (rel(p1) + nas_dt if p1 else c.p1_after_s / 60 + nas_dt),
             "minipc": rel(off["minipc"]) if off.get("minipc") else (rel(p2) + 1 if p2 else c.p2_after_s / 60 + 1),
         }
         rt = (self.reading or {}).get("runtime")
@@ -1197,7 +1259,8 @@ def run(cfg, clock=None, prober_probe=tcp_probe, ups_reader=None, stop=None, ser
     engine = Engine(cfg, store, clock, ex, prober, outbox, chart, boot_ts=host_boot_ts())
     stop = stop or threading.Event()
     log(f"rack-power: mode={cfg.mode} actions={cfg.actions} ups={cfg.ups_dev} http=:{cfg.port} "
-        f"p1={cfg.p1_after_s:g}s p2={cfg.p2_after_s:g}s end<runtime {cfg.end_runtime_s:g}s end={cfg.end_action}")
+        f"p1={cfg.p1_after_s:g}s p2={cfg.p2_after_s:g}s end<runtime {cfg.end_runtime_s:g}s end={cfg.end_action} "
+        f"nas={cfg.nas_mode}")
     threading.Thread(target=probe_loop, args=(cfg, prober, clock, stop), daemon=True).start()
     threading.Thread(target=outbox_loop, args=(outbox, clock, stop), daemon=True).start()
     if serve:

@@ -102,7 +102,7 @@ class TestRule(Base):
         acts = self.actions()
         self.assertIn("pi monitor-off", acts)
         self.assertIn("nas vm-stop", acts)
-        self.assertIn("nas poweroff", acts)
+        self.assertIn("nas volume", acts)      # NAS_MODE=safemode: no synopoweroff
         self.assertIn("phase1", self.kinds())
 
     def test_guard_after_holdoff_needs_hold(self):
@@ -146,7 +146,7 @@ class TestRule(Base):
         self.run_to(200, rt)
         self.assertEqual(self.e.ep["phase"], 4)
         acts = self.actions()
-        self.assertIn("nas poweroff", acts)
+        self.assertIn("nas volume", acts)      # NAS_MODE=safemode: no synopoweroff
         self.assertIn("minipc poweroff", acts)
         self.assertEqual(self.kinds()[-1], "end")
 
@@ -178,7 +178,7 @@ class TestRule(Base):
         self.assertEqual(self.actions().count("wol minipc"), 2)
         txt = self.store.q("SELECT text FROM outbox WHERE kind='missing'")[0]["text"]
         self.assertIn("Wake-on-LAN minipc: 2×", txt)
-        self.assertIn("apertar o botão", txt)
+        self.assertIn("botão", txt)
 
     def test_dark_episode_is_resumed_on_boot(self):
         self.run_to(960, lambda t: R(runtime=200 if t >= 900 else 1500))
@@ -230,6 +230,45 @@ class TestRule(Base):
         self.run_to(self.clock.now() - self.t0 + 130, chg, step=30)
         self.assertTrue(self.store.q("SELECT 1 FROM samples WHERE episode_id=? AND ts>?",
                                      (eid, self.store.episode(eid)["end_ts"])))
+
+    def _live_nas(self, volume):
+        """ACTIONS=on with ssh stubbed: `volume(n)` answers the n-th `nas volume` call."""
+        self.cfg.actions = "on"
+        calls = []
+
+        def ssh(eid, target, arg, stdin=None, timeout=60):
+            calls.append(f"{target} {arg}")
+            if arg == "vm-running":
+                return 0, "0"
+            if arg == "volume":
+                return volume(calls.count("nas volume"))
+            return 0, "ok"
+        self.ex.ssh = ssh
+        return calls
+
+    def test_nas_safemode_is_confirmed_not_powered_off(self):
+        calls = self._live_nas(lambda n: (0, "1") if n < 3 else (255, "Permission denied (publickey)"))
+        self.run_to(90, R())
+        self.assertIn("nas vm-stop", calls)
+        self.assertIn("nas volume", calls)
+        self.assertNotIn("nas poweroff", calls)
+        self.assertEqual(self.e.ep["data"]["notes"]["nas"], "modo seguro")
+        txt = self.store.q("SELECT text FROM outbox WHERE kind='phase1'")[0]["text"]
+        self.assertIn("NAS em modo seguro", txt)
+        self.assertIn("modo seguro", self.store.q("SELECT text FROM outbox WHERE kind='fall'")[0]["text"])
+
+    def test_nas_falls_back_to_poweroff_if_still_mounted(self):
+        calls = self._live_nas(lambda n: (0, "1"))
+        self.run_to(90, R())
+        self.assertIn("nas poweroff", calls)
+        self.assertTrue(self.store.q("SELECT 1 FROM events WHERE kind='fallback'"))
+
+    def test_nas_mode_poweroff_is_v1(self):
+        self.cfg.nas_mode = "poweroff"
+        calls = self._live_nas(lambda n: (0, "1"))
+        self.run_to(90, R())
+        self.assertIn("nas poweroff", calls)
+        self.assertNotIn("nas volume", calls)
 
     def test_chart_triggers_follow_config(self):
         tr = rp.chart_triggers(self.cfg)

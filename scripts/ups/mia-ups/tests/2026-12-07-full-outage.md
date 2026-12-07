@@ -108,13 +108,12 @@ early (see *Lessons* 4).
 
 ## Open — v2
 
-- **NAS after a long outage.** Options to test, cheapest first:
-  (a) let the DSM UPS client put the NAS in **Safe Mode** at 1 min instead of
-  `synopoweroff`. DSM restarts it after a power loss from Safe Mode. Needs
-  measuring: the Safe Mode draw, and what it does when the grid returns before
-  the battery is empty;
-  (b) keep `synopoweroff` and accept a button press after outages longer than ~40 min.
-  WoL still works when the grid returns while the Pi is up.
+- **NAS after a long outage — decided (Eduardo, 07/12):** the DSM UPS client puts the
+  NAS in **Safe Mode at 1 min** (`delay_time 1`, set the same night) and rack-power
+  only confirms it (`NAS_MODE=safemode`, falls back to `synopoweroff` if `/volume1`
+  is still mounted after 4 min). To measure in the next test: the Safe Mode draw
+  (outlet 4 in HA), that DSM restarts it after the power loss, and what it does when
+  the grid returns before the battery is empty.
 - Draining the battery to 0 % on every long outage shortens lead-acid life.
   Revisit once the recharge time is known.
 - Read the recharge time from this episode's report when `recharged` appears.

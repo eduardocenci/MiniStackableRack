@@ -43,6 +43,10 @@ services:
       ALERT_AFTER_S: "10"
       HOLDOFF_S: "120"                   # % / runtime / LB never act in the first 2 min
       P1_AFTER_S: "60"                   # fase 1: NAS + monitor (was 180 until the test of 07/12/2026)
+      NAS_MODE: safemode                 # fase 1: the NAS's own DSM UPS client enters Safe Mode at 1 min
+                                         # (ups_wait_time 1); rack-power stops the VM, confirms, falls back to
+                                         # synopoweroff after NAS_SAFE_TIMEOUT_S. poweroff = v1 (NAS needs its button)
+      NAS_SAFE_TIMEOUT_S: "240"
       P1_RUNTIME_S: "900"
       P1_CHARGE: "50"
       P2_AFTER_S: "600"                  # fase 2: minipc

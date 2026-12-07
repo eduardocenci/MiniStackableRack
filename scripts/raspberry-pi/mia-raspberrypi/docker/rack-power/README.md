@@ -17,7 +17,7 @@ after the first full outage test
 | Phase | Trigger (first that happens) | Action | WhatsApp |
 |---|---|---|---|
 | 0 · espera | on battery ≥ 10 s | — | 🔴 *Falta de energia* + plan chart |
-| 1 · NAS + monitor | **1 min** (was 3 until 07/12) · or runtime < 15 min / charge < 50 % held 60 s | Pi monitor off (`xrandr`), VMM guests off, NAS `synopoweroff`; waits for the NAS to stop answering (~6 min) | 🟡 *Fase 1 concluída* (NAS off at hh:mm, took x min) |
+| 1 · NAS + monitor | **1 min** (was 3 until 07/12) · or runtime < 15 min / charge < 50 % held 60 s | Pi monitor off (`xrandr`), VMM guests off; `NAS_MODE=safemode` (default since 07/12): the NAS's own DSM UPS client enters Safe Mode at 1 min and rack-power confirms it (`volume` = 0, or the login fails because the key lives on the unmounted `/volume1`), falling back to `synopoweroff` after `NAS_SAFE_TIMEOUT_S` 240; `poweroff` = v1 | 🟡 *Fase 1 concluída* (NAS em modo seguro / desligado at hh:mm, took x min) |
 | 2 · minipc | **10 min** · or runtime < 10 min / charge < 35 % held 60 s | minipc `systemctl poweroff`; waits for dark | 🟡 *Fase 2 concluída* · agora fase 3 |
 | 3 · só o Pi | — | Pi + network + 5G (42 W measured) | — |
 | 4 · fim | runtime < 4 min · or LB / charge < 15 % held 30 s | ⚫ message; `END_ACTION=drain`: **no UPS command**, the Pi keeps recording until the battery is empty; the nobreak stays off and restores its output when the grid returns (`END_ACTION=return` = v1's `shutdown.return` + Pi poweroff — the CyberPower then restarts on battery: do not use) | ⚫ *Bateria no fim* |
@@ -28,8 +28,10 @@ CyberPower's charge collapses 100 → 53 % in 10 s when loaded (mia, 26/11/2026)
 short outage (< 1 min) sends 🔴 and ✅ only. After the Pi itself was off (the battery
 ran out), the next boot finds the open episode, **waits for NTP sync** (the Pi has no
 RTC: it boots with fake-hwclock's last saved time), records the dark gap and runs the
-power-on checks. The NAS does not answer Wake-on-LAN after it lost power while off:
-the ⚠ message then says to press its button.
+power-on checks. A NAS that was *shut down* (v1, `NAS_MODE=poweroff`) does not answer
+Wake-on-LAN after it lost power, which is why phase 1 now leaves it in DSM Safe Mode,
+from which DSM restarts it once power returns (not yet tested with an outage). If it
+does not come back, the ⚠ message says to press its button.
 
 Every message carries a PNG from `chart.py`: one stacked bar per minute on battery
 (rede + 5G + Pi · monitor · minipc · NAS), every trigger as a red dashed line with
@@ -83,7 +85,7 @@ list of words and refuses anything else:
 |---|---|---|---|
 | mia-raspberrypi itself | `~eduardocenci/.ssh`, `from="127.0.0.1"` | `/usr/local/bin/rack-power-host` ← [`../../rack-power-host/`](../../rack-power-host/rack-power-host) | `monitor-off` `monitor-on` `poweroff` `bootinfo` |
 | mia-proxmox (minipc) | `/root/.ssh`, `from="192.168.2.10"` | `/usr/local/sbin/rack-power-minipc` ← [`scripts/proxmox/mia-proxmox/rack-power/`](../../../../proxmox/mia-proxmox/rack-power/rack-power-minipc) | `poweroff` `bootinfo` `journal-prev` `journal-boot` |
-| mia NAS | `~globalnet/.ssh`, `from="192.168.2.10"` | `~globalnet/bin/rack-power-nas.sh` ← [`scripts/synology/mia-synology/rack-power/`](../../../../synology/mia-synology/rack-power/rack-power-nas.sh) | `vm-list` `vm-running` `vm-stop` `poweroff` `bootinfo` `log` (sudo password = first stdin line) |
+| mia NAS | `~globalnet/.ssh`, `from="192.168.2.10"` | `~globalnet/bin/rack-power-nas.sh` ← [`scripts/synology/mia-synology/rack-power/`](../../../../synology/mia-synology/rack-power/rack-power-nas.sh) | `vm-list` `vm-running` `vm-stop` `poweroff` `volume` `bootinfo` `log` (sudo password = first stdin line) — all on `/volume1`, so unreachable while the NAS is in Safe Mode |
 
 The NUT account `rackpower` of `nut-upsd` (`shutdown.return`, `shutdown.stop` only)
 is used only with `END_ACTION=return` — not live since v1.1.

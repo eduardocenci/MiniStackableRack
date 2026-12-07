@@ -11,7 +11,7 @@ serves the readings on **`:3493`** (NUT protocol), on the LAN and on the tailnet
 |---|---|
 | `rack-power` (same Pi, since 2026-12-06) | `LIST VAR ups` every 1 s → the phased shutdown of the rack on battery + WhatsApp with the phase chart (`../rack-power/`). Since v1.1 (2026-12-07) it sends **no** UPS command: the battery runs out with only the Pi + network on it |
 | `ups-monitor` (same Pi) | `LIST VAR ups` on `127.0.0.1:3493` every 1 s → episodes + globalnet card (`MODE=log` since 2026-12-06; it sent the WhatsApp alerts until then) |
-| `mia-nas-ds918plus` | DSM UPS client, type "Synology UPS server", server `192.168.2.10` — **enabled** (found live 2026-12-07; this row said "not enabled yet" until then): `upsc -c ups` lists `192.168.2.15`; DSM enters Safe Mode at low battery (`delay_time -1`), does not command the UPS off. Details: `scripts/synology/mia-synology/README.md` → *Power outage* |
+| `mia-nas-ds918plus` | DSM UPS client, type "Synology UPS server", server `192.168.2.10` — **enabled** (found live 2026-12-07; this row said "not enabled yet" until then): `upsc -c ups` lists `192.168.2.15`; DSM enters Safe Mode **1 min** into an outage (`delay_time 1` since 2026-12-07 — phase 1 of `rack-power` for the NAS; was at low battery), does not command the UPS off. Details: `scripts/synology/mia-synology/README.md` → *Power outage* |
 
 **Accounts.** `monuser` / `secret` (the fixed pair a Synology uses — not a secret) has
 no `actions` and no `instcmds`: it can only read. Since 2026-12-06 `entrypoint.sh` adds
