@@ -362,3 +362,11 @@ read back 11:06:45. Backup `~/im9-encode/encode-192.168.1.106-antes-20261207-110
 Revert: `python3 im9-fixa-video.py set 192.168.1.106 15 60 VBR`. **There is no control camera
 any more** for the fixed main: compare camera 2 with its own nights/days before (e.g. 12-04/05,
 12-05/06 — HDR still on, detection on), and camera 1 with experiment 12. `destrava` off.
+
+**Experiment 13, first 10 h (2026-12-07 11:07–21:07, Monday).** Camera 2's fixed main was really
+at 10 fps from the 11:12 minute on (the open relay session switched by itself, ~5 min after the
+write). Relay gaps ≥ 20 s / ≥ 60 s in the same 11:07–21:07 window, days 12-01 → 12-07:
+camera 2 9, 12, 6, 11, 5, 9 → **1** (99 s at 11:12:53, at the switch itself; none after it), ≥ 60 s
+3–6 → 1, no relay drop, no reboot — with its HDR and detection still on. Camera 1 (10 fps + CBR
+since yesterday, plus no HDR, no detection) 20, 21, 29, 14, 6, 7 → **8** (6 ≥ 60 s, longest 156 s),
+no reboot, no stall ≥ 300 s: still hanging. One day only; read again after a full weekday.
