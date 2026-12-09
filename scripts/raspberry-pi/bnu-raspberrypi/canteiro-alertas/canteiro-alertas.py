@@ -124,7 +124,7 @@ from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CERCA, DOM_FIXA, 
                                Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, dominio, na_cerca,
                                promover, sem_veiculo,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
-                               registro_from_json, registro_to_json)
+                               registro_from_json, registro_to_json, atraso_gravacao, recorte_bom)
 
 TZ = ZoneInfo("America/Sao_Paulo")
 E = os.environ.get
@@ -190,6 +190,15 @@ FOTO_ESPERA_S = int(E("FOTO_ESPERA_S", "30"))        # teto, desde o início do 
 # lentes cuja trilha serve de referência (a PT se move rastreando quem passa: lá só os instantes fixos)
 LENTES_TRILHA = {x.strip() for x in E("LENTES_TRILHA", ENTRADA_LENTE).split(",") if x.strip()}
 ENQUADRAR = QUADRO_CRITERIO == "enquadramento"
+# Trilha × gravação (adendo 0011, 08/12/2026 — a van das 06:38 e a Saveiro das 07:12 viraram
+# "ignorado"): o path_data do Frigate anda 0–2,25 s atrás do quadro gravado, e na lente fixa o
+# ponto "mais perto" é o veículo entrando atrás da parede/porta BANHEIRO.
+#   QUADRO_ALINHADO=1   fotos/quadros do CAMINHÃO: pontos fora das zonas de oclusão
+#                       (canteiro.quadros.ZONAS_OCLUSAO) e o quadro buscado em ts − atraso medido
+#   RECORTE_TRAVESSIA=v2 recorte do CARRO/VAN que cruza a lente: o mesmo, e se o recorte não serve
+#                       para casar (canteiro.veiculos.recorte_bom) tenta o próximo instante (até 3)
+QUADRO_ALINHADO = E("QUADRO_ALINHADO", "0") == "1"
+RECORTE_TRAVESSIA = E("RECORTE_TRAVESSIA", "v1")
 
 CFG = Config(thr=float(E("THR", "0.85")), min_dur_s=int(E("MIN_DUR_S", "10")),
              cap_day=int(E("CAP_DAY", "25")), saida_espera_s=SAIDA_ESPERA_S)
@@ -607,15 +616,17 @@ def rejulgar_evento(motor: Motor, e: dict, eid: str, start: float, last: float, 
     pend = motor.s.get("saida_pend")
     if saindo and (msgs or (pend and pend["evento"] == eid)):
         fim = [float(p[1]) for p in trilha if float(p[1]) >= last - 12] or [last - 3]
-        ts = max(fim, key=lambda t: (Q.nota_trilha(trilha, box, t) or 0.0, -t))   # o caminhão ainda inteiro no quadro
-        raw = quadro_gravacao(ts, cam)
+        ts = max(fim, key=lambda t: (Q.nota_trilha(trilha, box, t, zonas_lente(cam)) or 0.0, -t))   # o caminhão ainda inteiro no quadro
+        dl = atraso_evento(trilha, box, ts, start, last, True, cam) if zonas_lente(cam) is not None and trilha else 0.0
+        raw = quadro_gravacao(ts - dl, cam)
         if raw and pend and pend["evento"] == eid:
             CAM_DIR.mkdir(parents=True, exist_ok=True)
             (CAM_DIR / f"saida-{eid}.jpg").write_bytes(raw)
     elif chegando and msgs:                       # adendo 01/12/2026: chegada relida = caminhão novo
         pts = [float(p[1]) for p in trilha] or [start + 3]
-        ts = max(pts, key=lambda t: (Q.nota_trilha(trilha, box, t) or 0.0, -t))
-        raw = quadro_gravacao(ts, cam)
+        ts = max(pts, key=lambda t: (Q.nota_trilha(trilha, box, t, zonas_lente(cam)) or 0.0, -t))
+        dl = atraso_evento(trilha, box, ts, start, last, True, cam) if zonas_lente(cam) is not None and trilha else 0.0
+        raw = quadro_gravacao(ts - dl, cam)
         if raw is None:
             try:
                 raw = snapshot(eid)
@@ -654,6 +665,22 @@ def quadro_gravacao(ts: float, camera: str = FRIGATE_CAMERA) -> bytes | None:
         return None
 
 
+def atraso_evento(trilha, box, ts: float, start: float, last: float, encerrado: bool, cam: str) -> float:
+    """Atraso (s) da gravação em relação à trilha neste evento (adendo 0011, 08/12/2026):
+    fundo = a lente 2,5 s antes do início e, com o evento encerrado, 3 s depois do fim."""
+    fundos = [start - 2.5] + ([last + 3.0] if encerrado else [])
+    try:
+        return atraso_gravacao(FRIGATE_URL, cam, trilha, box, ts, fundos)
+    except Exception as ex:  # noqa: BLE001 — sem medida, sem correção
+        log(f"atraso da gravação não medido ({type(ex).__name__}: {ex})")
+        return 0.0
+
+
+def zonas_lente(cam: str):
+    """Zonas de oclusão da lente quando QUADRO_ALINHADO (só as LENTES_TRILHA têm trilha)."""
+    return Q.ZONAS_OCLUSAO.get(cam) if QUADRO_ALINHADO and cam in LENTES_TRILHA else None
+
+
 def instantes(e: dict, start: float, last: float, camera: str = FRIGATE_CAMERA) -> list[tuple[str, float]]:
     """Instantes a classificar. QUADRO_CRITERIO=enquadramento: canteiro.quadros.candidatos —
     os pontos da trilha com o veículo INTEIRO no quadro (só nas LENTES_TRILHA), depois +3 s e
@@ -664,7 +691,7 @@ def instantes(e: dict, start: float, last: float, camera: str = FRIGATE_CAMERA) 
     pd = (e.get("data") or {}).get("path_data") or []
     if ENQUADRAR:
         return Q.candidatos(pd, (e.get("data") or {}).get("box"), start, last, bool(e.get("end_time")),
-                            QUADROS, usar_trilha=camera in LENTES_TRILHA)
+                            QUADROS, usar_trilha=camera in LENTES_TRILHA, zonas=zonas_lente(camera))
     cands = []
     if pd:
         try:
@@ -721,16 +748,22 @@ def classificar(e: dict, raw_snap: bytes, classify, start: float, last: float,
     data = e.get("data") or {}
     usa_nota = ENQUADRAR and camera in LENTES_TRILHA
     plano = instantes(e, start, last, camera) if QUADROS > 0 else []
+    alinha = QUADRO_ALINHADO and camera in LENTES_TRILHA and bool(data.get("path_data"))
+    dl = None                                    # atraso da gravação, medido uma vez por evento
     for i, (nome, ts) in enumerate(plano):
         if tent and nome != "agora" and frames and len(frames) == 1 and frames[0][0].p_truck < P_CARRO:
             continue                             # 1º quadro diz carro: só o "agora" ainda merece olhar
-        q = quadro_gravacao(ts, camera)
+        if alinha and dl is None:
+            dl = atraso_evento(data.get("path_data"), data.get("box"), ts, start, last,
+                               bool(e.get("end_time")), camera)
+        q = quadro_gravacao(ts - (dl or 0.0), camera)
         if q is None:
             tent.append({"q": nome, "t": round(ts - start, 1), "sem": True})
             continue
         c, err, m = classify(q)
-        nota = Q.nota_trilha(data.get("path_data") or [], data.get("box"), ts) if usa_nota else None
-        tent.append({"q": nome, "t": round(ts - start, 1), "nota": nota, "p_inteiro": m.get("p_inteiro"),
+        nota = Q.nota_trilha(data.get("path_data") or [], data.get("box"), ts, zonas_lente(camera)) if usa_nota else None
+        tent.append({"q": nome, "t": round(ts - start, 1), **({"atraso": dl} if alinha else {}),
+                     "nota": nota, "p_inteiro": m.get("p_inteiro"),
                      "p": round(c.p_truck, 3) if c else None,
                      "classe": c.truck_class if c else None,
                      "p_classe": round(c.probs.get(c.truck_class) or 0.0, 3) if c else None, "erro": err,
@@ -892,15 +925,34 @@ def recorte_snapshot(eid: str, box, pad: float = 0.5, min_side: int = 120) -> by
 ULTIMA_TRAVESSIA: dict = {}            # {"fim", "direcao", "veiculo"} da última travessia aprendida
 
 
-def recorte_travessia(start: float, last: float, box, trilha) -> bytes | None:
-    """Recorte em alta de um veículo que CRUZA o quadro: o instante em que ele aparece inteiro
-    (canteiro.quadros, o mais perto da câmera primeiro), centrado na posição da trilha."""
-    for _nome, ts in Q.candidatos(trilha, box, start, last, True, n=3):
+def recortes_travessia(start: float, last: float, box, trilha):
+    """Recortes em alta de um veículo que CRUZA o quadro, em ordem de preferência: os instantes
+    em que ele aparece inteiro (canteiro.quadros, o mais perto da câmera primeiro), centrados na
+    posição da trilha. Gera (nome, segundos desde o início, atraso, jpeg). v1 = como até
+    08/12/2026; v2 (adendo 0011) = só pontos fora das zonas de oclusão e cada quadro buscado em
+    ts − atraso medido (o path_data anda atrás da gravação). Gerador: o próximo recorte só é
+    buscado se o anterior não serviu."""
+    v2 = RECORTE_TRAVESSIA == "v2"
+    if v2:
+        cands = Q.candidatos_livres(trilha, box, start, last, Q.ZONAS_OCLUSAO.get(VEICULOS_LENTE), n=3)
+    else:
+        cands = Q.candidatos(trilha, box, start, last, True, n=3)
+    for nome, ts in cands:
         pos = Q.posicao(trilha, ts)
-        raw = recorte_instante(FRIGATE_URL, VEICULOS_LENTE, ts, pos, box) if pos else None
+        if not pos:
+            continue
+        dl = atraso_evento(trilha, box, ts, start, last, True, VEICULOS_LENTE) if v2 else 0.0
+        raw = recorte_instante(FRIGATE_URL, VEICULOS_LENTE, ts - dl, pos, box)
         if raw is not None:
-            return raw
-    return None
+            yield nome, round(ts - start, 1), dl, raw
+
+
+def _nota_desc(d) -> dict:
+    """Resumo de um recorte descrito: nítido, reconhecível e a nota = o maior dos dois."""
+    if d is None:
+        return {"nota": -1.0}
+    rec = float((d.tracos or {}).get("reconhecivel") or 0.0)
+    return {"nitido": round(d.nitido, 2), "reconhecivel": round(rec, 2), "nota": round(max(d.nitido, rec), 2)}
 
 
 def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, tentativa=0,
@@ -913,6 +965,8 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     CADASTRO = CADASTRO or Cadastro()
     travessia = trilha is not None           # lente da entrada: recorte pela trilha, sem os 20 s
     fonte_recorte = None
+    mais = None                              # v2: os próximos recortes da travessia (se o 1º não serve)
+    tentativas: list[dict] = []
     if travessia:
         u = ULTIMA_TRAVESSIA
         if u and u.get("direcao") == direcao and 0 <= start - u["fim"] <= TRAVESSIA_GAP_S and tentativa == 0:
@@ -928,7 +982,13 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
             if not nova:
                 CADASTRO.salvar()
                 return vis.get("veiculo")
-        raw = recorte_travessia(start, last, box, trilha)
+        mais = recortes_travessia(start, last, box, trilha)
+        prim = next(mais, None)
+        raw = prim[3] if prim else None
+        if prim:
+            tentativas.append({"q": prim[0], "t": prim[1], "atraso": prim[2]})
+        if RECORTE_TRAVESSIA != "v2":
+            mais = None
         if raw is None and last - start >= HR_MIN_DUR:
             raw = recorte_alta(FRIGATE_URL, VEICULOS_LENTE, start, last - start, box)
         if raw is None and tentativa < REVER_MAX:   # a gravação do trecho ainda não chegou: próxima rodada
@@ -955,6 +1015,24 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     url_novo = _img_url(raw)
     ans = classify.call(payload_descricao(url_novo, crop=True))      # descrição V2
     desc = Desc.from_answers(ans) if ans else None
+    nmin = CADASTRO.reg.nitido_min
+    if tentativas:
+        tentativas[-1].update(_nota_desc(desc))
+    while mais is not None and not recorte_bom(desc, nmin):          # v2: o próximo instante
+        prox = next(mais, None)
+        if prox is None:
+            break
+        nome, t_rel, dl, raw2 = prox
+        url2 = _img_url(raw2)
+        ans2 = classify.call(payload_descricao(url2, crop=True))
+        desc2 = Desc.from_answers(ans2) if ans2 else None
+        tentativas.append({"q": nome, "t": t_rel, "atraso": dl, **_nota_desc(desc2)})
+        if desc2 is not None and (desc is None or recorte_bom(desc2, nmin)
+                                  or _nota_desc(desc2)["nota"] > _nota_desc(desc)["nota"]):
+            raw, url_novo, desc = raw2, url2, desc2      # fica o melhor recorte visto
+    if len(tentativas) > 1:
+        log(f"{eid}: recorte da travessia — " + ", ".join(
+            f"{x['q']}@{x['t']}s−{x['atraso']}s {x.get('nota')}" for x in tentativas))
     v = Visita(dt.datetime.fromtimestamp(start, TZ).strftime("%Y-%m-%d"), start, last, box, [eid], eid,
                (box[2] * box[3]) if box else 0.0, desc)
     v.dom, v.direcao = zona or VEIC_DOM, direcao
@@ -1009,6 +1087,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
                              "novo": novo_veiculo, "desfecho": desfecho, "galeria": probs_log,
                              "desc": desc.to_json() if desc else None,
                              "lente": VEICULOS_LENTE, **({"dom": v.dom} if v.dom else {}),
+                             **({"tentativas": tentativas} if tentativas and RECORTE_TRAVESSIA == "v2" else {}),
                              **({"recorte": fonte_recorte} if fonte_recorte else {}),
                              **({"zona": zona} if zona else {}),
                              **({"direcao": direcao} if direcao else {}),

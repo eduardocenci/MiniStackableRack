@@ -194,6 +194,25 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
 - Concrete pours (start + end summary): **retired 29/10/2026** — the pour happens out of
   frame; betoneira and bomba are per-vehicle alerts (daily cap raised to `CAP_DAY` = 25).
 
+- **Track × recording, and what stands in front of the road (home-ara decision 0011, addendum
+  2026-12-08).** Two flaws hit every frame picked from the track on the fixed lens: (1) the
+  Frigate `path_data` comes from the detect stream and lags the recorded main-stream frame by a
+  VARYING amount — ~0–0.5 s on 30/11–03/12, 1 s on 07/12, 1.25–2.25 s on 08/12/2026 — so a crop
+  centred on the track shows empty road behind the vehicle; (2) "whole in the frame" only looks
+  at the frame borders, and on the fixed lens the point nearest the camera is the vehicle going
+  behind the barracão wall and the BANHEIRO door. `QUADRO_ALINHADO=1` (trucks: classified
+  frames, the alert photo, the exit photo and the re-read arrival photo) and
+  `RECORTE_TRAVESSIA=v2` (cars/vans crossing the fixed lens) fix both: candidates are track
+  points outside the occlusion zones (`canteiro.quadros.ZONAS_OCLUSAO`, ≤ 10 % of the box behind
+  them) and each frame is fetched at `ts − delay`, the delay measured per event by comparing
+  recording frames (ts − 0…3 s, step 0.25 s, 288 px grey) against the empty lens 2.5 s before the
+  start and 3 s after the end, inside the track box (`canteiro.quadros.atraso_por_diferenca`).
+  v2 also describes the next candidate (up to 3) when a crossing crop is not usable for matching
+  (`canteiro.veiculos.recorte_bom`: no vehicle, type "outro", neither sharp nor recognisable) and
+  keeps the best crop seen; `veiculos.jsonl` lines carry `tentativas` (instant, delay, sharpness,
+  recognisable). `alertas.jsonl` frames carry `atraso`. Both default off (= as until 08/12/2026).
+  Backtest on 28 fixed-lens crossings (30/11–08/12/2026): 12 → 21 known, 7 → 1 ignored.
+
 ## Vehicle registry (home-ara decision 0011, since 09/10/2026)
 
 **Only the fixed lens learns** (`VEICULOS_LENTE`, default = `ENTRADA_LENTE` = `canteiro_fixa`;
