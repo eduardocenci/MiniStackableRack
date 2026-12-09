@@ -240,6 +240,14 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   goes from 4 items (three unidentified) to 2. Both default off (= as until 08/12/2026); **on in
   the compose since 08/12/2026 23:40** (Eduardo's OK) — code by `docker cp` over the saved `/app`,
   backup in `/tmp/app-alertas-20261208g`.
+- **Gallery in both orders** (`GALERIA_DUPLA=1`, home-ara decision 0011 addendum 08/12/2026 (3)): the
+  car/van gallery question is asked twice — candidates in descriptor order and reversed — and the
+  average decides (P ≥ 0.7). The API's answer depends on the order: the silver hatch of 03/12 06:35
+  (V-020) got "V-013 0.97" in one order and "none 0.68" in the other. Backtest on the 21 fixed-lens
+  matches: one question 18 right · 1 wrong · 2 undecided; averaged 19 · 0 · 2. If the second answer
+  is refused the visit stays undecided. Log line: `galeria nas duas ordens — … | inversa …`. One extra
+  question per car (~US$ 0.001). Trucks (`mesmo_caminhao`) unchanged. **On since 09/12/2026
+  01:44** (Eduardo's OK); backup of the previous `/app` in `/tmp/app-alertas-20261209a`.
 
 ## Vehicle registry (home-ara decision 0011, since 09/10/2026)
 

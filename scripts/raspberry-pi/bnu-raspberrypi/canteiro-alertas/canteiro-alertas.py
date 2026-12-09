@@ -121,7 +121,7 @@ from canteiro.decisions import (MAX_SIDE, BudgetExceeded, Client, build_payload,
                                 prepare_image, usd)
 from canteiro.questions import CAMINHOES, contexto, question_set  # noqa: E402
 from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
-                               Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, dominio, na_cerca,
+                               Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, media_ordens, dominio, na_cerca,
                                promover, sem_veiculo, identidade_vaga, refs_ponto_de_vista, registrar_vista,
                                semear_vistas,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
@@ -209,6 +209,10 @@ RECORTE_TRAVESSIA = E("RECORTE_TRAVESSIA", "v1")
 #             de outro terminar ali, ou o dia virar); a identidade vem da chegada, da galeria ou da saída
 VISTAS = E("VISTAS", "0") == "1"
 VAGA = E("VAGA", "0") == "1"
+# galeria de carros/vans nas duas ordens (adendo 0011, 08/12/2026 (3)): a pergunta vai de novo com os
+# candidatos em ordem inversa e vale a média — a resposta da API muda com a ordem (o hatch prata de
+# 03/12 06:35 deu "V-013 0,97" numa ordem e "nenhum 0,68" na outra). Uma pergunta a mais por carro.
+GALERIA_DUPLA = E("GALERIA_DUPLA", "0") == "1"
 VAGA_TENTATIVAS = int(E("VAGA_TENTATIVAS", "3"))   # observações paradas da vaga sem id que ainda passam pela galeria
 
 CFG = Config(thr=float(E("THR", "0.85")), min_dur_s=int(E("MIN_DUR_S", "10")),
@@ -1198,8 +1202,17 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         q = a.get("qual") if a else None
         if q is None or q.refused:
             return None
-        probs_log.update(sorted(q.probabilities.items(), key=lambda kv: -(kv[1] or 0))[:3])
-        return dict(q.probabilities)
+        probs = dict(q.probabilities)
+        if GALERIA_DUPLA and len(itens) > 1:
+            b = classify.call(payload_galeria(url_novo, itens[::-1]), 0.004)
+            qb = b.get("qual") if b else None
+            if qb is None or qb.refused:
+                return None                      # sem a 2ª ordem, não decide (fica sem id)
+            top = lambda p: ", ".join(f"{k} {v:.2f}" for k, v in sorted(p.items(), key=lambda kv: -(kv[1] or 0))[:2])  # noqa: E731
+            log(f"{eid}: galeria nas duas ordens — {top(probs)} | inversa {top(qb.probabilities)}")
+            probs = media_ordens(probs, dict(qb.probabilities))
+        probs_log.update(sorted(probs.items(), key=lambda kv: -(kv[1] or 0))[:3])
+        return probs
 
     if fonte_recorte == "snapshot":
         # 640×480 diz QUE veio um carro, não QUAL: em 03/12/2026 o SUV cinza das 16:33 (208×120 px)
