@@ -370,3 +370,24 @@ camera 2 9, 12, 6, 11, 5, 9 → **1** (99 s at 11:12:53, at the switch itself; n
 3–6 → 1, no relay drop, no reboot — with its HDR and detection still on. Camera 1 (10 fps + CBR
 since yesterday, plus no HDR, no detection) 20, 21, 29, 14, 6, 7 → **8** (6 ≥ 60 s, longest 156 s),
 no reboot, no stall ≥ 300 s: still hanging. One day only; read again after a full weekday.
+
+**Experiment 13, first full weekday (2026-12-08, Tuesday, 07:00–20:25 vs the same window of
+12-01 → 12-07).** Relay gaps ≥ 20 s: camera 2 8, 14, 11, 14, 4, 16, 12 → **0** (none ≥ 20 s all
+day, no reboot since the switch); camera 1 19, 30, 48, 24, 10, 9, 11 → **3** (sonda: 97 s 07:34,
+100 s 14:33, 36 s 15:58, **321 s 16:04 → reboot 16:05:33**, the first since experiment 12).
+Night 12-07 21:07 → 12-08 07:00 clean on both. 10 fps + CBR all but cured camera 2; camera 1
+much better but not cured, with identical settings.
+
+## Experiment 14 — BOTH cameras' fixed main at 8 fps + CBR (since 2026-12-08 21:57 BRT)
+
+Request Eduardo ("baixe ambas câmeras para 8 fps agora"). One login per camera:
+`im9-fixa-video.py set 192.168.1.56 8 32 CBR` (21:57:06) and `… set 192.168.1.106 8 32 CBR`
+(21:57:08) → `MainFormat[0..3]` FPS 10 → **8**, GOP 40 → **32** (keyframe every 4 s), CBR
+1280 kbps, H.265 2304×1296, read back. Backups `~/im9-encode/encode-192.168.1.56-antes-20261208-215707.json`
+and `encode-192.168.1.106-antes-20261208-215710.json`. Revert to experiment 13:
+`python3 im9-fixa-video.py set <ip> 10 40 CBR`. Why fps and not bitrate: CBR already removed the
+motion-driven bitrate spike, and the 1 h test at 1024 kbps (2026-11-28) showed no clear effect;
+fewer frames is less work for sensor, ISP and encoder. Read after 3 weekdays (camera 1 now has
+3–4 long stalls a day, one day is noise). If 8 fps does not cure camera 1, the next lever is the
+main's resolution (2304×1296 → 1920×1080, ~30 % fewer pixels) — more side effects (mosaic,
+recordings, alert crops).
