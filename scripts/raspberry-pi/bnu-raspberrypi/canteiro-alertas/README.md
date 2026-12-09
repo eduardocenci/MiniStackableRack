@@ -212,6 +212,9 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   keeps the best crop seen; `veiculos.jsonl` lines carry `tentativas` (instant, delay, sharpness,
   recognisable). `alertas.jsonl` frames carry `atraso`. Both default off (= as until 08/12/2026).
   Backtest on 28 fixed-lens crossings (30/11–08/12/2026): 12 → 21 known, 7 → 1 ignored.
+  Replay of this code inside the container (throwaway register, nothing sent): 12 → 17 known;
+  three Saveiro crossings with good crops stay undecided because the gallery splits its vote
+  between V-016 and V-021 (one car, two ids). Trucks: no type changed, measured delay 0–1.75 s.
 
 ## Vehicle registry (home-ara decision 0011, since 09/10/2026)
 
