@@ -131,8 +131,10 @@ services:
       # Ponto de vista e vaga (home-ara decisão 0011, adendo 08/12/2026 (2); OK do Eduardo 08/12/2026):
       # a galeria compara com fotos do mesmo ponto de vista; o carro parado é o mesmo até sair da vaga.
       # Rollback = tirar as duas linhas, recriar o container e repor /app (código por docker cp).
+      # GALERIA_DUPLA (adendo 0011, 08/12/2026 (3)): a galeria pergunta nas duas ordens e vale a média.
       VISTAS: "1"
       VAGA: "1"
+      GALERIA_DUPLA: "1"
     volumes:
       - /var/lib/canteiro-alertas:/var/lib/canteiro-alertas
     command: ["python3", "/app/canteiro-alertas.py"]
