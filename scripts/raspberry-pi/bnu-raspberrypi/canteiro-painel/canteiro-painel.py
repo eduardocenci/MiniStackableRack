@@ -1537,11 +1537,15 @@ def render() -> Image.Image:
                 break
             maxl[id(alto)] = maxl.get(id(alto), 3) - 1
 
-        # an open title beyond the VENC_DIAS week (28/11/2026) waits behind the overdue open ones
+        # an open title beyond the VENC_DIAS week (28/11/2026) waits behind the overdue open ones.
+        # Inside each group of A VENCER the titles marked PAGAR are offered the room first (pedido
+        # Eduardo 09/12/2026: an AGUARDANDO title - boleto still to come - took the only free row while
+        # a second PAGAR one sat in the "+ N" line); the visible ones are still drawn in date order.
+        pag = sorted(range(len(avencer)), key=lambda i: (avencer[i].get("pagar") != "sim", i))
         perto = (hoje + dt.timedelta(days=VENC_DIAS)).isoformat()
-        fila = ([(0, i) for i, t in enumerate(avencer) if not t["agendado"] and t["venc"] <= perto]
+        fila = ([(0, i) for i in pag if not avencer[i]["agendado"] and avencer[i]["venc"] <= perto]
                 + [(1, i) for i, t in enumerate(vencidos) if not t["agendado"]]
-                + [(0, i) for i, t in enumerate(avencer) if not t["agendado"] and t["venc"] > perto]
+                + [(0, i) for i in pag if not avencer[i]["agendado"] and avencer[i]["venc"] > perto]
                 + [(0, i) for i, t in enumerate(avencer) if t["agendado"]]
                 + [(1, i) for i, t in enumerate(vencidos) if t["agendado"]])
         for si, i in fila:
@@ -2411,7 +2415,7 @@ def tv_loop_yuv(key: str) -> bytes | None:
 # picture as raw I420 (/veic/tv.json + /veic/tv/<key>.yuv), burned in by canteiro-mosaico.
 # Evidence, never state; the owner of a V-NNN never comes here (decision 0011).
 VEIC_ON = E("VEIC", "1") == "1" and H >= 700
-VEIC_H = int(E("VEIC_H", "376"))
+VEIC_H = int(E("VEIC_H", "350"))   # 376 until 09/12/2026 (thumbnails halved: one more title in VENCIMENTOS)
 VEIC_GEO = (14 + 350 + 12, H - 10 - VEIC_H, 440, VEIC_H)        # x, y, w, h in the PNG (column 2, foot)
 VEIC_DIR = Path(E("VEIC_DIR", "/alertas"))                     # canteiro-alertas state, mounted read-only
 VEIC_S = int(E("VEIC_S", "20"))                                # re-read the day's vehicles
@@ -3034,17 +3038,19 @@ def veic_loop() -> None:
 
 def _thumb(it: dict, live_img: Image.Image | None) -> Image.Image | None:
     if it["tipo"] == "live":
-        return _cover(live_img, 52, 28) if live_img is not None else None
+        return _cover(live_img, TH_W - 4, TH_H - 4) if live_img is not None else None
     k = "th-" + it["key"] + (it.get("foto") or "")
     if k not in _VCACHE:
         im = _foto_crua(it)
         if im is None:
             return None
-        _VCACHE[k] = _cover(im, 52, 28)
+        _VCACHE[k] = _cover(im, TH_W - 4, TH_H - 4)
     return _VCACHE[k]
 
 
-TH_X0, TH_Y0, TH_W, TH_H, TH_GAP = 16, 326, 56, 32, 6       # filmstrip, in card pixels (also /live's click map)
+# filmstrip, in card pixels (also /live's click map). Half size since 09/12/2026 (pedido Eduardo:
+# 56x32 thumbnails took 26 px the VENCIMENTOS card above needed for a second title).
+TH_X0, TH_Y0, TH_W, TH_H, TH_GAP = 16, 322, 28, 16, 4
 FOTO_BOX = (16, 58, 424, 262)                                # photo, in card pixels
 
 
