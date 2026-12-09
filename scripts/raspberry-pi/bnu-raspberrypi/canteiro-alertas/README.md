@@ -237,7 +237,9 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   `vaga: {por, evento}`; spot `fim` lines carry `vaga: saida | chegada`. Backtest: parked Saveiro
   0/4 → 4/4 recognised; 24 parked observations 27/11–08/12, 15 without id → 1, none wrong.
   Replay of 08/12 in the container (nothing sent): 1 → 7 of 7 observations identified, the card
-  goes from 4 items (three unidentified) to 2. Both default off (= as until 08/12/2026).
+  goes from 4 items (three unidentified) to 2. Both default off (= as until 08/12/2026); **on in
+  the compose since 08/12/2026 23:40** (Eduardo's OK) — code by `docker cp` over the saved `/app`,
+  backup in `/tmp/app-alertas-20261208g`.
 
 ## Vehicle registry (home-ara decision 0011, since 09/10/2026)
 
