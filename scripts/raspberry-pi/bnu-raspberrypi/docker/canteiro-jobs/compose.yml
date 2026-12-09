@@ -122,6 +122,12 @@ services:
       # sombra pendente"). Rollback = QUADRO_CRITERIO: perto + QUESTIONS: v3 e recriar o container.
       QUADRO_CRITERIO: enquadramento
       QUESTIONS: v4
+      # Trilha × gravação (home-ara decisão 0011, adendo 08/12/2026; OK do Eduardo 08/12/2026): quadros e
+      # fotos dos caminhões e recorte dos carros/vans fora da parede/porta BANHEIRO e buscados em
+      # ts − atraso medido no evento; carro/van tenta até 3 instantes. Rollback = tirar as duas linhas,
+      # recriar o container e repor /app (o código vive no container por docker cp até o próximo build).
+      QUADRO_ALINHADO: "1"
+      RECORTE_TRAVESSIA: v2
     volumes:
       - /var/lib/canteiro-alertas:/var/lib/canteiro-alertas
     command: ["python3", "/app/canteiro-alertas.py"]
