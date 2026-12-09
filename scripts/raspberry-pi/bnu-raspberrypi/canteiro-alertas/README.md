@@ -210,7 +210,7 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   v2 also describes the next candidate (up to 3) when a crossing crop is not usable for matching
   (`canteiro.veiculos.recorte_bom`: no vehicle, type "outro", neither sharp nor recognisable) and
   keeps the best crop seen; `veiculos.jsonl` lines carry `tentativas` (instant, delay, sharpness,
-  recognisable). `alertas.jsonl` frames carry `atraso`. Both default off (= as until 08/12/2026).
+  recognisable). `alertas.jsonl` frames carry `atraso`. Both default off (= as until 08/12/2026); **on in the compose since 08/12/2026 22:40** (Eduardo's OK) — the code was put into the recreated container by `docker cp` over the saved `/app` (the `canteiro-jobs:local` image of 01/12 does not have it yet: a recreate without a build drops it).
   Backtest on 28 fixed-lens crossings (30/11–08/12/2026): 12 → 21 known, 7 → 1 ignored.
   Replay of this code inside the container (throwaway register, nothing sent): 12 → 17 known;
   three Saveiro crossings with good crops stay undecided because the gallery splits its vote
