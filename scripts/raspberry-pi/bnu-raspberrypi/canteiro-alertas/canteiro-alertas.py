@@ -122,7 +122,8 @@ from canteiro.decisions import (MAX_SIDE, BudgetExceeded, Client, build_payload,
 from canteiro.questions import CAMINHOES, contexto, question_set  # noqa: E402
 from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
                                Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, dominio, na_cerca,
-                               promover, sem_veiculo,
+                               promover, sem_veiculo, identidade_vaga, refs_ponto_de_vista, registrar_vista,
+                               semear_vistas,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
                                registro_from_json, registro_to_json, atraso_gravacao, recorte_bom)
 
@@ -199,6 +200,16 @@ ENQUADRAR = QUADRO_CRITERIO == "enquadramento"
 #                       para casar (canteiro.veiculos.recorte_bom) tenta o próximo instante (até 3)
 QUADRO_ALINHADO = E("QUADRO_ALINHADO", "0") == "1"
 RECORTE_TRAVESSIA = E("RECORTE_TRAVESSIA", "v1")
+# Ponto de vista e vaga (adendo 0011, 08/12/2026 — a Saveiro parada das 07:12, 09:03 e 09:53 virou três
+# "sem identificação": de traseira, meio escondida pela porta do banheiro, e as referências dela eram
+# todas de passagem):
+#   VISTAS=1  a galeria mostra de cada candidato 1 foto do MESMO ponto de vista da foto nova (chegando,
+#             saindo, parado — na mesma vaga primeiro) + 1 do oposto; toda foto identificada vira vista
+#   VAGA=1    o carro parado num lugar é o mesmo até a câmera ver uma saída que começa ali (ou a chegada
+#             de outro terminar ali, ou o dia virar); a identidade vem da chegada, da galeria ou da saída
+VISTAS = E("VISTAS", "0") == "1"
+VAGA = E("VAGA", "0") == "1"
+VAGA_TENTATIVAS = int(E("VAGA_TENTATIVAS", "3"))   # observações paradas da vaga sem id que ainda passam pela galeria
 
 CFG = Config(thr=float(E("THR", "0.85")), min_dur_s=int(E("MIN_DUR_S", "10")),
              cap_day=int(E("CAP_DAY", "25")), saida_espera_s=SAIDA_ESPERA_S)
@@ -477,11 +488,7 @@ def one_round(motor: Motor, classify: Classifier, first: bool) -> bool:
     if CADASTRO is not None:                     # saída das visitas de carro/van (sync do cadastro)
         fechadas = CADASTRO.abertas.fechar(now)
         if fechadas:
-            with VEIC_LOG.open("a", encoding="utf-8") as fh:
-                for v in fechadas:               # com ou sem id (o card mostra a saída dos não identificados)
-                    fh.write(json.dumps({"tipo": "fim", "visita": v["key"], "veiculo": v.get("veiculo"),
-                                         "inicio": v["inicio"], "fim": v["fim"],
-                                         **({"zona": v["zona"]} if v.get("zona") else {})}) + "\n")
+            _log_fim(fechadas)
             CADASTRO.salvar()
     if PROMOVER.exists():
         changed = promover_pedidos(now) or changed
@@ -501,6 +508,8 @@ def one_round(motor: Motor, classify: Classifier, first: bool) -> bool:
             changed = cerca(e, eid, start, last, classify, now) or changed
         if motor.visto(eid):
             motor.atualizar(eid, last)
+            if VAGA and CADASTRO is not None:    # o carro parado segue visível: a vaga não vence
+                CADASTRO.abertas.avistar(eid, last)
             if e.get("end_time") and motor.a_rever(eid):     # regra 2i: julgado aberto, relido no fim
                 changed = rejulgar_evento(motor, e, eid, start, last, now) or changed
             if APRENDER and eid in PENDENTES:
@@ -875,15 +884,81 @@ class Cadastro:
         except (FileNotFoundError, ValueError):
             self.reg = Registro()
         try:
-            self.abertas = VisitasAbertas(json.loads(VEIC_ABERTAS.read_text(encoding="utf-8")))
+            self.abertas = VisitasAbertas(json.loads(VEIC_ABERTAS.read_text(encoding="utf-8")), vaga=VAGA)
         except (FileNotFoundError, ValueError):
-            self.abertas = VisitasAbertas()
+            self.abertas = VisitasAbertas(vaga=VAGA)
+        if VISTAS and not any(v.vistas for v in self.reg.veiculos) and VEIC_LOG.exists():
+            linhas = [json.loads(x) for x in VEIC_LOG.read_text(encoding="utf-8").splitlines() if x.strip()]
+            ids = semear_vistas(self.reg, linhas, lambda k: _foto(k) is not None)
+            for k in ids:                        # a vista fica em refs/ (crops/ é podado com 60 dias)
+                if not (REFS / f"{k}.jpg").exists() and (CROPS / f"{k}.jpg").exists():
+                    (REFS / f"{k}.jpg").write_bytes((CROPS / f"{k}.jpg").read_bytes())
+            log(f"vistas semeadas do veiculos.jsonl: {len(ids)} fotos de "
+                f"{sum(1 for v in self.reg.veiculos if v.vistas)} veículos")
+            self.salvar()
 
     def salvar(self) -> None:
         for path, obj in ((VEIC_JSON, registro_to_json(self.reg)), (VEIC_ABERTAS, self.abertas.estado())):
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
             tmp.replace(path)
+
+
+def _foto(k: str) -> Path | None:
+    """A foto de uma observação: a referência guardada, senão o recorte da visita."""
+    for f in (REFS / f"{k}.jpg", CROPS / f"{k}.jpg"):
+        if f.exists():
+            return f
+    return None
+
+
+def _log_fim(vs: list[dict]) -> None:
+    """Linha ``tipo: fim`` das visitas que fecharam (o card mostra a saída e a faixa de horário)."""
+    if not vs:
+        return
+    with VEIC_LOG.open("a", encoding="utf-8") as fh:
+        for v in vs:                             # com ou sem id (o card mostra a saída dos não identificados)
+            fh.write(json.dumps({"tipo": "fim", "visita": v["key"], "veiculo": v.get("veiculo"),
+                                 "inicio": v["inicio"], "fim": v["fim"],
+                                 **({"zona": v["zona"]} if v.get("zona") else {}),
+                                 **({"vaga": v["fechada_por"]} if v.get("fechada_por") else {})}) + "\n")
+
+
+def _vista(vid: str | None, key: str, direcao: str | None, box, t: float, raw: bytes | None = None) -> None:
+    """VISTAS: a foto ``key`` (raw, ou o recorte da visita) vira vista do veículo ``vid``."""
+    if not (VISTAS and vid):
+        return
+    v = next((x for x in CADASTRO.reg.veiculos if x.id == vid), None)
+    if v is None:
+        return
+    if raw is None:
+        f = CROPS / f"{key}.jpg"
+        if not f.exists():
+            return
+        raw = f.read_bytes()
+    if registrar_vista(v, key, direcao, box, t):
+        (REFS / f"{key}.jpg").write_bytes(raw)
+
+
+def _vaga_id(vid: str, key: str, inicio: float, box, desc_json, direcao: str, por: str, evento: str,
+             now: float, fim: float | None = None) -> None:
+    """VAGA: a observação ``key`` (sem id quando foi lida) ganha o V-NNN pela vaga — uma linha nova
+    no veiculos.jsonl com a mesma visita (o card, a página e o sync tomam a última), a visita no
+    cadastro e a foto como vista."""
+    v = next((x for x in CADASTRO.reg.veiculos if x.id == vid), None)
+    if v is None:
+        return
+    if key not in v.visitas:
+        v.visitas.append(key)
+    with VEIC_LOG.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"ts": now, "visita": key, "inicio": inicio, "box": box, "veiculo": vid, "novo": False,
+                             "desfecho": "vaga", "galeria": {}, "desc": desc_json, "lente": VEICULOS_LENTE,
+                             **({"dom": VEIC_DOM} if VEIC_DOM else {}), "direcao": direcao,
+                             "vaga": {"por": por, "evento": evento}, **({"fim": fim} if fim else {})},
+                            ensure_ascii=False) + "\n")
+    log(f"{key}: {vid} pela vaga ({por}, {evento[-6:]})")
+    if not (desc_json and sem_veiculo(desc_json)):
+        _vista(vid, key, direcao, box, inicio)
 
 
 CADASTRO: Cadastro | None = None
@@ -955,6 +1030,66 @@ def _nota_desc(d) -> dict:
     return {"nitido": round(d.nitido, 2), "reconhecivel": round(rec, 2), "nota": round(max(d.nitido, rec), 2)}
 
 
+def _vaga_aprender(eid, vis, start, last, box, trilha, direcao, vid, desfecho, desc_json, now):
+    """VAGA: a identidade anda entre a vaga e as travessias. Chegada que termina numa vaga ocupada
+    a fecha (o carro de antes saiu sem ser visto); chegada lida DEPOIS do carro parado é a dele.
+    Saída que começa numa vaga a fecha e troca a identidade com ela — a não ser que os dois já
+    tenham ids diferentes. Parada nova: sem id na galeria, herda o da chegada. Devolve (id, desfecho)
+    desta observação."""
+    ab = CADASTRO.abertas
+    if direcao == "chegando":
+        ponto = tuple(trilha[-1][0]) if trilha else None
+        fechadas, ocupou = ab.chegada(eid, ponto, start, last, vid, desc_json)
+        _log_fim(fechadas)
+        if ocupou:
+            pid = ocupou.get("veiculo")
+            if vid is None and pid:
+                ocupou["chegada"]["veiculo"] = vid = pid
+                desfecho = "vaga"
+                _vaga_registrar(vid, eid)
+            elif vid and not pid:
+                ocupou["veiculo"] = vid
+                _vaga_id(vid, ocupou["key"], ocupou["inicio"], ocupou["box"], ocupou.get("desc"), "parado",
+                         "chegada", eid, now)
+    elif direcao == "saindo":
+        ponto = tuple(trilha[0][0]) if trilha else None
+        vg, herda = ab.saida(eid, ponto, vid)
+        if vg is not None:
+            vg["fim"] = max(vg["fim"], start)
+            ids = identidade_vaga(vg)
+            if herda and vid is None and len(ids) == 1:
+                vid, desfecho = next(iter(ids)), "vaga"
+                _vaga_registrar(vid, eid)
+            elif herda and vid:
+                if not vg.get("veiculo"):
+                    _vaga_id(vid, vg["key"], vg["inicio"], vg["box"], vg.get("desc"), "parado", "saida", eid, now)
+                ch = vg.get("chegada") or {}
+                if ch.get("key") and not ch.get("veiculo"):
+                    ch["veiculo"] = vid
+                    _vaga_id(vid, ch["key"], ch.get("inicio") or ch["fim"], None, ch.get("desc"), "chegando",
+                             "saida", eid, now, fim=ch["fim"])
+            vg["veiculo"] = vg.get("veiculo") or (vid if herda else None)
+            _log_fim([vg])
+    elif vis.get("vaga"):
+        vis["desc"] = vis.get("desc") or desc_json
+        ch = vis.get("chegada") or {}
+        if vid is None and ch.get("veiculo"):
+            vid, desfecho = ch["veiculo"], "vaga"
+            _vaga_registrar(vid, eid)
+        elif vid and ch.get("key") and not ch.get("veiculo"):
+            ch["veiculo"] = vid
+            _vaga_id(vid, ch["key"], ch.get("inicio") or ch["fim"], None, ch.get("desc"), "chegando", "parado",
+                     eid, now, fim=ch["fim"])
+        vis["veiculo"] = vis.get("veiculo") or vid
+    return vid, desfecho
+
+
+def _vaga_registrar(vid: str, key: str) -> None:
+    v = next((x for x in CADASTRO.reg.veiculos if x.id == vid), None)
+    if v is not None and key not in v.visitas:
+        v.visitas.append(key)
+
+
 def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, tentativa=0,
              zona=None) -> str | None:
     """Uma observação nova de carro/van → recorte em alta + descrição + casamento. Parado: uma
@@ -965,6 +1100,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     CADASTRO = CADASTRO or Cadastro()
     travessia = trilha is not None           # lente da entrada: recorte pela trilha, sem os 20 s
     fonte_recorte = None
+    retentar = None                          # VAGA: observação de uma vaga aberta sem id (não abre visita)
     mais = None                              # v2: os próximos recortes da travessia (se o 1º não serve)
     tentativas: list[dict] = []
     if travessia:
@@ -977,9 +1113,15 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         elif tentativa:                          # já contado como visita na 1ª tentativa
             vis, nova = next((x for x in CADASTRO.abertas.abertas if eid in x["eventos"]),
                              {"key": eid, "veiculo": None}), True
+            if vis.get("vaga") and vis["key"] != eid:
+                retentar = vis
         else:                                    # parado/passando: o mesmo lugar em ≤ 20 min é a mesma visita
-            vis, nova = CADASTRO.abertas.observar(eid, start, last, box)
-            if not nova:
+            vis, nova = CADASTRO.abertas.observar(eid, start, last, box, parado=direcao == "parado")
+            if not nova and VAGA and vis.get("vaga") and not identidade_vaga(vis) \
+                    and vis.get("tentativas", 1) < VAGA_TENTATIVAS:
+                vis["tentativas"] = vis.get("tentativas", 1) + 1   # vaga sem id: esta observação tenta de novo
+                retentar = vis
+            elif not nova:
                 CADASTRO.salvar()
                 return vis.get("veiculo")
         mais = recortes_travessia(start, last, box, trilha)
@@ -1042,8 +1184,12 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         """Uma pergunta: a imagem nova é qual dos candidatos (ou nenhum)? Só candidatos com recorte."""
         itens = []
         for c in cands:
-            urls = [_img_url((REFS / f"{r}.jpg").read_bytes()) for r in c.referencias[-2:]
-                    if (REFS / f"{r}.jpg").exists()]
+            if VISTAS:                           # 1 do mesmo ponto de vista + 1 do oposto
+                rs = refs_ponto_de_vista(c, direcao, box, 1, 1, existe=lambda k: _foto(k) is not None)
+                urls = [_img_url(_foto(r).read_bytes()) for r in rs]
+            else:
+                urls = [_img_url((REFS / f"{r}.jpg").read_bytes()) for r in c.referencias[-2:]
+                        if (REFS / f"{r}.jpg").exists()]
             if urls:
                 itens.append((c.id, apelido_auto(c.desc), urls))
         if not itens:
@@ -1062,7 +1208,28 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         vid, desfecho = None, ("sem_veiculo" if sem_veiculo(desc) else
                                "ignorado" if desc is None or desc.top("tipo") == "outro" else "indeterminado")
     else:
-        vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, P_NOVO) if desc else (None, "indeterminado")
+        # a observação a mais de uma vaga nunca cria veículo: só identifica o que já existe
+        vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, 1.01 if retentar else P_NOVO) \
+            if desc else (None, "indeterminado")
+    desc_json = desc.to_json() if desc else None
+    if retentar is not None:                 # VAGA: a vaga já tem a sua linha — esta só pode lhe dar o id
+        CROPS.joinpath(f"{eid}.jpg").write_bytes(raw)
+        if vid:
+            retentar["veiculo"] = vid
+            _vaga_id(vid, retentar["key"], retentar["inicio"], retentar["box"], retentar.get("desc"), "parado",
+                     "galeria", eid, now)
+            _vista(vid, eid, "parado", box, start, raw)
+            ch = retentar.get("chegada") or {}
+            if ch.get("key") and not ch.get("veiculo"):
+                ch["veiculo"] = vid
+                _vaga_id(vid, ch["key"], ch.get("inicio") or ch["fim"], None, ch.get("desc"), "chegando",
+                         "vaga", eid, now, fim=ch["fim"])
+        else:
+            log(f"{eid}: vaga {retentar['key'][-6:]} segue sem id ({desfecho}, tentativa {retentar['tentativas']})")
+        CADASTRO.salvar()
+        return vid
+    if VAGA and direcao in ("chegando", "saindo", "parado") and fonte_recorte != "snapshot":
+        vid, desfecho = _vaga_aprender(eid, vis, start, last, box, trilha, direcao, vid, desfecho, desc_json, now)
     # item 1 (decisão 0011): guarda o recorte de TODA visita — mas uma 2ª observação do MESMO evento
     # (a regra da cerca relê o evento 3 min depois) não grava por cima de um recorte bom: em 03/12/2026
     # 06:38 o pedestre da cerca apagou o carro das 06:35 (visita 819sq4) — o card passou a mostrar o
@@ -1077,6 +1244,8 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         log(f"{eid}: recorte da 1ª observação mantido ({desfecho} agora)")
     if vid and any(eid in x.referencias for x in CADASTRO.reg.veiculos):
         (REFS / f"{eid}.jpg").write_bytes(raw)
+    if vid and fonte_recorte != "snapshot" and desfecho not in RUINS and not (desc and sem_veiculo(desc)):
+        _vista(vid, eid, direcao, box, start, raw)
     vis["veiculo"] = vid
     if travessia:
         ULTIMA_TRAVESSIA.clear()
@@ -1085,7 +1254,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     with VEIC_LOG.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"ts": now, "visita": eid, "inicio": start, "box": box, "veiculo": vid,
                              "novo": novo_veiculo, "desfecho": desfecho, "galeria": probs_log,
-                             "desc": desc.to_json() if desc else None,
+                             "desc": desc_json,
                              "lente": VEICULOS_LENTE, **({"dom": v.dom} if v.dom else {}),
                              **({"tentativas": tentativas} if tentativas and RECORTE_TRAVESSIA == "v2" else {}),
                              **({"recorte": fonte_recorte} if fonte_recorte else {}),

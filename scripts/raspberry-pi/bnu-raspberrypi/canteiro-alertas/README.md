@@ -216,6 +216,29 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   three Saveiro crossings with good crops stay undecided because the gallery splits its vote
   between V-016 and V-021 (one car, two ids). Trucks: no type changed, measured delay 0–1.75 s.
 
+- **Viewpoint references and parking spots (`VISTAS`, `VAGA`; home-ara decision 0011, addendum
+  2026-12-08 (2)).** The Saveiro parked beside the barracão on 08/12 (07:12–10:07, seen from
+  behind, half hidden by the BANHEIRO door) became three "sem identificação" items: the gallery
+  only showed each candidate's 2 latest sharp references — all of them passing views — and each
+  Frigate event of the parked car after a 20 min gap opened a new visit. `VISTAS=1`: every
+  identified observation becomes a *view* of its vehicle — `chegando` (front), `saindo` (rear) or
+  `parado` (with its box, i.e. the spot), the latest 2/2/4 (`vistas` in `veiculos.json`, photo in
+  `refs/`; seeded on first start from the recognised visits in `veiculos.jsonl` that still have a
+  crop) — and the gallery shows each candidate 1 view from the SAME viewpoint as the new photo
+  (parked: the same spot first) + 1 from the opposite one. `VAGA=1`: a parked observation opens a
+  spot that does not close after 20 min — the parked car stays the same car until the camera sees
+  an exit that starts there, another car's arrival ends there, 6 h without a sighting, or the
+  day turns (`canteiro.veiculos.VisitasAbertas(vaga=True)`; `abertas.json` becomes
+  `{abertas, chegadas}`, the old list still loads). The id flows between the arrival that ended
+  in the spot (even when read later), any parked observation recognised there (up to
+  `VAGA_TENTATIVAS` tries, never creating a vehicle) and the exit that starts there; an exit with
+  a DIFFERENT id closes the spot without taking its name. An observation that gets its id from
+  the spot gets a new `veiculos.jsonl` line for the same visit with `desfecho: vaga` and
+  `vaga: {por, evento}`; spot `fim` lines carry `vaga: saida | chegada`. Backtest: parked Saveiro
+  0/4 → 4/4 recognised; 24 parked observations 27/11–08/12, 15 without id → 1, none wrong.
+  Replay of 08/12 in the container (nothing sent): 1 → 7 of 7 observations identified, the card
+  goes from 4 items (three unidentified) to 2. Both default off (= as until 08/12/2026).
+
 ## Vehicle registry (home-ara decision 0011, since 09/10/2026)
 
 **Only the fixed lens learns** (`VEICULOS_LENTE`, default = `ENTRADA_LENTE` = `canteiro_fixa`;

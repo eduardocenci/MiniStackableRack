@@ -2613,7 +2613,10 @@ def _avisar_smoke(itens: list[dict], agora: float) -> list[str]:
     return enviados
 
 
-CHIP_COMO = {"conhecido": ("RECONHECIDO", GREEN), "novo": ("NOVO", AMBER), "promovido": ("CONFIRMADO", GREEN)}
+CHIP_COMO = {"conhecido": ("RECONHECIDO", GREEN), "novo": ("NOVO", AMBER), "promovido": ("CONFIRMADO", GREEN),
+             # canteiro-alertas VAGA=1 (adendo 0011, 08/12/2026): o id veio da vaga — da chegada que terminou
+             # nela, da saída que começou nela ou de outra observação reconhecida no mesmo lugar
+             "vaga": ("PELA VAGA", BLUE)}
 
 
 def _top(d: dict) -> str:

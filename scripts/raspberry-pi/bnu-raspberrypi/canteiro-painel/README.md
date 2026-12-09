@@ -88,7 +88,9 @@ rotation as soon as they are known.
   Saveiro, branca") — never a person; the V-NNN closes line 2. A chip at the bottom right of the
   photo says how it was recognised, from the day's first visit: RECONHECIDO (gallery), NOVO,
   CONFIRMADO (promoted by Eduardo on the vehicles page), LIGADO · CONTINUAÇÃO / LETREIRO / GALERIA
-  (linked on its own) or SEM IDENTIFICAÇÃO; the hour box says when it was seen, first – last
+  (linked on its own), PELA VAGA (canteiro-alertas `VAGA=1`, 2026-12-08: the id came from the
+  parking spot — the arrival that ended there, the exit that started there or another observation
+  recognised in it) or SEM IDENTIFICAÇÃO; the hour box says when it was seen, first – last
   sighting of the day ("06:35 – 08:35"; the last = the latest of the observations and of each
   visit's end) — no lens is named (Eduardo 03/12/2026). Photo = the PT2 crop accepted for any of the day's visits (whole, over a blurred
   fill of itself), else the fixed lens' crop. All of it comes from
