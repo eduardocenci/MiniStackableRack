@@ -1636,6 +1636,9 @@ def render() -> Image.Image:
     # to show twice: the truck and the item). Checked box = the supplier was identified today
     # (camera + Claudinho >= HOJE_CONF, or a tagged device on the Wi-Fi) - presence, NOT "done":
     # green stays for what a Diário recorded.
+    # Smaller type in this card (pedido Eduardo 09/12/2026): 20/17 px, the sizes VENCIMENTOS uses next to
+    # VEÍCULOS NA OBRA, instead of 24/20 - long items took three lines and pushed the concluded ones out.
+    f3b, f3s = font(F_BODY, 20), font(F_BODY, 17)
     dj = CACHE["diario"]["data"]
     xa, y, xb, ye = head("entregas", "FORNECEDORES NA OBRA", f"{WD_PT[now.weekday()]} {now:%d/%m}", "diario")
     if dj:
@@ -1663,38 +1666,38 @@ def render() -> Image.Image:
                     font=f_s, fill=DIM)
             fonte = " · ".join(x for x in ("pela câmera" if any(not r.get("rede") for r in presentes) else "",
                                            "pela rede" if any(r.get("rede") for r in presentes) else "") if x)
-            dr.text((xb - dr.textlength(fonte, font=f_bs), y + 2), fonte, font=f_bs, fill=BLUE)
+            dr.text((xb - dr.textlength(fonte, font=f3s), y + 2), fonte, font=f3s, fill=BLUE)
             y += 27
             for i, r in enumerate(presentes):
-                if y + 56 > ye - 120:                    # always leave room for the Diário's sections
-                    dr.text((xa, y - 2), f"+ {len(presentes) - i}", font=f_bs, fill=DIM)
+                if y + 46 > ye - 120:                    # always leave room for the Diário's sections
+                    dr.text((xa, y - 2), f"+ {len(presentes) - i}", font=f3s, fill=DIM)
                     y += 24
                     break
                 ok = r["box"] == "ok"                    # confirmed in the group: green ✓ (Eduardo 20/11/2026)
                 on = r["box"] == "on" or ok
                 cc = GREEN if ok else BLUE if on else AMBER if r["box"] == "fraco" else DIM
-                dr.rounded_rectangle((xa - 1, y + 8, xa + 15, y + 24), radius=3, fill=cc if on else None, outline=cc, width=2)
+                dr.rounded_rectangle((xa - 1, y + 6, xa + 13, y + 20), radius=3, fill=cc if on else None, outline=cc, width=2)
                 if on:
-                    dr.line([(xa + 3, y + 16), (xa + 6, y + 20), (xa + 12, y + 12)], fill=CARD, width=3)
-                dr.text((xa + 24, y), fit(dr, r["titulo"], f_b, tw), font=f_b, fill=FG)
-                y += 28
-                sw = dr.textlength(r["st"], font=f_bs)
-                dr.text((xb - sw, y), r["st"], font=f_bs, fill=BLUE if on else DIM)
+                    dr.line([(xa + 2, y + 13), (xa + 5, y + 17), (xa + 10, y + 9)], fill=CARD, width=3)
+                dr.text((xa + 24, y), fit(dr, r["titulo"], f3b, tw), font=f3b, fill=FG)
+                y += 24
+                sw = dr.textlength(r["st"], font=f3s)
+                dr.text((xb - sw, y), r["st"], font=f3s, fill=BLUE if on else DIM)
                 det = r["det"]                           # no room: drop the last note rather than cut a word
-                while " · " in det and dr.textlength(det, font=f_bs) > tw - sw - 12:
+                while " · " in det and dr.textlength(det, font=f3s) > tw - sw - 12:
                     det = det.rsplit(" · ", 1)[0]
-                dr.text((xa + 24, y), fit(dr, det, f_bs, int(tw - sw - 12)), font=f_bs,
+                dr.text((xa + 24, y), fit(dr, det, f3s, int(tw - sw - 12)), font=f3s,
                         fill=GREEN if ok else AMBER if r["box"] == "fraco" else DIM)
-                y += 28
+                y += 22
             y += 4
 
         def bloco(e: dict, done: bool, maxl: int, draw: bool) -> int:
             """Height of one delivery; draws it at y when asked."""
             c = GREEN if done else col.get(e["status"], DIM)
             dia = e.get("_dia", dd)
-            lines = wrap(dr, e["o_que"], f_b, tw)
+            lines = wrap(dr, e["o_que"], f3b, tw)
             if len(lines) > maxl:
-                lines = lines[:maxl - 1] + [fit(dr, " ".join(lines[maxl - 1:]), f_b, tw)]
+                lines = lines[:maxl - 1] + [fit(dr, " ".join(lines[maxl - 1:]), f3b, tw)]
             # The Diário writes from its own day ("executada ontem"): on the panel, days later, that
             # reads wrong - relative words become that day's date. And it often says the same thing
             # twice ("no canteiro até 19/11" / "no canteiro"): a concluded item shows it ONCE, in
@@ -1714,36 +1717,36 @@ def render() -> Image.Image:
             if done and not re.search(r"\d{1,2}/\d{1,2}", st):   # every concluded item says its day
                 st = f"{WD_PT[dia.weekday()]} {dia:%d/%m}"
             det = " · ".join(t for t in (re.sub(r"^CON-\d+\w?\s*", "", e["contrato"]).strip("—-– "), prev) if t)
-            sw = dr.textlength(st, font=f_bs)
+            sw = dr.textlength(st, font=f3s)
             # A short status sits on the right of the grey line. A long one ("'marcar a
             # concretagem' é item do plano", 16/11/2026) left the grey text no room and was drawn
             # over it: past half of the width the status takes its own line(s) under the grey text.
             largo = sw > tw * 0.5
             dw = tw if largo else int(tw - sw - 14)
-            dl = wrap(dr, det, f_bs, dw)[:2] if det else []
+            dl = wrap(dr, det, f3s, dw)[:2] if det else []
             if len(dl) == 2:
-                dl[1] = fit(dr, " ".join(wrap(dr, det, f_bs, dw)[1:]), f_bs, tw)
-            sl = wrap(dr, st, f_bs, tw)[:2] if largo else []
+                dl[1] = fit(dr, " ".join(wrap(dr, det, f3s, dw)[1:]), f3s, tw)
+            sl = wrap(dr, st, f3s, tw)[:2] if largo else []
             if len(sl) == 2:
-                sl[1] = fit(dr, " ".join(wrap(dr, st, f_bs, tw)[1:]), f_bs, tw)
+                sl[1] = fit(dr, " ".join(wrap(dr, st, f3s, tw)[1:]), f3s, tw)
             if draw:
                 if done or e["status"] in col:
-                    dr.ellipse((xa, y + 9, xa + 14, y + 23), fill=c)
+                    dr.ellipse((xa, y + 7, xa + 12, y + 19), fill=c)
                 else:                                   # expected, nothing happened yet: hollow
-                    dr.ellipse((xa, y + 9, xa + 14, y + 23), fill=None, outline=DIM, width=2)
+                    dr.ellipse((xa, y + 7, xa + 12, y + 19), fill=None, outline=DIM, width=2)
                 yy = y
                 for ln in lines:
-                    dr.text((xa + 24, yy), ln, font=f_b, fill=FG)
-                    yy += 28
+                    dr.text((xa + 24, yy), ln, font=f3b, fill=FG)
+                    yy += 24
                 if not largo:
-                    dr.text((xb - sw, yy), st, font=f_bs, fill=c)
+                    dr.text((xb - sw, yy), st, font=f3s, fill=c)
                 for ln in dl:
-                    dr.text((xa + 24, yy), ln, font=f_bs, fill=DIM)
-                    yy += 25
+                    dr.text((xa + 24, yy), ln, font=f3s, fill=DIM)
+                    yy += 21
                 for ln in sl:
-                    dr.text((xa + 24, yy), ln, font=f_bs, fill=c)
-                    yy += 25
-            return 28 * len(lines) + 25 * max(1, len(dl) + len(sl)) + 9
+                    dr.text((xa + 24, yy), ln, font=f3s, fill=c)
+                    yy += 21
+            return 24 * len(lines) + 21 * max(1, len(dl) + len(sl)) + 8
 
         secs = [("PREVISTO", falta, False, f"diário de {WD_PT[dd.weekday()]} {dd:%d/%m}"),
                 ("CONCLUÍDO RECENTEMENTE", feitos, True, "")]
@@ -1760,15 +1763,15 @@ def render() -> Image.Image:
                 break
             dr.text((xa, y), titulo, font=f_s, fill=DIM)
             if nota:
-                dr.text((xb - dr.textlength(nota, font=f_bs), y + 2), nota, font=f_bs, fill=DIM)
+                dr.text((xb - dr.textlength(nota, font=f3s), y + 2), nota, font=f3s, fill=DIM)
             y += 27
             if not lista:
-                dr.text((xa, y), "nada previsto no último diário", font=f_bs, fill=DIM)
+                dr.text((xa, y), "nada previsto no último diário", font=f3s, fill=DIM)
                 y += 30
             for i, e in enumerate(lista):
                 h = bloco(e, done, maxl, False)
                 if y + h > ye:
-                    dr.text((xa, y - 4), f"+ {len(lista) - i}", font=f_bs, fill=DIM)
+                    dr.text((xa, y - 4), f"+ {len(lista) - i}", font=f3s, fill=DIM)
                     break
                 bloco(e, done, maxl, True)
                 y += h
