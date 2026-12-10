@@ -18,7 +18,7 @@ Sub-commands of one script (decisão Eduardo 09/09/2026, "execute, deploy"):
                                  vehicle of yesterday, the four lenses of the site, to the PRIVATE
                                  Drive folder CeuAzulInterno/Veiculos/<YYYY-MM>/<D>/ (outside CeuAzul/,
                                  which is shared) + a copy of the vehicle register's photos in
-                                 cadastro/. Without --date it makes up for the last ARQ_DIAS days
+                                 cadastro/ (one tar a month). Without --date it makes up for the last ARQ_DIAS days
                                  (a day is done when its indice.json is there).
   print [--date D]               Print-only role (mia-raspberrypi): prints Diario/<D>/resumo.pdf
                                  once (marker printed-<host>.json; per-day flock like publish).
@@ -72,6 +72,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import traceback
 import urllib.error
@@ -1089,7 +1090,7 @@ def cmd_veiculos(d: dt.date | None, force: bool) -> int:
         try:
             idx = arquivar_dia(dia, tmp, ids)
             if idx["fotos"]:
-                run(["rclone", "copy", str(tmp), remoto, "--transfers", "4"], timeout=3600, check=True)
+                run(["rclone", "copy", str(tmp), remoto, "--transfers", "8"], timeout=5400, check=True)
             (tmp / "indice.json").write_text(json.dumps(idx, ensure_ascii=False, indent=1), encoding="utf-8")
             run(["rclone", "copyto", str(tmp / "indice.json"), f"{remoto}/indice.json"], timeout=300, check=True)
             log(f"veículos {dia}: {idx['veiculos']} veículo(s), {idx['fotos']} foto(s) {idx['fontes']}, "
@@ -1098,15 +1099,22 @@ def cmd_veiculos(d: dt.date | None, force: bool) -> int:
             fail(f"arquivo de veículos {dia}: {ex}")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-    # the register's own photos live only on the Pi's SD card (and crops/ is pruned after 60 days)
+    # the register's own photos live only on the Pi's SD card (and crops/ is pruned after 60 days): one tar
+    # a month, rewritten every night — Drive takes ~0.2 file/s, the register has more than a thousand
     if ARQ_CADASTRO.exists():
         try:
-            run(["rclone", "copy", str(ARQ_CADASTRO), f"{ARQ_REMOTE}/cadastro", "--transfers", "4",
-                 "--include", "/{refs,crops,painel}/**", "--include", "/veiculos.json", "--include", "/veiculos.jsonl"],
-                timeout=3600, check=True)
-            log("cadastro de veículos copiado para o Drive")
+            tmp = Path(tempfile.mkdtemp(prefix="cadastro-"))
+            tar = tmp / f"cadastro-{hoje:%Y-%m}.tar"
+            with tarfile.open(tar, "w") as tf:
+                for nome in ("veiculos.json", "veiculos.jsonl", "refs", "crops", "painel"):
+                    if (ARQ_CADASTRO / nome).exists():
+                        tf.add(ARQ_CADASTRO / nome, arcname=nome)
+            run(["rclone", "copyto", str(tar), f"{ARQ_REMOTE}/cadastro/{tar.name}"], timeout=3600, check=True)
+            log(f"cadastro de veículos copiado para o Drive ({tar.stat().st_size / 1e6:.0f} MB)")
         except Exception as ex:  # noqa: BLE001
             fail(f"cópia do cadastro de veículos: {ex}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
     return 1 if FAILURES else 0
 
 

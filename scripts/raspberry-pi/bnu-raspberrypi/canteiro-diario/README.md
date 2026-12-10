@@ -64,8 +64,8 @@ vehicle — the instants in which it shows whole (home-ara `canteiro.quadros`, w
 track × recording offset) plus the instants of the vehicles sheet. Folder
 `CeuAzulInterno/Veiculos/<YYYY-MM>/<D>/` in Eduardo's Drive: `HHMMSS_<lens>[_V-NNN]_<event>.jpg` +
 `indice.json` (every event, its photos and the source of each: `rec` full resolution · `sub` 640×480 twin
-when the main recording has no segment · `snap` Frigate's own picture). `cadastro/` beside it is the only
-backup of the vehicle register's photos (`/var/lib/canteiro-alertas/veiculos/{refs,crops,painel}`).
+when the main recording has no segment · `snap` Frigate's own picture). `cadastro/cadastro-<YYYY-MM>.tar` beside it, rewritten
+every night, is the only backup of the vehicle register's photos (`/var/lib/canteiro-alertas/veiculos/{refs,crops,painel}`).
 **Private on purpose**: `CeuAzul/` is shared with the family and with Arquipolis, and these frames show
 plates and faces — never move this folder into it, never `rclone link` it, nothing goes to a group. A day
 is done when its `indice.json` is in Drive; without `--date` the job makes up for the last `ARQ_DIAS` (8)
