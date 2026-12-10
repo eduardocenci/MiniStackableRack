@@ -436,12 +436,12 @@ canteiro-vigia videos, `canteiro-clipe` and the watchdog frame, which stay clean
 
 Pedido Eduardo 30/11/2026: the panel's VEÍCULOS NA OBRA card changes every 5 s (the PT2 live
 view every second), faster than the 30 s the PNG is fetched. `canteiro-painel` draws the card and
-serves it as one raw I420 picture 394×388 (440×376 until 09/12/2026; `/veic/tv.json` = `{x, y, w, h, key}`,
+serves it as one raw I420 picture 478×388 (440×376 until 09/12/2026; `/veic/tv.json` = `{x, y, w, h, key}`,
 `/veic/tv/<key>.yuv`).
 
 - `canteiro-mosaico.py`, class `Card`: a poll thread (1 s) fetches each new key into a fifth
   block of the raw frame, 388 rows (the picture at its left); the encoder crops it and
-  `overlay`s it on the panel at (1512, 322) — (376, 334) until 09/12/2026 — before the panel is
+  `overlay`s it on the panel at (1428, 322) — (376, 334) until 09/12/2026 — before the panel is
   stacked — **`mosaico-tv` only**. The defaults of `VEIC_X/Y/W/H` in the script follow canteiro-painel's
   `VEIC_GEO`: change both together.
 - Geometry checked against `/veic/tv.json` (`VEIC_X/Y/W/H`); a mismatch, the panel away for 30 s
