@@ -189,7 +189,7 @@ MINIATURAS_STALE_S = float(E("MINIATURAS_STALE_S", "300"))
 # VEÍCULOS NA OBRA card (2026-11-30): where it sits in the 1920 x PANEL_H panel - must match
 # canteiro-painel's VEIC_GEO (checked against /veic/tv.json); only with the 1920x720 band.
 VEIC_URL = E("VEIC_URL", "http://10.1.1.123:8557/veic").rstrip("/") if PANEL_H == 720 else ""
-CX, CY, CW, CH = (int(E(k, d)) for k, d in (("VEIC_X", "376"), ("VEIC_Y", "360"), ("VEIC_W", "440"), ("VEIC_H", "350")))
+CX, CY, CW, CH = (int(E(k, d)) for k, d in (("VEIC_X", "1512"), ("VEIC_Y", "322"), ("VEIC_W", "394"), ("VEIC_H", "388")))
 CBH = CH if VEIC_URL else 0                 # rows of the card block in the raw frame
 CYS, CCS = W * CBH, W * CBH // 4
 CFRAME = CW * CH * 3 // 2

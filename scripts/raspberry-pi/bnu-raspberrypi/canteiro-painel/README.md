@@ -107,16 +107,16 @@ rotation as soon as they are known.
   (`VEIC_LIVE_SLIDE_S`, pedido Eduardo 01/12/2026) — the other slides keep 5 s. Frigate's `car`
   threshold on this lens is 0.6 (the model has no truck class; pump and mixer score 0.6–0.8).
 - **One picture, three places** — the rotation runs here (`veic_loop`, 4 Hz) and draws the card
-  (440×350 at x=376, y=360 of the 1920×720 band, `VEIC_GEO`; 440×376 at y=334 until 09/12/2026, when
-  the filmstrip thumbnails went from 56×32 to 28×16 so VENCIMENTOS above holds one more title —
-  pedido Eduardo): the PNG carries the slide of its
+  (394×388 at x=1512, y=322 of the 1920×720 band, `VEIC_GEO` — under PLANO DA SEMANA, at the right of
+  ENERGIA / INTERNET; until 09/12/2026 it was the foot of the VENCIMENTOS column, 440×376 and that
+  morning 440×350 with the thumbnails halved to 28×16): the PNG carries the slide of its
   minute; `/live` lays `/veic/card.jpg` over the PNG (`/veic.json` every second: geometry, current
   key, items, the filmstrip's keys) and a click on the photo or a thumbnail opens that vehicle big
   (`/veic/foto/<key>.jpg`, up to 1600 px; the PT2 refreshes every second while open); the TV gets the
   same picture as raw I420 (`/veic/tv.json` → `{x, y, w, h, key}`, `/veic/tv/<key>.yuv`), burned in by
   canteiro-mosaico.
 - The owner of a `V-NNN` never comes here (decision 0011): type, colour, id, times.
-- `VEIC=0` = no card (the column goes back to VENCIMENTOS alone). Test a past instant without the
+- `VEIC=0` = no card (ENERGIA and INTERNET take the width of the column). Test a past instant without the
   service: `VEIC_AGORA=2026-11-30T11:38` (a fake clock: nothing after it) + `PAINEL_HOJE=2026-11-30`
   in a throw-away container with `/var/lib/canteiro-alertas:/alertas:ro`, `--once out.png`.
 
@@ -238,7 +238,14 @@ a contact opens its vehicles, their visit dates and the evidence frames (pedido 
   than its window and PLANO DA SEMANA gives an item a second line when all of them fit.
 - `DET_CAMERAS=canteiro_fixa,canteiro,canteiro2_fixa`: the detection thumbnails follow the three
   lenses on screen, left to right.
-- **ENERGIA E INTERNET** (foot of the plan column, `EI_H`): the canteiro's nobreak
+- **Right-hand column** (pedido Eduardo 09/12/2026, option 1 of two mock-ups): PLANO DA SEMANA in
+  smaller type (24 → 18) and 300 px tall (`PLANO_H`, ten items); under it, at the left (190 px), the
+  cards **ENERGIA** over **INTERNET** — now · autonomy / latency · outages in 24 h / 7 d / 30 d · the last
+  24 h as a strip — and at the right VEÍCULOS NA OBRA. VENCIMENTOS has the whole second column: six
+  titles with their PAGAR line plus the AGUARDANDO ENTREGA row fit. The list of the outages (time,
+  duration, cause) left the panel that day; it is in `/painel.json` → `link.quedas` (35 days; the cause
+  only for the last 24 h).
+- **ENERGIA E INTERNET** (until 09/12/2026 one card 318 px tall): the canteiro's nobreak
   (`ARA_UPS_URL`, ups-monitor on ara-raspberrypi2), the antenna's own view (`ARA_ANT_URL`,
   canteiro-relay-vigia `:8796`) and Blumenau's view measured here - a TCP connect to
   `LINK_HOSTS` every `LINK_EVERY_S` (15 s); `LINK_DOWN_N` (2) failures in a row open an outage,
