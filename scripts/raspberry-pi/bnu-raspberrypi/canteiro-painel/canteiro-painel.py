@@ -90,7 +90,8 @@ ARA_NTO_URL = E("ARA_NTO_URL", "http://ara-raspberrypi2:5000")
 # own view (canteiro-relay-vigia :8796) and, measured HERE, whether Blumenau reaches the canteiro.
 ARA_UPS_URL = E("ARA_UPS_URL", "http://ara-raspberrypi2:8795")   # "" = no card
 ARA_ANT_URL = E("ARA_ANT_URL", "http://ara-raspberrypi2:8796")
-EI_H = int(E("EI_H", "318"))                 # height of the card, at the foot of the plan column
+PLANO_H = int(E("PLANO_H", "300"))           # tall band: PLANO DA SEMANA; under it ENERGIA, INTERNET and VEÍCULOS
+EI_W = 190                                   # width of the ENERGIA and INTERNET cards
 LINK_HOSTS = [h for h in E("LINK_HOSTS", "ara-raspberrypi2:8554,ara-raspberrypi2:8795").split(",") if h]
 LINK_EVERY_S = int(E("LINK_EVERY_S", "15"))
 LINK_DOWN_N = int(E("LINK_DOWN_N", "2"))     # failed probes in a row = the canteiro is unreachable (30 s)
@@ -1188,6 +1189,16 @@ def link_causa(e: list, ups: dict | None, ant: dict | None) -> str:
     return "só o caminho até Blumenau"
 
 
+def link_json() -> dict:
+    """/painel.json `link`: the canteiro seen from Blumenau - outages of 35 days; the cause (power,
+    satellite...) only inside the 24 h the antenna's minutes cover, None before that."""
+    agora = time.time()
+    r, u, ant = link_resumo(agora), CACHE["ups"]["data"], CACHE["antena"]["data"]
+    return {"desde": r["desde"], "fora": r["fora"], **{k: r[k] for k in ("24h", "7d", "30d")},
+            "quedas": [{"ini": e[0], "fim": e[1], "causa": link_causa(e, u, ant) if e[0] > agora - 86400 else None}
+                       for e in r["eps"]]}
+
+
 def _iso_ts(s: str) -> float:
     try:
         return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%S%z").timestamp()
@@ -1263,15 +1274,17 @@ def render() -> Image.Image:
              "venc": (x2, top, x2 + w2, bot),
              "entregas": (x3, top, x3 + w3, bot),
              "plano": (x4, top, W - pad, bot)}
-    # tall band (1920x720): the plan column gives its foot to ENERGIA E INTERNET
+    # tall band (1920x720): under the plan, at the left ENERGIA over INTERNET, at the right VEÍCULOS
+    # NA OBRA (pedido Eduardo 09/12/2026: VENCIMENTOS got the whole second column). The vehicles
+    # card is a picture drawn by the rotation thread (veic_card) and pasted at the end.
     ei_on = "ups" in SOURCES and H >= 700
+    if ei_on or VEIC_ON:
+        pe = top + PLANO_H + gap
+        boxes["plano"] = (x4, top, W - pad, top + PLANO_H)
     if ei_on:
-        boxes["plano"] = (x4, top, W - pad, bot - EI_H - gap)
-        boxes["ei"] = (x4, bot - EI_H, W - pad, bot)
-    # VEÍCULOS NA OBRA (30/11/2026): the foot of the VENCIMENTOS column; the card itself is a
-    # picture drawn by the rotation thread (veic_card) and pasted at the end
-    if VEIC_ON:
-        boxes["venc"] = (x2, top, x2 + w2, VEIC_GEO[1] - gap)
+        xe, meio = (x4 + EI_W if VEIC_ON else W - pad), (pe + bot) // 2
+        boxes["energia"] = (x4, pe, xe, meio - gap // 2)
+        boxes["internet"] = (x4, meio + gap // 2, xe, bot)
     for b in boxes.values():
         dr.rounded_rectangle(b, radius=10, fill=CARD, outline=LINE)
 
@@ -1404,9 +1417,9 @@ def render() -> Image.Image:
 
     # 2 — titles falling due
     d = CACHE["venc"]["data"]
-    # Next to VEÍCULOS NA OBRA the card is ~240 px tall: smaller type (pedido Eduardo 30/11/2026: at
-    # least three titles with their PAGAR / A CONFERIR line), and the "older open titles" count goes
-    # up to the title line instead of taking a line of its own.
+    # Tall band: smaller type (pedido Eduardo 30/11/2026; since 09/12/2026 the card has the whole column,
+    # six titles with their PAGAR / A CONFERIR line fit), and the "older open titles" count goes up
+    # to the title line instead of taking a line of its own.
     cv = VEIC_ON
     fb, fbs = (font(F_BODY, 20), font(F_BODY, 16)) if cv else (f_b, f_bs)
     LN, LS, LSEC, LPLUS = (24, 22, 24, 22) if cv else (28, 29, 27, 26)
@@ -1781,7 +1794,8 @@ def render() -> Image.Image:
                 y += h
             y += 6
 
-    # 4 — week plan
+    # 4 — week plan (type 24 -> 18 on 09/12/2026, pedido Eduardo: a shorter card, VEÍCULOS under it)
+    p_b, p_s, p_h, p_x = font(F_BODY, 18), font(F_BODY, 16), font(F_SEMI, 18), font(F_HEAD, 24)
     pl = CACHE["plano"]["data"]
     xa, y, xb, ye = head("plano", f"PLANO DA SEMANA {pl['week']}" if pl else "PLANO DA SEMANA", pl["range"] if pl else "", "plano")
     if pl:
@@ -1795,195 +1809,142 @@ def render() -> Image.Image:
         real = [dict(r, item=r["t"]) for r in (pl.get("real") or [])]
         usados: set[int] = set()
         # two lines per item when all of them fit - counting only the items that need the second
-        _pw = int(xb - xa - 24 - 150)
-        pmax = 2 if y + sum(30 + (28 if len(wrap(dr, i, f_b, _pw)) > 1 else 0) for i in itens) <= ye else 1
+        _pw = int(xb - xa - 20 - 150)
+        pmax = 2 if y + sum(23 + (21 if len(wrap(dr, i, p_b, _pw)) > 1 else 0) for i in itens) <= ye else 1
         for it in itens:
-            if y + 30 > ye:
+            if y + 23 > ye:
                 break
             rm = _match(it, real) if real else None
             if rm:
                 usados.add(id(rm))
             if rm and rm["x"]:
-                dr.ellipse((xa, y + 9, xa + 14, y + 23), fill=None, outline=RED, width=2)
-                txt = fit(dr, it, f_b, int(xb - xa - 24))
-                dr.text((xa + 24, y), txt, font=f_b, fill=DIM)
-                dr.line((xa + 24, y + 17, xa + 24 + dr.textlength(txt, font=f_b), y + 17), fill=DIM, width=2)
-                y += 30
+                dr.ellipse((xa, y + 7, xa + 11, y + 18), fill=None, outline=RED, width=2)
+                txt = fit(dr, it, p_b, int(xb - xa - 20))
+                dr.text((xa + 20, y), txt, font=p_b, fill=DIM)
+                dr.line((xa + 20, y + 13, xa + 20 + dr.textlength(txt, font=p_b), y + 13), fill=DIM, width=2)
+                y += 23
                 continue
             m = {"status": "ok", "status_label": ""} if rm else _match(it, marks)
             c = col.get(m["status"], DIM) if m else LINE
-            dr.ellipse((xa, y + 9, xa + 14, y + 23), fill=c if m else None, outline=c if m else DIM, width=2)
+            dr.ellipse((xa, y + 7, xa + 11, y + 18), fill=c if m else None, outline=c if m else DIM, width=2)
             st = m["status_label"] if m and m["status"] != "ok" else ""   # green dot says "concluído"
-            sw = dr.textlength(st, font=f_bs) if st else 0
+            sw = dr.textlength(st, font=p_s) if st else 0
             if st:
-                dr.text((xb - sw, y + 3), st, font=f_bs, fill=c)
-            pw = int(xb - xa - 24 - sw - (14 if st else 0))
-            lns = wrap(dr, it, f_b, pw)
+                dr.text((xb - sw, y + 2), st, font=p_s, fill=c)
+            pw = int(xb - xa - 20 - sw - (14 if st else 0))
+            lns = wrap(dr, it, p_b, pw)
             if len(lns) > pmax:
-                lns = lns[:pmax - 1] + [fit(dr, " ".join(lns[pmax - 1:]), f_b, pw)]
+                lns = lns[:pmax - 1] + [fit(dr, " ".join(lns[pmax - 1:]), p_b, pw)]
             for ln in lns:
-                dr.text((xa + 24, y), ln, font=f_b, fill=FG)
-                y += 28
+                dr.text((xa + 20, y), ln, font=p_b, fill=FG)
+                y += 21
             y += 2
         # What was done beyond the plan is listed in full, under its own heading - it comes before
         # next week's plan, which only gets the room that is left (pedido Eduardo 15/11/2026).
         extras = [r for r in real if id(r) not in usados and not r["x"]]
-        if extras and y + 28 + 28 <= ye:
+        if extras and y + 22 + 28 <= ye:
             y += 4
-            dr.text((xa, y), f"ALÉM DO PLANO — {len(extras)} FEITO{'S' if len(extras) > 1 else ''}", font=f_s, fill=GREEN)
-            y += 28
+            dr.text((xa, y), f"ALÉM DO PLANO — {len(extras)} FEITO{'S' if len(extras) > 1 else ''}", font=p_h, fill=GREEN)
+            y += 22
             for i, r in enumerate(extras):
-                if y + 28 > ye:
-                    dr.text((xa + 24, y - 2), f"+ {len(extras) - i}", font=f_bs, fill=DIM)
+                if y + 22 > ye:
+                    dr.text((xa + 20, y - 2), f"+ {len(extras) - i}", font=p_s, fill=DIM)
                     break
-                lns = wrap(dr, r["t"], f_b, int(xb - xa - 24))
-                if y + 28 * len(lns) > ye:            # no room for the whole text: one line, cut
-                    lns = [fit(dr, r["t"], f_b, int(xb - xa - 24))]
-                dr.text((xa + 1, y - 3), "+", font=f_t, fill=GREEN)
+                lns = wrap(dr, r["t"], p_b, int(xb - xa - 20))
+                if y + 22 * len(lns) > ye:            # no room for the whole text: one line, cut
+                    lns = [fit(dr, r["t"], p_b, int(xb - xa - 20))]
+                dr.text((xa + 1, y - 3), "+", font=p_x, fill=GREEN)
                 for ln in lns:
-                    dr.text((xa + 24, y), ln, font=f_b, fill=FG)
-                    y += 28
+                    dr.text((xa + 20, y), ln, font=p_b, fill=FG)
+                    y += 22
                 y += 1
         nx = pl.get("proxima")
-        if nx and y + 60 < ye:
+        if nx and y + 46 < ye:
             y += 6
-            dr.text((xa, y), f"PRÓXIMA — SEMANA {nx['week']} ({nx['range']})", font=f_s, fill=DIM)
-            y += 28
+            dr.text((xa, y), f"PRÓXIMA — SEMANA {nx['week']} ({nx['range']})", font=p_h, fill=DIM)
+            y += 22
             for it in nx["itens"]:
-                if y + 26 > ye:
+                if y + 20 > ye:
                     break
-                dr.text((xa, y), fit(dr, "· " + it, f_bs, int(xb - xa)), font=f_bs, fill=DIM)
-                y += 26
-    # 5 — ENERGIA E INTERNET of the canteiro (28/11/2026): the nobreak and the internet in the same
-    # grammar - now · outages in 24 h / 7 d / 30 d - over two aligned 24 h strips, so an internet
-    # outage under a power outage reads as cause and effect; then the outages themselves.
+                dr.text((xa, y), fit(dr, "· " + it, p_s, int(xb - xa)), font=p_s, fill=DIM)
+                y += 20
+    # 5 — ENERGIA and INTERNET of the canteiro (28/11/2026; two small cards since 09/12/2026): the same
+    # grammar in both - now · outages in 24 h / 7 d / 30 d · the last 24 h as a strip, one over the
+    # other, so an internet outage under a power outage reads as cause and effect. The list of the
+    # outages with their causes left the panel that day: /painel.json `link`.
     if ei_on:
         u, ant = CACHE["ups"]["data"], CACHE["antena"]["data"]
-        xa, y, xb, ye = head("ei", "ENERGIA E INTERNET", "canteiro", "ups")
         agora = time.time()
         lk = link_resumo(agora)
-        f_n2, f_x = font(F_HEAD, 46), font(F_BODY, 15)
-        GREY = (104, 112, 126)
+        f_h, f_n2, f_m, f_x = font(F_HEAD, 26), font(F_HEAD, 43), font(F_BODY, 18), font(F_BODY, 15)
 
-        def faixa(y: int, num: str, cor, l1: str, c1, l2: str, cont: list) -> None:
-            dr.text((xa, y - 6), num, font=f_n2, fill=cor)
-            nw = max(dr.textlength(num, font=f_n2), 96)
-            x = xb
-            for n, lab in zip(cont[::-1], ("30 d", "7 d", "24 h")):
-                nt = "—" if n is None else str(n)
-                bw = max(dr.textlength(nt, font=f_t), dr.textlength(lab, font=f_bs)) + 6
-                dr.text((x - bw / 2 - dr.textlength(nt, font=f_t) / 2, y - 6), nt, font=f_t,
+        def mini(nome: str, num: str, cor, lado: tuple[str, str], l1: str, c1, cont: list,
+                 desde: float | None, trechos: list) -> None:
+            x0, y0, x1, _ = boxes[nome.lower()]
+            xa, xb = x0 + 14, x1 - 14
+            dr.text((xa, y0 + 6), nome, font=f_h, fill=AMBER)
+            dr.line((xa, y0 + 42, xb, y0 + 42), fill=LINE, width=2)
+            y = y0 + 40
+            dr.text((xa, y), num, font=f_n2, fill=cor)
+            room = int(xb - xa - dr.textlength(num, font=f_n2) - 4)
+            for t, f, dy, c in ((lado[0], f_m, 10, FG), (lado[1], f_x, 31, DIM)):
+                t = fit(dr, t, f, room) if t else ""
+                dr.text((xb - dr.textlength(t, font=f), y + dy), t, font=f, fill=c)
+            y += 54
+            dr.text((xa, y), fit(dr, l1, f_m, int(xb - xa)), font=f_m, fill=c1)
+            y += 26
+            lq = dr.textlength("quedas", font=f_x) + 4
+            dr.text((xa, y + 26), "quedas", font=f_x, fill=DIM)
+            cw = (xb - xa - lq) / 3
+            for k, (n, lab) in enumerate(zip(cont, ("24 h", "7 d", "30 d"))):
+                nt, cx = "—" if n is None else str(n), xa + lq + cw * (k + 0.5)
+                dr.text((cx - dr.textlength(nt, font=f_h) / 2, y - 2), nt, font=f_h,
                         fill=DIM if n is None else RED if n else GREEN)
-                dr.text((x - bw / 2 - dr.textlength(lab, font=f_bs) / 2, y + 27), lab, font=f_bs, fill=DIM)
-                x -= bw + 12
-            tw = int(x - (xa + nw + 12) - 4)
-            dr.text((xa + nw + 12, y), fit(dr, l1, f_b, tw), font=f_b, fill=c1)
-            dr.text((xa + nw + 12, y + 27), fit(dr, l2, f_bs, tw), font=f_bs, fill=DIM)
+                dr.text((cx - dr.textlength(lab, font=f_x) / 2, y + 26), lab, font=f_x, fill=DIM)
+            y += 48
+            px = lambda ts: xa + (xb - xa) * max(0.0, min(1.0, (ts - (agora - 86400)) / 86400))
+            dr.rectangle((xa, y, xb, y + 10), fill=(38, 44, 54))             # no record
+            if desde is not None and desde < agora:
+                dr.rectangle((px(desde), y, xb, y + 10), fill=(30, 74, 48))
+            for t0, t1, c in trechos:
+                if t1 > agora - 86400:
+                    dr.rectangle((px(t0), y, max(px(t1), px(t0) + 2), y + 10), fill=c)
 
-        # energy
         if u:
             batt, st, ep = u.get("batt"), u.get("state"), u.get("episode")
             bc = DIM if batt is None else GREEN if batt >= 50 else AMBER if batt >= 20 else RED
             if st == "battery":
-                l1, c1 = f"NA BATERIA desde {hhmm(ep['start_ts']) if ep else '?'}", RED
+                l1, c1 = f"BATERIA · {hhmm(ep['start_ts']) if ep else '?'}", RED
             elif st == "returning":
                 l1, c1 = "energia voltando", AMBER
             elif st == "grid":
                 l1, c1 = "na rede elétrica", FG
             else:
-                l1, c1 = "nobreak sem comunicação", AMBER
-            rt = u.get("runtime_s")
-            jan = u.get("janelas") or {}
-            faixa(y, "—" if batt is None else f"{batt:.0f}%", bc, l1, c1,
-                  "nobreak · autonomia " + (f"~{int(rt // 60)} min" if rt else "—"),
-                  [(jan.get(k) or {}).get("activations", 0) for k in ("24h", "7d", "30d")])
+                l1, c1 = "nobreak sem resposta", AMBER
+            if age_txt("ups")[0]:
+                l1, c1 = age_txt("ups")[0], AMBER
+            rt, jan = u.get("runtime_s"), u.get("janelas") or {}
+            mini("ENERGIA", "—" if batt is None else f"{batt:.0f}%", bc, (f"~{int(rt // 60)} min" if rt else "—", "autonomia"),
+                 l1, c1, [(jan.get(k) or {}).get("activations", 0) for k in ("24h", "7d", "30d")], u.get("desde"),
+                 [(q["start_ts"], q.get("end_ts") or agora, RED) for q in u.get("quedas") or []])
         else:
-            faixa(y, "—", DIM, "nobreak sem dados", AMBER, age_txt("ups")[0], [None, None, None])
-        y += 58
-        # internet: availability measured from Blumenau; the antenna says how it is doing
+            mini("ENERGIA", "—", DIM, ("", ""), "nobreak sem dados", AMBER, [None, None, None], None, [])
+        # availability measured from Blumenau; the antenna says how it is doing
         disp = lk["7d"]["disp"]
-        dias = (agora - lk["desde"]) / 86400
-        dtxt = "—" if disp is None else ("100%" if disp >= 99.995 else f"{disp:.1f}%".replace(".", ","))
         dc = DIM if disp is None else GREEN if disp >= 99 else AMBER if disp >= 95 else RED
         a0 = (ant or {}).get("agora") or {}
         if lk["fora"]:
-            l1, c1 = f"SEM CONTATO desde {hhmm(lk['eps'][-1][0])}", RED
+            l1, c1 = f"FORA desde {hhmm(lk['eps'][-1][0])}", RED
         elif ant and not a0:
             l1, c1 = "antena sem resposta", AMBER
         else:
             l1, c1 = "Starlink online", FG
-        l2 = " · ".join(x for x in (
-            f"{min(7, max(1, round(dias)))} d" if dias >= 1 else "desde hoje",
-            f"{a0['lat_ms']:.0f} ms" if a0.get("lat_ms") else "",
-            f"perda {100 * a0['perda']:.1f}%".replace(".", ",") if a0.get("perda") else "",
-            "de Blumenau") if x)
-        faixa(y, dtxt, dc, l1, c1, l2, [lk[k]["n"] for k in ("24h", "7d", "30d")])
-        y += 62
-        # the two strips
-        gx0, gx1 = xa + 70, xb
-        px = lambda ts: gx0 + (gx1 - gx0) * max(0.0, min(1.0, (ts - (agora - 86400)) / 86400))
-
-        def tira(y: int, nome: str, vivo_desde: float | None, trechos: list) -> None:
-            dr.text((xa, y - 3), nome, font=f_x, fill=GREY)
-            dr.rectangle((gx0, y, gx1, y + 12), fill=(38, 44, 54))           # no record
-            if vivo_desde is not None and vivo_desde < agora:
-                dr.rectangle((px(vivo_desde), y, gx1, y + 12), fill=(30, 74, 48))
-            for a, b, cor in trechos:
-                if b > agora - 86400:
-                    dr.rectangle((px(a), y, max(px(b), px(a) + 2), y + 12), fill=cor)
-
-        uq = (u or {}).get("quedas") or []
-        tira(y, "energia", (u or {}).get("desde"),
-             [(q["start_ts"], q.get("end_ts") or agora, RED) for q in uq])
-        y += 17
         ruins = [(m["ts"], m["ts"] + 60, AMBER) for m in (ant or {}).get("minutos") or []
                  if m["ok"] and ((m.get("s_sem_link") or 0) >= 5 or (m.get("perda") or 0) >= 0.05)]
-        tira(y, "internet", lk["desde"], ruins + [(e[0], e[1] or agora, RED) for e in lk["eps"]])
-        y += 16
-        for hh in (18, 12, 6):
-            dr.text((px(agora - hh * 3600) - 10, y), f"-{hh}h", font=f_x, fill=GREY)
-        dr.text((gx1 - dr.textlength("agora", font=f_x), y), "agora", font=f_x, fill=GREY)
-        y += 22
-        # the outages, both kinds, most recent first
-        def dur(s: float) -> str:
-            return f"{int(s // 3600)} h {int(s % 3600 // 60):02d}" if s >= 3600 else \
-                f"{int(s // 60)} min" if s >= 60 else f"{int(s)} s"
-        linhas = []
-        for q in uq:
-            fim = q.get("end_ts")
-            mb = q.get("min_batt")
-            linhas.append((q["start_ts"], fim, RED if q.get("low_battery") or not fim else AMBER, "energia",
-                           "nobreak " + ("esgotando" if q.get("low_battery") else "segurou")
-                           + (f" · mín. {mb:.0f}%" if mb is not None else "")))
-        for e in lk["eps"]:
-            linhas.append((e[0], e[1], RED, "internet", link_causa(e, u, ant)))
-        for ev in (ant or {}).get("eventos") or []:      # seen by the antenna only (Blumenau did not notice)
-            if ev.get("ev") == "antena_queda" and ev.get("inicio") and not any(
-                    e[0] - 60 <= ev["inicio"] <= (e[1] or agora) + 60 for e in lk["eps"]):
-                linhas.append((ev["inicio"], ev["inicio"] + (ev.get("s") or 0), AMBER, "internet",
-                               "satélite · " + str(ev.get("causa") or "").replace("_", " ").lower()))
-        linhas.sort(key=lambda r: r[0], reverse=True)
-        if not linhas:
-            d0 = min(x for x in ((u or {}).get("desde"), lk["desde"]) if x)
-            dr.text((xa, y), f"nenhuma queda de energia ou de internet registrada", font=f_bs, fill=DIM)
-            dr.text((xa, y + 25), f"energia desde {dt.datetime.fromtimestamp((u or {}).get('desde') or d0, TZ):%d/%m}"
-                                  f" · internet desde {dt.datetime.fromtimestamp(lk['desde'], TZ):%d/%m %H:%M}",
-                    font=f_bs, fill=GREY)
-        hoje_d = dt.datetime.fromtimestamp(agora, TZ).date()
-        for ini, fim, cor, quem, causa in linhas:
-            if y + 25 > ye + 8:
-                break
-            di = dt.datetime.fromtimestamp(ini, TZ)
-            dia = "" if di.date() == hoje_d else f"{di:%d/%m} "
-            ate = "em curso" if not fim else f"{dt.datetime.fromtimestamp(fim, TZ):%H:%M}"
-            esq = f"{dia}{di:%H:%M}→{ate}  {quem}"
-            dr.ellipse((xa, y + 7, xa + 12, y + 19), fill=cor)
-            dr.text((xa + 20, y), esq, font=f_bs, fill=FG)
-            d = " · ".join(x for x in (dur((fim or agora) - ini), causa) if x)
-            room = int(xb - xa - 34 - dr.textlength(esq, font=f_bs))
-            d = fit(dr, d, f_bs, room)
-            dr.text((xb - dr.textlength(d, font=f_bs), y), d, font=f_bs, fill=DIM)
-            y += 25
+        mini("INTERNET", "—" if disp is None else "100%" if disp >= 99.95 else f"{disp:.1f}%".replace(".", ","), dc,
+             (f"{a0['lat_ms']:.0f} ms" if a0.get("lat_ms") else "—", "latência"), l1, c1,
+             [lk[k]["n"] for k in ("24h", "7d", "30d")], lk["desde"],
+             ruins + [(e[0], e[1] or agora, RED) for e in lk["eps"]])
     with LOCK:
         ZONAS[:] = zonas
     if VEIC_ON:
@@ -2415,8 +2376,10 @@ def tv_loop_yuv(key: str) -> bytes | None:
 # picture as raw I420 (/veic/tv.json + /veic/tv/<key>.yuv), burned in by canteiro-mosaico.
 # Evidence, never state; the owner of a V-NNN never comes here (decision 0011).
 VEIC_ON = E("VEIC", "1") == "1" and H >= 700
-VEIC_H = int(E("VEIC_H", "350"))   # 376 until 09/12/2026 (thumbnails halved: one more title in VENCIMENTOS)
-VEIC_GEO = (14 + 350 + 12, H - 10 - VEIC_H, 440, VEIC_H)        # x, y, w, h in the PNG (column 2, foot)
+# x, y, w, h in the PNG: foot of column 4, at the right of ENERGIA / INTERNET (1512, 322, 394, 388 in
+# the 1920x720 band; foot of column 2 until 09/12/2026). canteiro-mosaico's VEIC_X/Y/W/H must match;
+# all four even (I420).
+VEIC_GEO = (1310 + EI_W + 12, 10 + PLANO_H + 12, W - 14 - (1310 + EI_W + 12), H - 10 - (10 + PLANO_H + 12))
 VEIC_DIR = Path(E("VEIC_DIR", "/alertas"))                     # canteiro-alertas state, mounted read-only
 VEIC_S = int(E("VEIC_S", "20"))                                # re-read the day's vehicles
 VEIC_SLIDE_S = float(E("VEIC_SLIDE_S", "5"))
@@ -3050,8 +3013,8 @@ def _thumb(it: dict, live_img: Image.Image | None) -> Image.Image | None:
 
 # filmstrip, in card pixels (also /live's click map). Half size since 09/12/2026 (pedido Eduardo:
 # 56x32 thumbnails took 26 px the VENCIMENTOS card above needed for a second title).
-TH_X0, TH_Y0, TH_W, TH_H, TH_GAP = 16, 322, 28, 16, 4
-FOTO_BOX = (16, 58, 424, 262)                                # photo, in card pixels
+TH_X0, TH_Y0, TH_W, TH_H, TH_GAP = 16, 361, 28, 16, 4
+FOTO_BOX = (16, 58, 378, 298)                                # photo, in card pixels
 
 
 def _inteira(im: Image.Image, w: int, h: int) -> Image.Image:
@@ -3144,17 +3107,17 @@ def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: flo
     dr = ImageDraw.Draw(img)
     f_1, f_1b, f_2 = font(F_BODY, 23), font(F_SEMI, 26), font(F_BODY, 18)
     if isinstance(cur["l1"], str):
-        dr.text((16, 266), fit(dr, cur["l1"], f_1, w - 32), font=f_1, fill=FG)
+        dr.text((16, 304), fit(dr, cur["l1"], f_1, w - 32), font=f_1, fill=FG)
     else:                                              # [(company, AMBER, "b"), (" · ", FG, ""), (name, FG, "")]
         x = 16
         for txt, c, peso in cur["l1"]:
             f = f_1b if peso == "b" else f_1
             if x + dr.textlength(txt, font=f) > w - 16:
-                dr.text((x, 264 if peso == "b" else 266), fit(dr, txt, f, int(w - 16 - x)), font=f, fill=c)
+                dr.text((x, 302 if peso == "b" else 304), fit(dr, txt, f, int(w - 16 - x)), font=f, fill=c)
                 break
-            dr.text((x, 264 if peso == "b" else 266), txt, font=f, fill=c)
+            dr.text((x, 302 if peso == "b" else 304), txt, font=f, fill=c)
             x += dr.textlength(txt, font=f)
-    x, y2, lim = 16, 296, w - 16
+    x, y2, lim = 16, 334, w - 16
     for i, (txt, c) in enumerate(cur["l2"]):          # the second line: coloured pieces, cut at the edge
         sep = " · " if i else ""
         if x + dr.textlength(sep + txt, font=f_2) > lim:
@@ -3335,6 +3298,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             snap = {"ts": LAST["ts"], "fontes": {k: {"ok_ts": c["ok_ts"], "erro": c["erro"]} for k, c in CACHE.items()}}
             if path.endswith("/painel.json"):
                 snap["dados"] = {k: c["data"] for k, c in CACHE.items()}
+                if "antena" in CACHE:
+                    snap["link"] = link_json()
             body, ctype = json.dumps(snap, ensure_ascii=False).encode(), "application/json; charset=utf-8"
         elif path.endswith("/zonas.json"):
             with LOCK:
