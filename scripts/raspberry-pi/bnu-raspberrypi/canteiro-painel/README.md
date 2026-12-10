@@ -97,7 +97,7 @@ rotation as soon as they are known.
   visit's end) — no lens is named (Eduardo 03/12/2026). Photo = the PT2 crop accepted for any of the day's visits (whole, over a blurred
   fill of itself), else the fixed lens' crop. All of it comes from
   `/var/lib/canteiro-alertas/veiculos/painel/cadastro.json` (+ `painel/pt2/<visit>.jpg`), written by
-  home-ara `python scripts/veiculos_pagina.py painel` (end of `ligar`, and the weekly round); re-read
+  home-ara `python scripts/veiculos_pagina.py painel` (end of `ligar`, and every /atualiza `save` that changed the register); re-read
   when it changes; missing = the camera's description and the fixed lens' crop, as before.
 - **Priority** — a vehicle that arrived less than 10 min ago (`VEIC_NOVO_S`) gets an amber frame and
   "CHEGOU · HÁ N MIN" ("VOLTOU" when it left and came back) and comes back every other slide. The
@@ -272,8 +272,8 @@ ARA cockpit (`/house/ara#fontes/cameras` → **Dizer o que é**) a vehicle of th
 cockpit's word wins: `nada` (passing on the street, a neighbour, a wrong detection) moves the truck
 from `dados.hoje.caminhoes` to `dados.hoje.fora` — out of PRESENTE HOJE, VEÍCULOS NA OBRA and every
 count, never "no canteiro" again; `obra` confirms it (✓ "confirmado · Eduardo HH:MM", company,
-CON); a car's `nada` drops it from the VEÍCULOS card; `dono` changes nothing here (the weekly
-vehicles round writes it to `docs/diario/veiculos.yaml`). Every truck row carries `evento` (its
+CON); a car's `nada` drops it from the VEÍCULOS card; `dono` changes nothing here (the next /atualiza
+round writes it to `docs/diario/veiculos.yaml`). Every truck row carries `evento` (its
 alert's camera event) and `/veiculos/caminhao/<evento>.jpg` serves the alert photo to the cockpit.
 A `fora: true` item from `/veredictos` (the group said "não é da obra") is applied the same way —
 Claudinho publishes it only with `CLAUDINHO_REVISAO_FORA=painel`. Nothing here posts to a group.

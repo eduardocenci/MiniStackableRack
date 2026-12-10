@@ -125,7 +125,7 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   rows carry `zona: cerca`; every closed visit now writes its `tipo: fim` row, with or without an
   id. `CERCA=0` turns it off.
 - **Promotion queue (vehicle registry, 2026-12-01).** `veiculos/promover.json`
-  (`[{"visita", "destino"?}]`, written by the weekly round from the "Veículos do Canteiro" page)
+  (`[{"visita", "destino"?}]`, written by home-ara during an /atualiza round)
   is read at the start of the next round: each unidentified visit becomes a new V-NNN (or joins
   `destino`), its crop becomes a gallery reference, and a `desfecho: promovido` row with the id is
   appended to `veiculos.jsonl`; the file is then deleted. First use: V-018 (Naport) and V-019
