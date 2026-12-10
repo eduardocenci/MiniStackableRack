@@ -240,8 +240,12 @@ a contact opens its vehicles, their visit dates and the evidence frames (pedido 
   lenses on screen, left to right.
 - **Right-hand column** (pedido Eduardo 09/12/2026, option 1 of two mock-ups): PLANO DA SEMANA in
   smaller type (24 → 18) and 300 px tall (`PLANO_H`, ten items); under it, at the left (190 px), the
-  cards **ENERGIA** over **INTERNET** — now · autonomy / latency · outages in 24 h / 7 d / 30 d · the last
-  24 h as a strip — and at the right VEÍCULOS NA OBRA. VENCIMENTOS has the whole second column: six
+  cards **ENERGIA** over **INTERNET** — in large type the **availability of the last 7 days** (ENERGIA = time
+  with power from the grid, INTERNET = reached from Blumenau; green ≥ 99 %, amber ≥ 95 %, red below) ·
+  state now · outages in 24 h / 7 d / 30 d · the last 24 h as a strip — and at the right VEÍCULOS NA OBRA.
+  The nobreak's **charge** is the thin vertical bar of ENERGIA, without a value: green, amber under 50 %,
+  red under 20 % (the 🟠 alert's limit); on battery the state line reads "BATERIA · ~13 min" (pedido
+  Eduardo 09/12/2026: the "98%" of the first version was the battery and read as an uptime). VENCIMENTOS has the whole second column: six
   titles with their PAGAR line plus the AGUARDANDO ENTREGA row fit. The list of the outages (time,
   duration, cause) left the panel that day; it is in `/painel.json` → `link.quedas` (35 days; the cause
   only for the last 24 h).

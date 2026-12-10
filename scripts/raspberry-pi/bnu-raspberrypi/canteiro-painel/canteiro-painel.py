@@ -1871,7 +1871,9 @@ def render() -> Image.Image:
     # 5 — ENERGIA and INTERNET of the canteiro (28/11/2026; two small cards since 09/12/2026): the same
     # grammar in both - now · outages in 24 h / 7 d / 30 d · the last 24 h as a strip, one over the
     # other, so an internet outage under a power outage reads as cause and effect. The list of the
-    # outages with their causes left the panel that day: /painel.json `link`.
+    # outages with their causes left the panel that day: /painel.json `link`. The big number of both is
+    # the availability of the last 7 days; the nobreak's charge is the thin vertical bar of ENERGIA,
+    # no value (pedido Eduardo 09/12/2026: "98%" read as an uptime and was the battery).
     if ei_on:
         u, ant = CACHE["ups"]["data"], CACHE["antena"]["data"]
         agora = time.time()
@@ -1879,19 +1881,29 @@ def render() -> Image.Image:
         f_h, f_n2, f_m, f_x = font(F_HEAD, 26), font(F_HEAD, 43), font(F_BODY, 18), font(F_BODY, 15)
 
         def mini(nome: str, num: str, cor, lado: tuple[str, str], l1: str, c1, cont: list,
-                 desde: float | None, trechos: list) -> None:
+                 desde: float | None, trechos: list, carga: float | None = None) -> None:
             x0, y0, x1, _ = boxes[nome.lower()]
             xa, xb = x0 + 14, x1 - 14
             dr.text((xa, y0 + 6), nome, font=f_h, fill=AMBER)
+            dr.text((xb - dr.textlength("7 dias", font=f_m), y0 + 13), "7 dias", font=f_m, fill=DIM)
             dr.line((xa, y0 + 42, xb, y0 + 42), fill=LINE, width=2)
-            y = y0 + 40
+            y, xs = y0 + 40, xb
+            if carga is not None:                       # battery: green, amber < 50 %, red < 20 % (the alert's limit)
+                xs = xb - 18
+                bx, b0, b1 = xb - 9, y0 + 54, y0 + 116
+                dr.rectangle((bx + 3, b0 - 4, xb - 3, b0 - 1), fill=(84, 92, 106))
+                dr.rounded_rectangle((bx, b0, xb, b1), radius=2, fill=(38, 44, 54), outline=(84, 92, 106))
+                alt = round((b1 - b0 - 4) * max(0.0, min(1.0, carga / 100)))
+                if alt:
+                    dr.rectangle((bx + 2, b1 - 2 - alt, xb - 2, b1 - 2),
+                                 fill=GREEN if carga >= 50 else AMBER if carga >= 20 else RED)
             dr.text((xa, y), num, font=f_n2, fill=cor)
-            room = int(xb - xa - dr.textlength(num, font=f_n2) - 4)
+            room = int(xs - xa - dr.textlength(num, font=f_n2) - 4)
             for t, f, dy, c in ((lado[0], f_m, 10, FG), (lado[1], f_x, 31, DIM)):
                 t = fit(dr, t, f, room) if t else ""
-                dr.text((xb - dr.textlength(t, font=f), y + dy), t, font=f, fill=c)
+                dr.text((xs - dr.textlength(t, font=f), y + dy), t, font=f, fill=c)
             y += 54
-            dr.text((xa, y), fit(dr, l1, f_m, int(xb - xa)), font=f_m, fill=c1)
+            dr.text((xa, y), fit(dr, l1, f_m, int(xs - xa)), font=f_m, fill=c1)
             y += 26
             lq = dr.textlength("quedas", font=f_x) + 4
             dr.text((xa, y + 26), "quedas", font=f_x, fill=DIM)
@@ -1910,28 +1922,39 @@ def render() -> Image.Image:
                 if t1 > agora - 86400:
                     dr.rectangle((px(t0), y, max(px(t1), px(t0) + 2), y + 10), fill=c)
 
+        def pct(disp: float | None) -> tuple[str, tuple]:
+            if disp is None:
+                return "—", DIM
+            return ("100%" if disp >= 99.95 else f"{disp:.1f}%".replace(".", ",")),                 GREEN if disp >= 99 else AMBER if disp >= 95 else RED
+
         if u:
-            batt, st, ep = u.get("batt"), u.get("state"), u.get("episode")
-            bc = DIM if batt is None else GREEN if batt >= 50 else AMBER if batt >= 20 else RED
+            batt, st, rt, jan = u.get("batt"), u.get("state"), u.get("runtime_s"), u.get("janelas") or {}
             if st == "battery":
-                l1, c1 = f"BATERIA · {hhmm(ep['start_ts']) if ep else '?'}", RED
+                l1, c1 = "BATERIA" + (f" · ~{int(rt // 60)} min" if rt else ""), RED
             elif st == "returning":
                 l1, c1 = "energia voltando", AMBER
             elif st == "grid":
                 l1, c1 = "na rede elétrica", FG
             else:
-                l1, c1 = "nobreak sem resposta", AMBER
+                l1, c1 = "sem leitura", AMBER
             if age_txt("ups")[0]:
                 l1, c1 = age_txt("ups")[0], AMBER
-            rt, jan = u.get("runtime_s"), u.get("janelas") or {}
-            mini("ENERGIA", "—" if batt is None else f"{batt:.0f}%", bc, (f"~{int(rt // 60)} min" if rt else "—", "autonomia"),
-                 l1, c1, [(jan.get(k) or {}).get("activations", 0) for k in ("24h", "7d", "30d")], u.get("desde"),
-                 [(q["start_ts"], q.get("end_ts") or agora, RED) for q in u.get("quedas") or []])
+            # 7 days (less while the record is younger) with power from the grid: from the outages
+            # themselves, the one in course included
+            ini = max(agora - 7 * 86400, u.get("desde") or agora)
+            qs = [(q["start_ts"], q.get("end_ts") or agora) for q in u.get("quedas") or []]
+            ep = u.get("episode") or {}
+            if st == "battery" and ep.get("start_ts") and all(abs(t0 - ep["start_ts"]) > 60 for t0, _ in qs):
+                qs.append((ep["start_ts"], agora))
+            fora = sum(max(0.0, t1 - max(t0, ini)) for t0, t1 in qs)
+            num, nc = pct(None if agora - ini < 600 else 100.0 * (1 - fora / (agora - ini)))
+            mini("ENERGIA", num, nc, ("", ""), l1, c1,
+                 [(jan.get(k) or {}).get("activations", 0) for k in ("24h", "7d", "30d")], u.get("desde"),
+                 [(t0, t1, RED) for t0, t1 in qs], batt)
         else:
             mini("ENERGIA", "—", DIM, ("", ""), "nobreak sem dados", AMBER, [None, None, None], None, [])
         # availability measured from Blumenau; the antenna says how it is doing
-        disp = lk["7d"]["disp"]
-        dc = DIM if disp is None else GREEN if disp >= 99 else AMBER if disp >= 95 else RED
+        num, nc = pct(lk["7d"]["disp"])
         a0 = (ant or {}).get("agora") or {}
         if lk["fora"]:
             l1, c1 = f"FORA desde {hhmm(lk['eps'][-1][0])}", RED
@@ -1941,7 +1964,7 @@ def render() -> Image.Image:
             l1, c1 = "Starlink online", FG
         ruins = [(m["ts"], m["ts"] + 60, AMBER) for m in (ant or {}).get("minutos") or []
                  if m["ok"] and ((m.get("s_sem_link") or 0) >= 5 or (m.get("perda") or 0) >= 0.05)]
-        mini("INTERNET", "—" if disp is None else "100%" if disp >= 99.95 else f"{disp:.1f}%".replace(".", ","), dc,
+        mini("INTERNET", num, nc,
              (f"{a0['lat_ms']:.0f} ms" if a0.get("lat_ms") else "—", "latência"), l1, c1,
              [lk[k]["n"] for k in ("24h", "7d", "30d")], lk["desde"],
              ruins + [(e[0], e[1] or agora, RED) for e in lk["eps"]])
