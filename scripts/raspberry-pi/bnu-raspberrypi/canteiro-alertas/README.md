@@ -278,6 +278,19 @@ never overwrites a good `crops/<event>.jpg` — only a bad one (ignorado / sem v
 `promover.json` the visit's first good line is the one promoted. The gallery recognises at
 `P_CONHECIDO` = 0.7 (0.8 until 03/12/2026).
 
+**Trucks (caminhões) are in the registry too** since 10/12/2026 00:33 (pedido Eduardo, home-ara
+decision 0011 addendum 5; `canteiro/caminhoes.py`). After the alert went out, the truck of the
+entrance lens is compared with EVERY registered truck (domain `caminhao` of `veiculos.json`,
+never with cars) in one Decisions question: the recording crop against up to two photos of each
+(P ≥ `P_CAMINHAO` 0.6 = recognised, else `indeterminado`). It only records — alert text, time and
+recipients are unchanged — and **never creates a truck**: a new one enters through home-ara
+`veiculos_diario.py confirmar`. Rows: `dom: caminhao`, `desfecho: caminhao | indeterminado`,
+`galeria` (top 3); the exit closes the arrival's visit (`tipo: fim`, `saida`). A photo becomes a
+reference only at P ≥ 0.85. Any error is logged (`cadastro de caminhões falhou`) and swallowed.
+`CAMINHOES_CADASTRO: "0"` turns it off; on by default when the service learns vehicles. Deployed by
+`docker cp` (previous `/app` in `/tmp/app-alertas-20261210`). `promover.json` also takes a visit from
+before the registry (`desc`, `inicio`, `fim`, `dom`, `grupo`, `so_foto`).
+
 | file (`/var/lib/canteiro-alertas/veiculos/`) | |
 |---|---|
 | `veiculos.json` | operational registry — descriptors + reference ids, **no identity** (seeded from the home-ara backfill, same `V-NNN` sequence) |
