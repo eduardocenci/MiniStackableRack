@@ -56,7 +56,22 @@ each vehicle with its event id, start/end, frames and pages. Knobs: `VEH_LABELS`
 `VEH_CICLO_S`, `VEH_MAX_FRAMES` (safety cap per vehicle). Until 04/12/2026 the main lens kept only
 car events ≥ 20 s, one snapshot each.
 
-Weekdays only (`1-5` in every crontab). A weekday holiday still produces a page;
+**Vehicle photo archive (pedido Eduardo 10/12/2026) — `veiculos`, every day 00:40, weekends too.**
+Frigate forgets a vehicle after ~10 days and the pack only keeps 320×180 tiles, so the photos of every
+car/bus/truck of the day just ended go to Drive in **full resolution (2304×1296)**: lenses `fixa1`
+(entrance), `pt1`, `pt2` (PTZ lens of the 2nd iM9, behind the shed) and `fixa2`, at most 12 photos per
+vehicle — the instants in which it shows whole (home-ara `canteiro.quadros`, with the measured
+track × recording offset) plus the instants of the vehicles sheet. Folder
+`CeuAzulInterno/Veiculos/<YYYY-MM>/<D>/` in Eduardo's Drive: `HHMMSS_<lens>[_V-NNN]_<event>.jpg` +
+`indice.json` (every event, its photos and the source of each: `rec` full resolution · `sub` 640×480 twin
+when the main recording has no segment · `snap` Frigate's own picture). `cadastro/` beside it is the only
+backup of the vehicle register's photos (`/var/lib/canteiro-alertas/veiculos/{refs,crops,painel}`).
+**Private on purpose**: `CeuAzul/` is shared with the family and with Arquipolis, and these frames show
+plates and faces — never move this folder into it, never `rclone link` it, nothing goes to a group. A day
+is done when its `indice.json` is in Drive; without `--date` the job makes up for the last `ARQ_DIAS` (8)
+days. Deleting is by hand (~40–80 MB a day). Knobs: `ARQ_REMOTE`, `ARQ_CAMERAS`, `ARQ_MAX`, `ARQ_DIAS`.
+
+The Diário itself runs on weekdays only (`1-5` in its crontab lines). A weekday holiday still produces a page;
 the routine marks it "sem atividade" and `publish` skips WhatsApp/print when the
 day has no person events.
 
@@ -69,7 +84,7 @@ group commentary on the one-pager; the one-pager is exactly one A4 page.
 
 | File | Role |
 |---|---|
-| `canteiro-diario.py` | `collect` / `publish` / `print` sub-commands (see module docstring) |
+| `canteiro-diario.py` | `collect` / `publish` / `print` / `veiculos` sub-commands (see module docstring) |
 | `diario_render.py` | diario.json + pack → resumo.html/pdf/jpg, completo.html/pdf (Chromium + poppler); Fridays also semana.html/pdf/jpg (`semana` block) |
 | `canteiro-diario.env.example` | env template (live: `~/canteiro-jobs/env/canteiro-diario.env`) |
 | `../docker/canteiro-jobs/{Dockerfile,compose.yml,crontab-diario}` | container packaging (bnu) |
@@ -103,6 +118,7 @@ One-time: `env/canteiro-diario.env` (from the example + root `.env`), `env/gsa.j
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-diario python3 /app/canteiro-diario.py collect --date 2026-09-08 --force"
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-diario python3 /app/canteiro-diario.py publish --date 2026-09-08 --test --force"
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-diario python3 /app/canteiro-diario.py alerttest"
+python scripts/devtool.py run bnu-raspberrypi "docker exec -d canteiro-diario python3 /app/canteiro-diario.py veiculos --date 2026-12-09 --force"
 ```
 
 `--test` sends the message (or image) to `TEST_JID`; `--force` ignores weekday/marker checks.
