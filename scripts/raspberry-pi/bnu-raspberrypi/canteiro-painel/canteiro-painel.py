@@ -2767,6 +2767,32 @@ def _alertas_do_dia(t0: float, t1: float) -> dict[str, dict]:
     return out
 
 
+def _foto_instantes(ev: dict) -> tuple[float, float] | None:
+    """When, on the event's path, the alert photo was taken: (t − atraso, t) of the quadro that became
+    the photo - `fonte` "gravacao:inteiro2" names it; it is not always the first one tried. The photo
+    is fetched `atraso` before t because the path lags the recording, and that lag is itself a
+    measure: the truck is somewhere between the two (Poter 09/12/2026 13:49: first quadro 6,9 s, photo
+    3,8 s, atraso 1,75 s - the zoom fell 600 px to the left of the truck). None = the line does not
+    say: no zoom, the whole frame."""
+    qs = [q for q in ev.get("quadros") or [] if isinstance(q, dict) and not q.get("sem")]
+    nome = str(ev.get("fonte") or "").partition(":")[2]
+    q = next((x for x in qs if x.get("q") == nome), qs[0] if qs else {})
+    if q.get("t") is None:
+        return None
+    t = ev["inicio"] + float(q["t"])
+    return (t - float(q.get("atraso") or 0), t)
+
+
+def _ponto_trilha(pts: list, ts: float) -> tuple[float, float]:
+    """(x, y) of the path at ts, between its two nearest points."""
+    pts = sorted(pts, key=lambda p: p[1])
+    for (p0, t0), (p1, t1) in zip(pts, pts[1:]):
+        if t0 <= ts <= t1:
+            k = (ts - t0) / (t1 - t0) if t1 > t0 else 0.0
+            return p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k
+    return tuple((pts[0] if ts < pts[0][1] else pts[-1])[0])
+
+
 def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
     hj = CACHE.get("hoje", {}).get("data")
     if not hj or hj.get("dia") != dia.isoformat():
@@ -2825,8 +2851,7 @@ def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
                     "chegada": chegada if not t.get("so_saida") else 0, "voltou": False, "hora": hora,
                     "l1": l1, "l2": l2, "foto": foto, "evento": ev["id"] if ev else None,
                     "camera": ev.get("camera") if ev else None,
-                    # the alert photo is the frame of its first quadro ("perto"): inicio + t
-                    "foto_ts": ev["inicio"] + float(((ev.get("quadros") or [{}])[0] or {}).get("t") or 0) if ev else chegada})
+                    "foto_ts": _foto_instantes(ev) if ev else None})
     return out
 
 
@@ -2904,21 +2929,24 @@ def _foto_crua(it: dict) -> Image.Image | None:
             im = Image.open(io.BytesIO(_frigate(f"/api/events/{it['evento']}/snapshot.jpg?crop=0"))).convert("RGB")
     except Exception:  # noqa: BLE001
         im = None
-    if im is not None and it["tipo"] == "caminhao" and it.get("evento") and im.width >= 1280:
+    if im is not None and it["tipo"] == "caminhao" and it.get("evento") and it.get("foto_ts") and im.width >= 1280:
         try:                                          # whole 2304x1296 frame: zoom to the truck
             ev = json.loads(_frigate(f"/api/events/{it['evento']}"))
             dd = ev.get("data") or {}
             bx = dd.get("box")
             # data.box is where the tracked object ENDED (30/11/2026: a van parked there later);
-            # where the truck was in the photo is the point of the path nearest the photo's time
-            # (path points are the bottom centre of the box)
+            # where the truck was in the photo is the point of the path at the photo's time (path
+            # points are the bottom centre of the box) - two points when the time is uncertain
+            # (_foto_instantes), and the zoom opens to hold both
             pts = [p for p in dd.get("path_data") or [] if isinstance(p, list) and len(p) == 2]
             if bx:
-                bw = min(1.0, max(bx[2] * 1.8, 0.42))
+                xy = [_ponto_trilha(pts, t) for t in it["foto_ts"]] if pts else []
+                abre = abs(xy[0][0] - xy[1][0]) if xy else 0.0
+                bw = min(1.0, max(abre + bx[2] * 1.8, 0.42))
                 cw, ch = bw * im.width, bw * im.width / 2
-                if pts:
-                    (px, py), _ = min(pts, key=lambda p: abs(p[1] - (it.get("foto_ts") or 0)))
-                    cx, cy = px * im.width, (py - bx[3] / 2) * im.height
+                if xy:
+                    cx = (xy[0][0] + xy[1][0]) / 2 * im.width
+                    cy = ((xy[0][1] + xy[1][1]) / 2 - bx[3] / 2) * im.height
                 else:
                     cx, cy = (bx[0] + bx[2] / 2) * im.width, (bx[1] + bx[3] / 2) * im.height
                 x0 = min(max(0, cx - cw / 2), im.width - cw)

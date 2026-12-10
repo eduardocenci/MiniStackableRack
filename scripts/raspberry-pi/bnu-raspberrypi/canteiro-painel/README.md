@@ -81,7 +81,9 @@ rotation as soon as they are known.
   rule `cerca`); a visit promoted to a V-NNN later shows under its id; trucks are the
   rows of the `hoje` source (alerts 🚚 + Claudinho + the group's confirmation — one row per truck,
   arrival and exit together), photo = the alert's (`caminhoes/<event>.jpg`, the exit photo once it
-  left), zoomed to the truck at the point of its Frigate path nearest the photo. The whole folder is
+  left), zoomed to the truck at the point of its Frigate path when the photo was taken
+  (`_foto_instantes`: the quadro that became the photo — `fonte` — and its `atraso`; until 09/12/2026 the first
+  quadro tried, which left the Poter truck of 13:49 out of the frame; no time on the line = the whole frame). The whole folder is
   mounted read-only at `/alertas` (compose).
 - **What a car item says** (since 2026-12-03, home-ara decision 0011 addendum 3, mockup approved by
   Eduardo): line 1 = the COMPANY in amber + the name in the cadastro ("**Superbeton** · Volkswagen
