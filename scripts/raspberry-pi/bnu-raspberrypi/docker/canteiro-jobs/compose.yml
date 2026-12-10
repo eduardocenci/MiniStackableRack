@@ -135,6 +135,10 @@ services:
       VISTAS: "1"
       VAGA: "1"
       GALERIA_DUPLA: "1"
+      # Caminhões no cadastro (adendo 0011, 10/12/2026; pedido Eduardo): cada caminhão alertado é comparado
+      # com os já cadastrados e a leitura vai ao veiculos.jsonl - o texto do alerta não muda. Ligado por
+      # padrão no código (por docker cp, com canteiro/caminhoes.py, até o próximo build); desligar =
+      # CAMINHOES_CADASTRO: "0" aqui.
     volumes:
       - /var/lib/canteiro-alertas:/var/lib/canteiro-alertas
     command: ["python3", "/app/canteiro-alertas.py"]

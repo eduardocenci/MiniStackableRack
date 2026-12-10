@@ -2504,7 +2504,8 @@ def _avisar_veiculos(agora: float) -> list[str]:
     novos = []
     for r in _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"):
         vid = r.get("veiculo")
-        if (not vid or r.get("desfecho") != "conhecido" or r.get("direcao") == "saindo"
+        if (not vid or r.get("dom") == "caminhao"        # a truck already has its own alert in the group
+                or r.get("desfecho") != "conhecido" or r.get("direcao") == "saindo"
                 or agora - (r.get("ts") or 0) > VEIC_AVISO_MAX_S
                 or max((r.get("galeria") or {}).values(), default=0.0) < VEIC_AVISO_P):
             continue
@@ -2666,7 +2667,7 @@ def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
             if k:
                 fim[k] = max(fim.get(k, 0.0), float(r.get("fim") or 0.0))
             continue
-        if "inicio" not in r:
+        if "inicio" not in r or r.get("dom") == "caminhao":      # trucks: _caminhoes_veic, one item per alert
             continue
         if r.get("veiculo"):
             com_id.add(k)
@@ -2793,6 +2794,20 @@ def _ponto_trilha(pts: list, ts: float) -> tuple[float, float]:
     return tuple((pts[0] if ts < pts[0][1] else pts[-1])[0])
 
 
+def _caminhao_cadastro(eventos: list[str]) -> dict | None:
+    """Who the truck of these Frigate events is in the vehicle register (home-ara 0011, addendum
+    10/12/2026): {"id", "empresa", "confirmado"} from the canteiro-alertas rows (dom "caminhao") + the
+    cadastro. None = not recognised. The company only comes from a confirmed entry."""
+    achado = None
+    for r in _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"):
+        if r.get("dom") == "caminhao" and r.get("veiculo") and (r.get("visita") in eventos or r.get("saida") in eventos):
+            achado = r
+    if achado is None:
+        return None
+    info = (_cadastro().get("veiculos") or {}).get(achado["veiculo"]) or {}
+    return {"id": achado["veiculo"], "empresa": info.get("empresa") or "", "confirmado": achado.get("desfecho") == "promovido"}
+
+
 def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
     hj = CACHE.get("hoje", {}).get("data")
     if not hj or hj.get("dia") != dia.isoformat():
@@ -2817,6 +2832,11 @@ def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
         chegada = a["inicio"] if a else dt.datetime.combine(dia, dt.time(hh, mm), TZ).timestamp()
         veic = (t.get("veiculo") or "").strip()
         emp = t.get("empresa") or ""
+        cad = _caminhao_cadastro([e["id"] for e in (a, s) if e])
+        # the register names the company when the Claudinho did not, or only guessed (below HOJE_CONF) —
+        # what someone of the site group confirmed always wins
+        if cad and cad["empresa"] and not t.get("confirmado") and t.get("conf", 0) < HOJE_CONF:
+            emp = cad["empresa"]
         l1 = "Caminhão" + (f" {veic}" if veic and veic != "caminhão" else "") + (f" · {emp}" if emp else "")
         cf, con, oq = t.get("confirmado"), t.get("con") or "", t.get("o_que") or ""
         if t.get("saiu") and not t.get("so_saida"):
@@ -2835,6 +2855,8 @@ def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
             l2 = [("aguardando o Claudinho…", AMBER)]
         if t.get("saiu") and not cf:
             l2.append((f"saiu {t['saiu']}", DIM))
+        if cad:
+            l2.append((cad["id"], DIM))
         ev = (s if (t.get("saiu") and s) else a) or a
         foto = None
         # the exit's photo once it left, else the arrival's (04/12/2026: the pump's exit had no photo -
@@ -2851,6 +2873,7 @@ def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
                     "chegada": chegada if not t.get("so_saida") else 0, "voltou": False, "hora": hora,
                     "l1": l1, "l2": l2, "foto": foto, "evento": ev["id"] if ev else None,
                     "camera": ev.get("camera") if ev else None,
+                    **({"chip": CHIP_COMO["promovido" if cad["confirmado"] else "conhecido"], "veiculo": cad["id"]} if cad else {}),
                     "foto_ts": _foto_instantes(ev) if ev else None})
     return out
 
