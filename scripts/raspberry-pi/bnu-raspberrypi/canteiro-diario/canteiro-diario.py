@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """canteiro-diario — Diário de Obra ARA: evidence pack, publish (WhatsApp + print), print-only.
 
-Three sub-commands, one script (decisão Eduardo 09/09/2026, "execute, deploy"):
+Sub-commands of one script (decisão Eduardo 09/09/2026, "execute, deploy"):
 
   collect [--date D] [--force]   Stage 1 (bnu-raspberrypi, Mon–Fri 20:15 BRT). Builds the
                                  evidence pack of day D and uploads it to Drive
@@ -14,6 +14,12 @@ Three sub-commands, one script (decisão Eduardo 09/09/2026, "execute, deploy"):
                                  (`mensagem_texto`, decisão Eduardo 30/11/2026 — the resumo JPG
                                  when the JSON has none) to the WhatsApp group and prints the
                                  PDF. Idempotent via sent.json.
+  veiculos [--date D] [--force]  Every day 00:40 BRT, weekends too: full-resolution photos of every
+                                 vehicle of yesterday, the four lenses of the site, to the PRIVATE
+                                 Drive folder CeuAzulInterno/Veiculos/<YYYY-MM>/<D>/ (outside CeuAzul/,
+                                 which is shared) + a copy of the vehicle register's photos in
+                                 cadastro/ (one tar a month). Without --date it makes up for the last ARQ_DIAS days
+                                 (a day is done when its indice.json is there).
   print [--date D]               Print-only role (mia-raspberrypi): prints Diario/<D>/resumo.pdf
                                  once (marker printed-<host>.json; per-day flock like publish).
 
@@ -66,6 +72,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import traceback
 import urllib.error
@@ -952,10 +959,169 @@ def cmd_print(d: dt.date, force: bool) -> int:
     return 1 if FAILURES else 0
 
 
+# ---------------------------------------------------------------- vehicle photo archive (10/12/2026)
+# Full-resolution photos of every vehicle of the day, all four lenses, every day of the week — Frigate
+# forgets them after ~10 days and the pack only keeps thumbnails (pedido Eduardo 10/12/2026). They go to a
+# PRIVATE Drive folder: CeuAzul/ is shared with the family and the architect's office, and these frames
+# show plates and faces. Nothing here is ever linked, sent or posted.
+ARQ_REMOTE = E("ARQ_REMOTE", "ceuazul,root_folder_id=root:CeuAzulInterno/Veiculos").rstrip("/")
+ARQ_CAMERAS = [tuple(x.split(":", 1)) for x in
+               E("ARQ_CAMERAS", "canteiro_fixa:fixa1,canteiro:pt1,canteiro2_pt:pt2,canteiro2_fixa:fixa2").split(",") if ":" in x]
+ARQ_DIAS = int(E("ARQ_DIAS", "8"))              # a missed night is made up for while Frigate still has the video
+ARQ_MAX = int(E("ARQ_MAX", "12"))               # photos per vehicle, at most
+ARQ_CADASTRO = Path(E("ARQ_CADASTRO", "/alertas/veiculos"))
+
+
+def espalhar(ts: list[float], n: int) -> list[float]:
+    """At most n of the instants, the first and the last included, evenly spread."""
+    if len(ts) <= n:
+        return ts
+    if n <= 1:
+        return ts[:n]
+    return [ts[round(i * (len(ts) - 1) / (n - 1))] for i in range(n)]
+
+
+def instantes_foto(melhores: list[float], trilha: list[float], n: int = ARQ_MAX) -> list[float]:
+    """The instants to keep of one vehicle: where it is whole in the frame first, then the instants of
+    the vehicles sheet, ≥ 1.5 s apart, n at most — in time order."""
+    out = sorted(melhores)[:n]
+    resto = [t for t in trilha if all(abs(t - m) >= 1.5 for m in out)]
+    return sorted(out + espalhar(resto, n - len(out)))
+
+
+def melhores_instantes(e: dict, camera: str, en: float) -> list[float]:
+    """Up to 2 instants in which the vehicle shows whole, from home-ara's canteiro.quadros (the recording
+    runs up to ~2 s off the track: the offset is measured). [] when the package or the track is missing."""
+    data = e.get("data") or {}
+    path, box = data.get("path_data"), data.get("box")
+    if not path or not box:
+        return []
+    try:
+        from canteiro import quadros as Q  # noqa: WPS433
+        from canteiro.veiculos import atraso_gravacao  # noqa: WPS433
+        c = [t for _, t in Q.candidatos_livres(path, box, e["start_time"], en, Q.ZONAS_OCLUSAO.get(camera), n=2)]
+        if not c:
+            return []
+        dl = atraso_gravacao(FRIGATE_URL, camera, path, box, c[0], [e["start_time"] - 6, en + 6])
+        return [t - dl for t in c]
+    except Exception as ex:  # noqa: BLE001
+        log(f"{e['id']}: best instants unavailable — {ex.__class__.__name__}: {ex}")
+        return []
+
+
+def quadro_cheio(camera: str, t: float) -> tuple[bytes | None, str]:
+    for cam, src in ((camera, "rec"), (camera + RESERVA_SFX, "sub")):
+        try:
+            return http_bytes(f"{FRIGATE_URL}/api/{cam}/recordings/{t:.3f}/snapshot.jpg", 60), src
+        except Exception:  # noqa: BLE001
+            continue
+    return None, ""
+
+
+def ids_cadastro(arq: Path) -> dict[str, str]:
+    """Frigate event id → V-NNN, from the vehicle register's log (the last line of each visit wins)."""
+    ids: dict[str, str] = {}
+    if arq.exists():
+        for ln in arq.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            for k in (r.get("visita"), r.get("saida")):
+                if k and r.get("veiculo"):
+                    ids[k] = r["veiculo"]
+    return ids
+
+
+def nome_foto(t: float, lente: str, evento: str, vid: str | None) -> str:
+    h = dt.datetime.fromtimestamp(t, TZ).strftime("%H%M%S")
+    return "_".join(x for x in (h, lente, vid, evento.rsplit("-", 1)[-1]) if x) + ".jpg"
+
+
+def arquivar_dia(d: dt.date, dest: Path, ids: dict[str, str]) -> dict:
+    """Every vehicle of the day into dest/*.jpg. Returns the index."""
+    a, b = day_bounds(d)
+    vistos = []
+    for camera, lente in ARQ_CAMERAS:
+        ev = http_json(f"{FRIGATE_URL}/api/events?camera={camera}&after={a}&before={b}&limit=5000", 120)
+        for e in sorted((e for e in ev if e["label"] in VEH_LABELS), key=lambda e: e["start_time"]):
+            st = e["start_time"]
+            en = e.get("end_time") or st
+            vid, fotos = ids.get(e["id"]), []
+            trilha = [t for t, _ in track_times(st, en, stationary_spans(e["id"], st, en))]
+            for t in instantes_foto(melhores_instantes(e, camera, en), trilha):
+                raw, src = quadro_cheio(camera, t)
+                if raw:
+                    nome = nome_foto(t, lente, e["id"], vid)
+                    (dest / nome).write_bytes(raw)
+                    fotos.append({"arquivo": nome, "fonte": src})
+            if not fotos:                        # no recording left: the event's own picture (640×480)
+                try:
+                    raw = http_bytes(f"{FRIGATE_URL}/api/events/{e['id']}/snapshot.jpg?quality=95", 60)
+                    nome = nome_foto(st, lente, e["id"], vid)
+                    (dest / nome).write_bytes(raw)
+                    fotos.append({"arquivo": nome, "fonte": "snap"})
+                except Exception:  # noqa: BLE001
+                    pass
+            vistos.append({"evento": e["id"], "lente": lente, "camera": camera, "label": e["label"], "veiculo": vid,
+                           "inicio": dt.datetime.fromtimestamp(st, TZ).strftime("%H:%M:%S"),
+                           "dur_s": round(en - st), "fotos": fotos})
+    vistos.sort(key=lambda v: v["inicio"])
+    fontes = collections.Counter(f["fonte"] for v in vistos for f in v["fotos"])
+    return {"dia": d.isoformat(), "gerado": dt.datetime.now(TZ).isoformat(timespec="seconds"),
+            "veiculos": len(vistos), "fotos": sum(fontes.values()), "fontes": dict(fontes),
+            "sem_foto": sum(not v["fotos"] for v in vistos), "eventos": vistos}
+
+
+def cmd_veiculos(d: dt.date | None, force: bool) -> int:
+    """Archive the vehicle photos of one day (--date), or of every complete day of the last ARQ_DIAS that
+    is not in Drive yet, plus a copy of the vehicle register's photos."""
+    hoje = dt.datetime.now(TZ).date()
+    lock = day_lock("veiculos", hoje)
+    if lock is None:
+        log("outro arquivo de veículos em andamento — nada a fazer."); return 0
+    dias = [d] if d else [hoje - dt.timedelta(days=n) for n in range(ARQ_DIAS, 0, -1)]
+    ids = ids_cadastro(ARQ_CADASTRO / "veiculos.jsonl")
+    for dia in dias:
+        remoto = f"{ARQ_REMOTE}/{dia:%Y-%m}/{dia.isoformat()}"
+        if not force and drive_exists(f"{remoto}/indice.json"):
+            continue
+        tmp = Path(tempfile.mkdtemp(prefix="veiculos-"))
+        try:
+            idx = arquivar_dia(dia, tmp, ids)
+            if idx["fotos"]:
+                run(["rclone", "copy", str(tmp), remoto, "--transfers", "8"], timeout=5400, check=True)
+            (tmp / "indice.json").write_text(json.dumps(idx, ensure_ascii=False, indent=1), encoding="utf-8")
+            run(["rclone", "copyto", str(tmp / "indice.json"), f"{remoto}/indice.json"], timeout=300, check=True)
+            log(f"veículos {dia}: {idx['veiculos']} veículo(s), {idx['fotos']} foto(s) {idx['fontes']}, "
+                f"{idx['sem_foto']} sem foto")
+        except Exception as ex:  # noqa: BLE001
+            fail(f"arquivo de veículos {dia}: {ex}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    # the register's own photos live only on the Pi's SD card (and crops/ is pruned after 60 days): one tar
+    # a month, rewritten every night — Drive takes ~0.2 file/s, the register has more than a thousand
+    if ARQ_CADASTRO.exists():
+        try:
+            tmp = Path(tempfile.mkdtemp(prefix="cadastro-"))
+            tar = tmp / f"cadastro-{hoje:%Y-%m}.tar"
+            with tarfile.open(tar, "w") as tf:
+                for nome in ("veiculos.json", "veiculos.jsonl", "refs", "crops", "painel"):
+                    if (ARQ_CADASTRO / nome).exists():
+                        tf.add(ARQ_CADASTRO / nome, arcname=nome)
+            run(["rclone", "copyto", str(tar), f"{ARQ_REMOTE}/cadastro/{tar.name}"], timeout=3600, check=True)
+            log(f"cadastro de veículos copiado para o Drive ({tar.stat().st_size / 1e6:.0f} MB)")
+        except Exception as ex:  # noqa: BLE001
+            fail(f"cópia do cadastro de veículos: {ex}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return 1 if FAILURES else 0
+
+
 # ---------------------------------------------------------------- main
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["collect", "publish", "print", "alerttest"])
+    ap.add_argument("cmd", choices=["collect", "publish", "print", "veiculos", "alerttest"])
     ap.add_argument("--date", help="YYYY-MM-DD (default: today, America/Sao_Paulo)")
     ap.add_argument("--test", action="store_true", help="publish: send the message/image to TEST_JID instead of GROUP_JID")
     ap.add_argument("--force", action="store_true", help="ignore weekday and marker checks")
@@ -963,6 +1129,8 @@ def main() -> int:
     d = dt.date.fromisoformat(a.date) if a.date else dt.datetime.now(TZ).date()
     if a.cmd == "alerttest":
         fail("teste de alerta (alerttest)"); return 1
+    if a.cmd == "veiculos":
+        return cmd_veiculos(d if a.date else None, a.force)
     if a.cmd == "collect":
         return cmd_collect(d, a.force)
     if a.cmd == "publish":
