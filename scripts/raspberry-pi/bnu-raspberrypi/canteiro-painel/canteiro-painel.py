@@ -91,7 +91,7 @@ ARA_NTO_URL = E("ARA_NTO_URL", "http://ara-raspberrypi2:5000")
 ARA_UPS_URL = E("ARA_UPS_URL", "http://ara-raspberrypi2:8795")   # "" = no card
 ARA_ANT_URL = E("ARA_ANT_URL", "http://ara-raspberrypi2:8796")
 PLANO_H = int(E("PLANO_H", "300"))           # tall band: PLANO DA SEMANA; under it ENERGIA, INTERNET and VEÍCULOS
-EI_W = 190                                   # width of the ENERGIA and INTERNET cards
+EI_W = 106                                   # width of the ENERGIA and INTERNET cards
 LINK_HOSTS = [h for h in E("LINK_HOSTS", "ara-raspberrypi2:8554,ara-raspberrypi2:8795").split(",") if h]
 LINK_EVERY_S = int(E("LINK_EVERY_S", "15"))
 LINK_DOWN_N = int(E("LINK_DOWN_N", "2"))     # failed probes in a row = the canteiro is unreachable (30 s)
@@ -1868,9 +1868,10 @@ def render() -> Image.Image:
                     break
                 dr.text((xa, y), fit(dr, "· " + it, p_s, int(xb - xa)), font=p_s, fill=DIM)
                 y += 20
-    # 5 — ENERGIA and INTERNET of the canteiro (28/11/2026; two small cards since 09/12/2026): the same
-    # grammar in both - now · outages in 24 h / 7 d / 30 d · the last 24 h as a strip, one over the
-    # other, so an internet outage under a power outage reads as cause and effect. The list of the
+    # 5 — ENERGIA and INTERNET of the canteiro (28/11/2026; two small cards since 09/12/2026, 106 px
+    # wide so VEÍCULOS NA OBRA has the room): the same grammar in both - now · outages in 24 h · when
+    # the last one was and how long · the last 24 h as a strip, one over the other, so an internet
+    # outage under a power outage reads as cause and effect. The counts of 7 d / 30 d and the list of the
     # outages with their causes left the panel that day: /painel.json `link`. The big number of both is
     # the availability of the last 7 days; the nobreak's charge is the thin vertical bar of ENERGIA,
     # no value (pedido Eduardo 09/12/2026: "98%" read as an uptime and was the battery).
@@ -1878,96 +1879,101 @@ def render() -> Image.Image:
         u, ant = CACHE["ups"]["data"], CACHE["antena"]["data"]
         agora = time.time()
         lk = link_resumo(agora)
-        f_h, f_n2, f_m, f_x = font(F_HEAD, 26), font(F_HEAD, 43), font(F_BODY, 18), font(F_BODY, 15)
+        f_h, f_n2, f_n3 = font(F_HEAD, 22), font(F_HEAD, 31), font(F_HEAD, 22)
+        f_m, f_x = font(F_BODY, 14), font(F_BODY, 13)
+        hoje_d = dt.datetime.fromtimestamp(agora, TZ).date()
 
-        def mini(nome: str, num: str, cor, lado: tuple[str, str], l1: str, c1, cont: list,
-                 desde: float | None, trechos: list, carga: float | None = None) -> None:
+        def dur(s: float) -> str:
+            return f"{int(s // 3600)} h {int(s % 3600 // 60):02d}" if s >= 3600 else \
+                f"{round(s / 60)} min" if s >= 60 else f"{int(s)} s"
+
+        def mini(nome: str, num: str, cor, l1: str, c1, n24: int | None, desde: float | None,
+                 quedas: list, ruins: list = (), carga: float | None = None) -> None:
+            """quedas: [(start, end or None)], any order; ruins: [(start, end)] painted amber."""
             x0, y0, x1, _ = boxes[nome.lower()]
-            xa, xb = x0 + 14, x1 - 14
-            dr.text((xa, y0 + 6), nome, font=f_h, fill=AMBER)
-            dr.text((xb - dr.textlength("7 dias", font=f_m), y0 + 13), "7 dias", font=f_m, fill=DIM)
+            xa, xb = x0 + 10, x1 - 10
+            dr.text((xa, y0 + 9), nome, font=f_h, fill=AMBER)
             dr.line((xa, y0 + 42, xb, y0 + 42), fill=LINE, width=2)
-            y, xs = y0 + 40, xb
+            xs = xb
             if carga is not None:                       # battery: green, amber < 50 %, red < 20 % (the alert's limit)
-                xs = xb - 18
-                bx, b0, b1 = xb - 9, y0 + 54, y0 + 116
+                xs = xb - 13
+                bx, b0, b1 = xb - 9, y0 + 54, y0 + 102
                 dr.rectangle((bx + 3, b0 - 4, xb - 3, b0 - 1), fill=(84, 92, 106))
                 dr.rounded_rectangle((bx, b0, xb, b1), radius=2, fill=(38, 44, 54), outline=(84, 92, 106))
                 alt = round((b1 - b0 - 4) * max(0.0, min(1.0, carga / 100)))
                 if alt:
                     dr.rectangle((bx + 2, b1 - 2 - alt, xb - 2, b1 - 2),
                                  fill=GREEN if carga >= 50 else AMBER if carga >= 20 else RED)
-            dr.text((xa, y), num, font=f_n2, fill=cor)
-            room = int(xs - xa - dr.textlength(num, font=f_n2) - 4)
-            for t, f, dy, c in ((lado[0], f_m, 10, FG), (lado[1], f_x, 31, DIM)):
-                t = fit(dr, t, f, room) if t else ""
-                dr.text((xs - dr.textlength(t, font=f), y + dy), t, font=f, fill=c)
-            y += 54
-            dr.text((xa, y), fit(dr, l1, f_m, int(xs - xa)), font=f_m, fill=c1)
-            y += 26
-            lq = dr.textlength("quedas", font=f_x) + 4
-            dr.text((xa, y + 26), "quedas", font=f_x, fill=DIM)
-            cw = (xb - xa - lq) / 3
-            for k, (n, lab) in enumerate(zip(cont, ("24 h", "7 d", "30 d"))):
-                nt, cx = "—" if n is None else str(n), xa + lq + cw * (k + 0.5)
-                dr.text((cx - dr.textlength(nt, font=f_h) / 2, y - 2), nt, font=f_h,
-                        fill=DIM if n is None else RED if n else GREEN)
-                dr.text((cx - dr.textlength(lab, font=f_x) / 2, y + 26), lab, font=f_x, fill=DIM)
-            y += 48
+            dr.text((xa, y0 + 46), num, font=f_n2, fill=cor)
+            dr.text((xa, y0 + 86), fit(dr, l1, f_m, int(xs - xa)), font=f_m, fill=c1)
+            nt = "—" if n24 is None else str(n24)
+            dr.text((xa, y0 + 104), nt, font=f_n3, fill=DIM if n24 is None else RED if n24 else GREEN)
+            x = xa + dr.textlength(nt, font=f_n3) + 5
+            dr.text((x, y0 + 113), fit(dr, "quedas 24 h", f_x, int(xb - x) + 2), font=f_x, fill=DIM)
+            # the last outage: "última queda" (or its day), then when and how long
+            if quedas:
+                t0, t1 = max(quedas, key=lambda q: q[0])
+                d0 = dt.datetime.fromtimestamp(t0, TZ)
+                if t1:
+                    dr.text((xa, y0 + 133), "última queda" if d0.date() == hoje_d else f"última {d0:%d/%m}", font=f_x, fill=DIM)
+                    dr.text((xa, y0 + 148), f"{d0:%H:%M} · {dur(t1 - t0)}", font=f_x, fill=(196, 203, 214))
+                else:
+                    dr.text((xa, y0 + 133), "em curso", font=f_x, fill=RED)
+                    dr.text((xa, y0 + 148), "desde " + (f"{d0:%H:%M}" if d0.date() == hoje_d else f"{d0:%d/%m}"), font=f_x, fill=RED)
+            elif desde:
+                dr.text((xa, y0 + 133), "sem quedas", font=f_x, fill=(196, 203, 214))
+                dr.text((xa, y0 + 148), f"desde {dt.datetime.fromtimestamp(desde, TZ):%d/%m}", font=f_x, fill=DIM)
+            y = y0 + 168
             px = lambda ts: xa + (xb - xa) * max(0.0, min(1.0, (ts - (agora - 86400)) / 86400))
             dr.rectangle((xa, y, xb, y + 10), fill=(38, 44, 54))             # no record
             if desde is not None and desde < agora:
                 dr.rectangle((px(desde), y, xb, y + 10), fill=(30, 74, 48))
-            for t0, t1, c in trechos:
+            for t0, t1, c in [(*r, AMBER) for r in ruins] + [(q0, q1 or agora, RED) for q0, q1 in quedas]:
                 if t1 > agora - 86400:
                     dr.rectangle((px(t0), y, max(px(t1), px(t0) + 2), y + 10), fill=c)
 
         def pct(disp: float | None) -> tuple[str, tuple]:
             if disp is None:
                 return "—", DIM
-            return ("100%" if disp >= 99.95 else f"{disp:.1f}%".replace(".", ",")),                 GREEN if disp >= 99 else AMBER if disp >= 95 else RED
+            return ("100%" if disp >= 99.95 else f"{disp:.1f}%".replace(".", ","),
+                    GREEN if disp >= 99 else AMBER if disp >= 95 else RED)
 
         if u:
             batt, st, rt, jan = u.get("batt"), u.get("state"), u.get("runtime_s"), u.get("janelas") or {}
             if st == "battery":
-                l1, c1 = "BATERIA" + (f" · ~{int(rt // 60)} min" if rt else ""), RED
+                l1, c1 = (f"bat. {int(rt // 60)} min" if rt else "na bateria"), RED
             elif st == "returning":
-                l1, c1 = "energia voltando", AMBER
+                l1, c1 = "voltando", AMBER
             elif st == "grid":
-                l1, c1 = "na rede elétrica", FG
+                l1, c1 = "na rede", FG
             else:
-                l1, c1 = "sem leitura", AMBER
+                l1, c1 = "sem dados", AMBER
             if age_txt("ups")[0]:
-                l1, c1 = age_txt("ups")[0], AMBER
+                l1, c1 = "sem dados", AMBER
             # 7 days (less while the record is younger) with power from the grid: from the outages
             # themselves, the one in course included
             ini = max(agora - 7 * 86400, u.get("desde") or agora)
-            qs = [(q["start_ts"], q.get("end_ts") or agora) for q in u.get("quedas") or []]
+            qs = [(q["start_ts"], q.get("end_ts")) for q in u.get("quedas") or []]
             ep = u.get("episode") or {}
             if st == "battery" and ep.get("start_ts") and all(abs(t0 - ep["start_ts"]) > 60 for t0, _ in qs):
-                qs.append((ep["start_ts"], agora))
-            fora = sum(max(0.0, t1 - max(t0, ini)) for t0, t1 in qs)
+                qs.append((ep["start_ts"], None))
+            fora = sum(max(0.0, (t1 or agora) - max(t0, ini)) for t0, t1 in qs)
             num, nc = pct(None if agora - ini < 600 else 100.0 * (1 - fora / (agora - ini)))
-            mini("ENERGIA", num, nc, ("", ""), l1, c1,
-                 [(jan.get(k) or {}).get("activations", 0) for k in ("24h", "7d", "30d")], u.get("desde"),
-                 [(t0, t1, RED) for t0, t1 in qs], batt)
+            mini("ENERGIA", num, nc, l1, c1, (jan.get("24h") or {}).get("activations", 0), u.get("desde"), qs, carga=batt)
         else:
-            mini("ENERGIA", "—", DIM, ("", ""), "nobreak sem dados", AMBER, [None, None, None], None, [])
+            mini("ENERGIA", "—", DIM, "sem dados", AMBER, None, None, [])
         # availability measured from Blumenau; the antenna says how it is doing
         num, nc = pct(lk["7d"]["disp"])
         a0 = (ant or {}).get("agora") or {}
         if lk["fora"]:
-            l1, c1 = f"FORA desde {hhmm(lk['eps'][-1][0])}", RED
+            l1, c1 = "sem contato", RED
         elif ant and not a0:
-            l1, c1 = "antena sem resposta", AMBER
+            l1, c1 = "sem leitura", AMBER          # the antenna does not answer
         else:
-            l1, c1 = "Starlink online", FG
-        ruins = [(m["ts"], m["ts"] + 60, AMBER) for m in (ant or {}).get("minutos") or []
+            l1, c1 = (f"{a0['lat_ms']:.0f} ms" if a0.get("lat_ms") else "online"), FG
+        ruins = [(m["ts"], m["ts"] + 60) for m in (ant or {}).get("minutos") or []
                  if m["ok"] and ((m.get("s_sem_link") or 0) >= 5 or (m.get("perda") or 0) >= 0.05)]
-        mini("INTERNET", num, nc,
-             (f"{a0['lat_ms']:.0f} ms" if a0.get("lat_ms") else "—", "latência"), l1, c1,
-             [lk[k]["n"] for k in ("24h", "7d", "30d")], lk["desde"],
-             ruins + [(e[0], e[1] or agora, RED) for e in lk["eps"]])
+        mini("INTERNET", num, nc, l1, c1, lk["24h"]["n"], lk["desde"], [(e[0], e[1]) for e in lk["eps"]], ruins)
     with LOCK:
         ZONAS[:] = zonas
     if VEIC_ON:
@@ -2399,7 +2405,7 @@ def tv_loop_yuv(key: str) -> bytes | None:
 # picture as raw I420 (/veic/tv.json + /veic/tv/<key>.yuv), burned in by canteiro-mosaico.
 # Evidence, never state; the owner of a V-NNN never comes here (decision 0011).
 VEIC_ON = E("VEIC", "1") == "1" and H >= 700
-# x, y, w, h in the PNG: foot of column 4, at the right of ENERGIA / INTERNET (1512, 322, 394, 388 in
+# x, y, w, h in the PNG: foot of column 4, at the right of ENERGIA / INTERNET (1428, 322, 478, 388 in
 # the 1920x720 band; foot of column 2 until 09/12/2026). canteiro-mosaico's VEIC_X/Y/W/H must match;
 # all four even (I420).
 VEIC_GEO = (1310 + EI_W + 12, 10 + PLANO_H + 12, W - 14 - (1310 + EI_W + 12), H - 10 - (10 + PLANO_H + 12))
@@ -3037,7 +3043,7 @@ def _thumb(it: dict, live_img: Image.Image | None) -> Image.Image | None:
 # filmstrip, in card pixels (also /live's click map). Half size since 09/12/2026 (pedido Eduardo:
 # 56x32 thumbnails took 26 px the VENCIMENTOS card above needed for a second title).
 TH_X0, TH_Y0, TH_W, TH_H, TH_GAP = 16, 361, 28, 16, 4
-FOTO_BOX = (16, 58, 378, 298)                                # photo, in card pixels
+FOTO_BOX = (16, 58, 462, 298)                                # photo, in card pixels
 
 
 def _inteira(im: Image.Image, w: int, h: int) -> Image.Image:

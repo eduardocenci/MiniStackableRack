@@ -107,7 +107,7 @@ rotation as soon as they are known.
   (`VEIC_LIVE_SLIDE_S`, pedido Eduardo 01/12/2026) — the other slides keep 5 s. Frigate's `car`
   threshold on this lens is 0.6 (the model has no truck class; pump and mixer score 0.6–0.8).
 - **One picture, three places** — the rotation runs here (`veic_loop`, 4 Hz) and draws the card
-  (394×388 at x=1512, y=322 of the 1920×720 band, `VEIC_GEO` — under PLANO DA SEMANA, at the right of
+  (478×388 at x=1428, y=322 of the 1920×720 band, `VEIC_GEO` — under PLANO DA SEMANA, at the right of
   ENERGIA / INTERNET; until 09/12/2026 it was the foot of the VENCIMENTOS column, 440×376 and that
   morning 440×350 with the thumbnails halved to 28×16): the PNG carries the slide of its
   minute; `/live` lays `/veic/card.jpg` over the PNG (`/veic.json` every second: geometry, current
@@ -239,14 +239,17 @@ a contact opens its vehicles, their visit dates and the evidence frames (pedido 
 - `DET_CAMERAS=canteiro_fixa,canteiro,canteiro2_fixa`: the detection thumbnails follow the three
   lenses on screen, left to right.
 - **Right-hand column** (pedido Eduardo 09/12/2026, option 1 of two mock-ups): PLANO DA SEMANA in
-  smaller type (24 → 18) and 300 px tall (`PLANO_H`, ten items); under it, at the left (190 px), the
+  smaller type (24 → 18) and 300 px tall (`PLANO_H`, ten items); under it, at the left (106 px, `EI_W`), the
   cards **ENERGIA** over **INTERNET** — in large type the **availability of the last 7 days** (ENERGIA = time
   with power from the grid, INTERNET = reached from Blumenau; green ≥ 99 %, amber ≥ 95 %, red below) ·
-  state now · outages in 24 h / 7 d / 30 d · the last 24 h as a strip — and at the right VEÍCULOS NA OBRA.
+  state now · outages in 24 h · in small type when the last outage was and how long ("última queda / 20:09 ·
+  30 s", "última 08/12 / 19:41 · 14 min", "em curso / desde 23:09" in red, or "sem quedas / desde 24/11") ·
+  the last 24 h as a strip — and at the right VEÍCULOS NA OBRA. (190 px with the counts of 7 d / 30 d for
+  a few hours that day; narrowed for a bigger vehicle photo.)
   The nobreak's **charge** is the thin vertical bar of ENERGIA, without a value: green, amber under 50 %,
-  red under 20 % (the 🟠 alert's limit); on battery the state line reads "BATERIA · ~13 min" (pedido
-  Eduardo 09/12/2026: the "98%" of the first version was the battery and read as an uptime). VENCIMENTOS has the whole second column: six
-  titles with their PAGAR line plus the AGUARDANDO ENTREGA row fit. The list of the outages (time,
+  red under 20 % (the 🟠 alert's limit); on battery the state line reads "bat. 13 min" (pedido
+  Eduardo 09/12/2026: the "98%" of the first version was the battery and read as an uptime).
+  VENCIMENTOS has the whole second column: six titles with their PAGAR line plus the AGUARDANDO ENTREGA row fit. The list of the outages (time,
   duration, cause) left the panel that day; it is in `/painel.json` → `link.quedas` (35 days; the cause
   only for the last 24 h).
 - **ENERGIA E INTERNET** (until 09/12/2026 one card 318 px tall): the canteiro's nobreak
