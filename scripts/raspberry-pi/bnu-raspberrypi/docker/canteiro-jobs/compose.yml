@@ -93,6 +93,12 @@ services:
       # canteiro-diario/README.md). cups.sock is srw-rw-rw- on the host — no group needed.
       - /run/cups:/run/cups
       - /var/lib/canteiro-diario:/var/lib/canteiro-diario
+      # vehicle photo archive (10/12/2026): the register's log and photos (read-only), and the code
+      # mounted until the next image build copies it in
+      - /var/lib/canteiro-alertas:/alertas:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro-diario.py:/app/canteiro-diario.py:ro
+      - /home/eduardocenci/canteiro-jobs/crontab-diario:/app/crontab-diario:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     command: ["supercronic", "-passthrough-logs", "/app/crontab-diario"]
 
   canteiro-alertas:

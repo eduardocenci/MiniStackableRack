@@ -5,6 +5,9 @@
 #   20:50→23:50 every 10 min  publish — waits for diario.json (cloud routine, 20:45),
 #                     renders, sends the JPG to WhatsApp and prints; idempotent (sent.json)
 #   07:30 Tue–Sat  catch-up publish of yesterday, in case the routine ran late
+#   00:40 every day  veiculos — yesterday's vehicle photos in full resolution → private Drive
+#                     folder CeuAzulInterno/Veiculos (pedido Eduardo 10/12/2026)
 15 20 * * 1-5      python3 /app/canteiro-diario.py collect
 */10 20-23 * * 1-5 python3 /app/canteiro-diario.py publish
 30 7 * * 2-6       python3 /app/canteiro-diario.py publish --date "$(date -d yesterday +%F)"
+40 0 * * *         python3 /app/canteiro-diario.py veiculos
