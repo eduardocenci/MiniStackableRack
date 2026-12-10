@@ -391,3 +391,20 @@ fewer frames is less work for sensor, ISP and encoder. Read after 3 weekdays (ca
 3–4 long stalls a day, one day is noise). If 8 fps does not cure camera 1, the next lever is the
 main's resolution (2304×1296 → 1920×1080, ~30 % fewer pixels) — more side effects (mosaic,
 recordings, alert crops).
+
+**Experiment 14, first full day (2026-12-09, Wednesday, 07:00–23:06).** Relay gaps ≥ 20 s: camera 2
+**0** (no reboot; none since 2026-12-07 11:13); camera 1 **9** (7 without the site-network drop of
+20:09–20:12, which hit both cameras), against 3 the day before at 10 fps; longest 388 s at 20:00 →
+reboot 20:00:52. 8 fps on the fixed main alone did not improve camera 1.
+
+## Experiment 15 — camera 1: EVERY stream at 8 fps (since 2026-12-09 23:24:11 BRT)
+
+Request Eduardo ("mude todos fps para 8, streams principais e secundários, ambas lentes"). Camera 1
+only; camera 2 stays at experiment 14 (PT main and both subs at 15 fps) as the comparison.
+`im9-encode/im9-fps.py set 192.168.1.56 8 32` (one login): PT main 15 → **8**, PT sub and fixed sub
+15 → **8**, GOP 60 → **32** (keyframe every 4 s); the fixed main was already 8/32. Rate control and
+bitrate untouched (PT main and the subs stay VBR). Frames/s across the two mains: 23 → 16; across
+all four streams: 53 → 32. At the relay all four at 8.0 fps from the 23:26 minute on (~1 min after
+the write this time); mosaic lenses live and Frigate at its usual detect rates right after.
+Backup `~/im9-encode/encode-192.168.1.56-antes-20261209-232411.json`; revert:
+`python3 im9-fps.py restore 192.168.1.56 encode-192.168.1.56-antes-20261209-232411.json`.
