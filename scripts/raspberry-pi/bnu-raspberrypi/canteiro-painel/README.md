@@ -99,6 +99,10 @@ rotation as soon as they are known.
   `/var/lib/canteiro-alertas/veiculos/painel/cadastro.json` (+ `painel/pt2/<visit>.jpg`), written by
   home-ara `python scripts/veiculos_pagina.py painel` (end of `ligar`, and every /atualiza `save` that changed the register); re-read
   when it changes; missing = the camera's description and the fixed lens' crop, as before.
+- **What a truck item says** (since 2026-12-10, home-ara decision 0011 addendum 5): the company the
+  site group confirmed, else the Claudinho's when it is ≥ 60 % sure, else the register's when the
+  camera recognised the truck (`dom: caminhao` rows) — with its V-NNN and the RECONHECIDO / CONFIRMADO
+  chip. A truck row never becomes a car item and never sends the 🚗 message (it has its own 🚚 alert).
 - **Priority** — a vehicle that arrived less than 10 min ago (`VEIC_NOVO_S`) gets an amber frame and
   "CHEGOU · HÁ N MIN" ("VOLTOU" when it left and came back) and comes back every other slide. The
   **PT lens of the 2nd camera** (`canteiro2_pt`, the brita access behind the shed — in no lens of the

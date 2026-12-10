@@ -91,6 +91,12 @@ descritores e referências — a identidade (de quem é) fica no home-ara
 (docs/diario/veiculos.yaml, interno). DESCONHECIDOS=1 (desligado até o OK do
 Eduardo, ~23/10/2026) avisa veículo nunca visto.
 
+Caminhões no cadastro (home-ara decisão 0011, adendo 10/12/2026; CAMINHOES_CADASTRO=0 desliga): depois do
+alerta, o caminhão da lente da entrada é comparado com TODOS os caminhões já cadastrados (domínio
+"caminhao" do veiculos.json, fotos em refs/) numa pergunta só; P ≥ P_CAMINHAO (0,6) = reconhecido.
+Uma linha por visita em veiculos.jsonl (`dom: caminhao`, `desfecho: caminhao | indeterminado`); a
+saída fecha a visita da chegada (`tipo: fim`). Nunca muda o texto do alerta, nunca cria V-NNN.
+
 Uso:
   canteiro-alertas.py                 loop
   canteiro-alertas.py --once          uma rodada e sai
@@ -113,6 +119,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # /app/canteiro (cópia do home-ara)
 
+from canteiro import caminhoes as CAM  # noqa: E402
 from canteiro import quadros as Q  # noqa: E402
 from canteiro.alertas import (NOMES, Classif, Config, Motor, direcao_trilha, hhmm,  # noqa: E402
                               saida_observada)
@@ -120,7 +127,7 @@ from canteiro.decisions import (MAX_SIDE, BudgetExceeded, Client, build_payload,
                                 data_url, estimate_image_tokens, estimate_text_tokens,
                                 prepare_image, usd)
 from canteiro.questions import CAMINHOES, contexto, question_set  # noqa: E402
-from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
+from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CAMINHAO, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
                                Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, media_ordens, dominio, na_cerca,
                                promover, sem_veiculo, identidade_vaga, refs_ponto_de_vista, registrar_vista,
                                semear_vistas,
@@ -213,6 +220,10 @@ VAGA = E("VAGA", "0") == "1"
 # candidatos em ordem inversa e vale a média — a resposta da API muda com a ordem (o hatch prata de
 # 03/12 06:35 deu "V-013 0,97" numa ordem e "nenhum 0,68" na outra). Uma pergunta a mais por carro.
 GALERIA_DUPLA = E("GALERIA_DUPLA", "0") == "1"
+# Caminhões no cadastro (home-ara decisão 0011, adendo 10/12/2026): cada caminhão alertado é comparado com
+# os já cadastrados (domínio "caminhao" do veiculos.json) — só registra, nunca muda o alerta nem cria V-NNN.
+CAMINHOES_CADASTRO = E("CAMINHOES_CADASTRO", "1") == "1" and APRENDER      # 0 desliga
+P_CAMINHAO = float(E("P_CAMINHAO", str(CAM.P_CAMINHAO)))
 VAGA_TENTATIVAS = int(E("VAGA_TENTATIVAS", "3"))   # observações paradas da vaga sem id que ainda passam pela galeria
 
 CFG = Config(thr=float(E("THR", "0.85")), min_dur_s=int(E("MIN_DUR_S", "10")),
@@ -515,7 +526,7 @@ def one_round(motor: Motor, classify: Classifier, first: bool) -> bool:
             if VAGA and CADASTRO is not None:    # o carro parado segue visível: a vaga não vence
                 CADASTRO.abertas.avistar(eid, last)
             if e.get("end_time") and motor.a_rever(eid):     # regra 2i: julgado aberto, relido no fim
-                changed = rejulgar_evento(motor, e, eid, start, last, now) or changed
+                changed = rejulgar_evento(motor, e, eid, start, last, now, classify) or changed
             if APRENDER and eid in PENDENTES:
                 if last - start >= HR_MIN_DUR:
                     PENDENTES.pop(eid)
@@ -599,10 +610,13 @@ def one_round(motor: Motor, classify: Classifier, first: bool) -> bool:
                     PENDENTES[eid] = start      # aprende quando completar 20 s parado
         jsonl(rec)
         changed = True
+        if c is not None:
+            caminhao_do_evento(motor, eid, start, last, box, (e.get("data") or {}).get("path_data") or [], direcao,
+                               cam, raw, classify, now)
     return saidas_da_rodada(motor, classify, now) or changed
 
 
-def rejulgar_evento(motor: Motor, e: dict, eid: str, start: float, last: float, now: float) -> bool:
+def rejulgar_evento(motor: Motor, e: dict, eid: str, start: float, last: float, now: float, classify=None) -> bool:
     """Regra 2i (home-ara, 26/11/2026): um evento de caminhão julgado ainda ABERTO como parado
     ENCERROU — a trilha inteira diz saindo e passa pelos vetos da 2g? Então é a saída (candidata
     da 2h, com a foto do trecho final). Antes a direção era lida uma vez só: a carroceria de
@@ -661,6 +675,9 @@ def rejulgar_evento(motor: Motor, e: dict, eid: str, start: float, last: float, 
     log(f"{eid}: rejulgado no fim — {d}" + (f" (veto: {veto})" if veto else "") + (" → saída candidata" if saindo else "")
         + (" → chegada de outro caminhão" if chegando and msgs else ""))
     jsonl(rec)
+    if classify is not None:
+        CAM_LIDOS.discard(eid)                   # a trilha inteira vale mais que a leitura do evento aberto
+        caminhao_do_evento(motor, eid, start, last, box, trilha, d, cam, raw, classify, now)
     return True
 
 
@@ -1004,7 +1021,7 @@ def recorte_snapshot(eid: str, box, pad: float = 0.5, min_side: int = 120) -> by
 ULTIMA_TRAVESSIA: dict = {}            # {"fim", "direcao", "veiculo"} da última travessia aprendida
 
 
-def recortes_travessia(start: float, last: float, box, trilha):
+def recortes_travessia(start: float, last: float, box, trilha, pad: float = 0.5):
     """Recortes em alta de um veículo que CRUZA o quadro, em ordem de preferência: os instantes
     em que ele aparece inteiro (canteiro.quadros, o mais perto da câmera primeiro), centrados na
     posição da trilha. Gera (nome, segundos desde o início, atraso, jpeg). v1 = como até
@@ -1021,7 +1038,7 @@ def recortes_travessia(start: float, last: float, box, trilha):
         if not pos:
             continue
         dl = atraso_evento(trilha, box, ts, start, last, True, VEICULOS_LENTE) if v2 else 0.0
-        raw = recorte_instante(FRIGATE_URL, VEICULOS_LENTE, ts - dl, pos, box)
+        raw = recorte_instante(FRIGATE_URL, VEICULOS_LENTE, ts - dl, pos, box, pad=pad)
         if raw is not None:
             yield nome, round(ts - start, 1), dl, raw
 
@@ -1290,6 +1307,115 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     return vid
 
 
+# ---------------------------------------------------------------- caminhões no cadastro (adendo 10/12/2026)
+CAM_LIDOS: set[str] = set()            # eventos já comparados com o cadastro neste processo
+
+
+def caminhao_do_evento(motor: Motor, eid, start, last, box, trilha, direcao, cam, raw, classify, now) -> None:
+    """O evento abriu um caminhão do dia, ou é a saída de um? Então quem é ele, no cadastro? Só na lente
+    da entrada, depois de o alerta ter saído. Um erro aqui nunca derruba a rodada nem um alerta."""
+    if not CAMINHOES_CADASTRO or cam != VEICULOS_LENTE or eid in CAM_LIDOS:
+        return
+    dia = next((t for t in motor.s.get("caminhoes") or [] if t["evento"] == eid), None)
+    pend = next((p for p in motor.s.get("saidas_pend") or [] if p["evento"] == eid), None)
+    if dia is None and pend is None:
+        return
+    chegada = pend["caminhao"] if pend and pend["caminhao"] != eid else None
+    reg = dia or next((t for t in motor.s.get("caminhoes") or [] if t["evento"] == chegada), {})
+    CAM_LIDOS.add(eid)
+    try:
+        reconhecer_caminhao(eid, start, last, box, trilha, direcao, reg.get("cls"), raw, classify, now, chegada)
+    except Exception as ex:  # noqa: BLE001
+        log(f"{eid}: cadastro de caminhões falhou — {ex.__class__.__name__}: {ex}")
+
+
+def _linha_caminhao(k: str) -> dict | None:
+    """A linha mais recente da visita ``k`` de um caminhão no veiculos.jsonl."""
+    achada = None
+    if VEIC_LOG.exists():
+        with VEIC_LOG.open(encoding="utf-8") as fh:
+            for ln in fh:
+                if k in ln and '"caminhao"' in ln:
+                    r = json.loads(ln)
+                    if r.get("visita") == k and r.get("dom") == DOM_CAMINHAO and not r.get("tipo"):
+                        achada = r
+    return achada
+
+
+def reconhecer_caminhao(eid, start, last, box, trilha, direcao, classe, raw, classify, now, chegada=None) -> str | None:
+    """O caminhão deste evento é qual dos cadastrados? Recorte da gravação + uma pergunta com as fotos de
+    todos (``canteiro.caminhoes``). P ≥ P_CAMINHAO = reconhecido; senão fica sem identificação — o Pi nunca
+    cria um caminhão. A saída não é outra visita: fecha a da chegada (linha ``fim``) e, se só ela foi
+    reconhecida, dá o id à chegada."""
+    global CADASTRO
+    CADASTRO = CADASTRO or Cadastro()
+    img, fonte = None, "recorte"
+    if trilha:
+        img = next((r for *_x, r in recortes_travessia(start, last, box, trilha, pad=0.2)), None)
+    base = None
+    if img is not None:
+        ans = classify.call(payload_descricao(_img_url(img), crop=True))
+        base = Desc.from_answers(ans) if ans else None
+        if base is not None and (base.tracos.get("ha_veiculo") or 0.0) < 0.5:
+            img = base = None                    # o recorte errou o caminhão: vale o quadro inteiro do alerta
+    if img is None:
+        img, fonte = raw, "quadro"
+    if img is None:
+        log(f"{eid}: caminhão sem quadro — não comparado com o cadastro")
+        return None
+    url, probs = _img_url(img), {}
+
+    def galeria(cands):
+        itens = []
+        for v in cands:
+            ks = refs_ponto_de_vista(v, direcao, box, 1, CAM.FOTOS_REF - 1, existe=lambda k: _foto(k) is not None)
+            if ks:
+                itens.append((v.id, [_img_url(_foto(k).read_bytes()) for k in ks]))
+        if not itens:
+            return None
+        a = classify.call(CAM.payload(url, itens), 0.004)
+        q = a.get("qual") if a else None
+        if q is None or q.refused:
+            return None
+        probs.update(q.probabilities)
+        return probs
+
+    desc = CAM.desc_caminhao(classe, base)
+    vis = Visita(dt.datetime.fromtimestamp(start, TZ).strftime("%Y-%m-%d"), start, last, box, [eid], eid, 0.0, desc)
+    vid, desfecho = CAM.casar(CADASTRO.reg, vis, galeria, P_CAMINHAO)
+    top = dict(sorted(probs.items(), key=lambda kv: -(kv[1] or 0))[:3])
+    (CROPS / f"{eid}.jpg").write_bytes(img)
+    if vid and fonte == "recorte" and (probs.get(vid) or 0.0) >= CAM.VISTA_P:
+        _vista(vid, eid, direcao, box, start, img)
+    antes = _linha_caminhao(chegada) if chegada else None
+    linhas = []
+    if antes is not None:
+        dono = antes.get("veiculo") or vid
+        if vid and not antes.get("veiculo"):     # só a saída foi reconhecida: a chegada ganha o id
+            linhas.append({**antes, "ts": now, "veiculo": vid, "desfecho": desfecho, "por": "saida"})
+        elif vid and vid != antes["veiculo"]:
+            log(f"{eid}: a saída parece {vid}, a chegada {antes['veiculo']} — vale a chegada")
+        linhas.append({"tipo": "fim", "visita": chegada, "veiculo": dono, "inicio": antes["inicio"], "fim": last,
+                       "dom": DOM_CAMINHAO, "saida": eid, "galeria": top})
+        chave = chegada
+    else:
+        dono, chave = vid, eid
+        linhas.append({"ts": now, "visita": eid, "inicio": start, "fim": last, "box": box, "veiculo": vid, "novo": False,
+                       "desfecho": desfecho, "galeria": top, "desc": desc.to_json(), "lente": VEICULOS_LENTE,
+                       "dom": DOM_CAMINHAO, "classe": classe, "recorte": fonte,
+                       **({"direcao": direcao} if direcao else {})})
+    with VEIC_LOG.open("a", encoding="utf-8") as fh:
+        for r in linhas:
+            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    v = next((x for x in CADASTRO.reg.veiculos if x.id == dono), None)
+    if v is not None and chave not in v.visitas:
+        v.visitas.append(chave)
+    CADASTRO.salvar()
+    log(f"{eid}: caminhão {'reconhecido ' + vid if vid else 'sem identificação'} no cadastro ("
+        + ", ".join(f"{k} {(p or 0):.2f}" for k, p in top.items()) + f"; {fonte})")
+    return vid
+
+
 def cerca(e: dict, eid: str, start: float, last: float, classify, now: float) -> bool:
     """Regra "parado na cerca" (pedido Eduardo 01/12/2026): evento da lente da entrada com a caixa
     na faixa da cerca (``na_cerca``) e parado ≥ CERCA_MIN_S → uma visita no domínio ``cerca``
@@ -1335,11 +1461,17 @@ def promover_pedidos(now: float) -> bool:
             if r.get("visita") and r.get("desc") and not r.get("tipo") and (
                     r["visita"] not in linhas or linhas[r["visita"]].get("desfecho") in RUINS):
                 linhas[r["visita"]] = r          # a 1ª observação boa da visita (não a da cerca por cima)
-    feitos = []
+    feitos, grupos = [], {}
     with VEIC_LOG.open("a", encoding="utf-8") as fh:
         for p in pedidos:
-            k, destino = p.get("visita"), p.get("destino")
+            k, destino = p.get("visita"), p.get("destino") or grupos.get(p.get("grupo"))
             r, crop = linhas.get(k), CROPS / f"{k}.jpg"
+            if p.get("so_foto"):                 # cadastro inicial dos caminhões: a foto da saída da mesma visita
+                if destino and crop.exists():
+                    _vista(destino, k, p.get("direcao"), None, p["inicio"], crop.read_bytes())
+                continue
+            if r is None and p.get("desc") and "inicio" in p:      # visita de antes do cadastro: vem no pedido
+                r = {x: p[x] for x in ("visita", "inicio", "fim", "desc", "dom", "direcao") if p.get(x) is not None}
             if r is None or not crop.exists():
                 log(f"promover {k}: visita sem descrição ou sem recorte — ignorado")
                 continue
@@ -1348,6 +1480,10 @@ def promover_pedidos(now: float) -> bool:
                 log(f"promover {k}: destino {destino} não existe — ignorado")
                 continue
             (REFS / f"{k}.jpg").write_bytes(crop.read_bytes())
+            if p.get("grupo"):
+                grupos[p["grupo"]] = v.id
+            if r.get("dom") == DOM_CAMINHAO:
+                _vista(v.id, k, r.get("direcao"), r.get("box"), r["inicio"], crop.read_bytes())
             fh.write(json.dumps({**r, "ts": now, "veiculo": v.id, "novo": False, "desfecho": "promovido",
                                  **({"destino": destino} if destino else {})}, ensure_ascii=False) + "\n")
             feitos.append(f"{k[-6:]}→{v.id}")
