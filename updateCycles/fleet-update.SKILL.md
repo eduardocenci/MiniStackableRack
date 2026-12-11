@@ -50,6 +50,10 @@ Per site: backup gate → HA core → HAOS → add-ons/HACS one at a time → si
 `qm snapshot 100 pre-w1`. Order matters — the snapshot's fsfreeze hook can freeze Supervisor and block the
 backup ("system is not running - freeze"); if it happens: `ha backups thaw`, retry. `pct snapshot <id>`
 before each LXC app. All rollback points live on local-lvm.
+**A snapshot is a debt that grows**: it keeps every block the guest overwrites. Check the pool before taking
+one (`lvs pve/data`, stay under 85 %). **Frigate (bnu LXC 105) grows ~11 GB/day: delete its snapshot the same
+day, asking Eduardo as soon as the verify passes** — one left for 6 days filled bnu's pool and took HA, Docker and Frigate
+down (2026-12-10, `20261205_wave2b.md` → Aftermath).
 
 **Helper scripts** (recreate in scratchpad if lost; wave 2 rebuilt them as `w2lib.py` (devtool wrappers),
 `gate.py <site> <step> <name>`, `haos.py`, `addon.py`, `hacs.py`, `pi_upgrade.py`, `dash.py` (state → both HTMLs, file-locked); wave 2b added `core.py` (Core fire-and-poll + entry diff), `pi_pkgs.py` (named packages only, no reboot), `host_upgrade.py`, `plex.py`, `waha.py` (snapshot + pull + session + SmokeTests ×2), `mk_accept.py` (Marketplace warning)): `pi_upgrade.py` (detached w1apt
@@ -151,7 +155,7 @@ guests running, HA API answering.
 
 Fill the log Summary (total + per-site times, components with final versions, issues, parallelization
 notes) · copy timings JSON · final dashboard state (run pill green "Run finished", feeds cleared, final
-console line) · snapshots kept 48h soak — deletion only on Eduardo's explicit ok · announce Wave 2 (items
+console line) · snapshots kept 48h soak — deletion only on Eduardo's explicit ok, so **ask at 48 h and end every close with the list of snapshots still open** (one-off upgrades outside a wave too) · announce Wave 2 (items
 that were <14 days old, with the dates they become eligible) · record any new access/behavior learnings in
 `REMOTE_ACCESS.md` and memory in the same session.
 

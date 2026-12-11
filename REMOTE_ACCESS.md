@@ -1527,6 +1527,12 @@ automation runs as the signal to fall back to the LAN push above.
 
 ## 4. Guests: VMs, LXCs and containers
 
+**Several guests of one host offline together, host itself up → check the disk pool first** (disco cheio; bnu
+2026-12-10): `devtool.py run <site>-proxmox "lvs pve/data; qm status 100 --verbose | grep qmpstatus"`. At 100 %
+every guest's writes fail; `qm list` still says `running` while HA is paused (`io-error`). Do **not** restart
+guests before making room — steps in globalnet `docs/runbooks/disk-pool.md`. globalnet warns Casa SmokeTests at
+85 % / 95 % (`/api/fleet-alerts`, since 2026-12-11).
+
 Guests other than the Win11 VMs (and `bnu-frigate` and the three `<site>-proxmox-docker` LXCs) have **no tailnet name of
 
 **Host DNS trap (found 2026-12-05, mia):** tailscaled forwards every non-tailnet lookup to `/etc/resolv.pre-tailscale-backup.conf`. mia-proxmox's still pointed at `192.168.0.1` (the router before the 2026-09-04 IP-plan cutover; now `192.168.2.1`), so all public DNS failed and apt had been stale since 2026-09-03. Fixed: backup conf → `192.168.2.1` (old copy `/root/…bak-w2b`) + `systemctl restart tailscaled` (detached). After any router/IP change, check `getent hosts deb.debian.org` on the host.
