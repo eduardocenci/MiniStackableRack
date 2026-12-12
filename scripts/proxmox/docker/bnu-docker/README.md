@@ -23,7 +23,7 @@ the registration checklist in the root `CLAUDE.md`.
 | Type | **privileged**, `features: nesting=1,fuse=1`; `lxc.cgroup2.devices.allow: a` + USB serial and `/dev/dri` passthrough |
 | CPU / RAM | 2 cores · 4096 MB + 512 MB swap |
 | Disk | rootfs `local-lvm:vm-101-disk-0`, 40 GB |
-| Network | `net0` on `vmbr0`, **DHCP** — `10.1.1.126`, MAC `BC:24:11:55:F1:B1`; DNS from DHCP (`10.1.1.2`) |
+| Network | `net0` on `vmbr0`, **static `10.1.1.126/24`**, gateway and DNS `10.1.1.2`, MAC `BC:24:11:55:F1:B1` — set in Proxmox on 2026-12-11 (`pct set … ip=…/24,gw=10.1.1.2 --nameserver 10.1.1.2`). It used to be a DHCP lease with no reservation: after the 2026-12-10 disk-pool outage the router handed out a new address and everything calling this one lost it (globalnet `docs/runbooks/disk-pool.md`). The address is inside the router's DHCP pool (`.100–.199`): a reservation on the EdgeRouter would stop it ever being handed to another device, but no router login is on file |
 | Devices | `dev0: /dev/net/tun` (added 2026-12-05 for Tailscale, kernel mode) |
 | Docker | 28.5.2 · Compose 2.40.3 (2026-12-05) |
 

@@ -1532,6 +1532,8 @@ automation runs as the signal to fall back to the LAN push above.
 every guest's writes fail; `qm list` still says `running` while HA is paused (`io-error`). Do **not** restart
 guests before making room — steps in globalnet `docs/runbooks/disk-pool.md`. globalnet warns Casa SmokeTests at
 85 % / 95 % (`/api/fleet-alerts`, since 2026-12-11).
+Then check that guests restarted on their **old LAN address**: before 2026-12-11 bnu LXC 101 (`10.1.1.126`) and
+105 (`10.1.1.160`) were DHCP leases with no reservation and came back as `.130`/`.135` — now static in `pct config`.
 
 Guests other than the Win11 VMs (and `bnu-frigate` and the three `<site>-proxmox-docker` LXCs) have **no tailnet name of
 

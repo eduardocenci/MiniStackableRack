@@ -2,7 +2,8 @@
 
 Frigate 0.17 running **natively** (no Docker) in LXC 105 on `bnu-proxmox`:
 a source checkout at `/opt/frigate`, launched by systemd units that wrap the
-s6 run scripts. LAN `10.1.1.160` (DHCP); **also a tailnet node**
+s6 run scripts. LAN **`10.1.1.160`, static since 2026-12-11** (was a DHCP lease that moved after the
+2026-12-10 outage — see `scripts/proxmox/docker/bnu-docker/README.md` → Network); **also a tailnet node**
 (`bnu-frigate`). Web UI `http://10.1.1.160:5000` (auth disabled; nginx also
 listens on the LXC).
 
