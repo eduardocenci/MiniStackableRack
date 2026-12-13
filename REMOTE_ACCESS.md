@@ -432,7 +432,7 @@ Same LXC, since 2026-11-14: `canteiro-clipe.service` — 60 min rolling buffer o
 rollback: `systemctl disable --now canteiro-mosaico`). Consumers:
 `https://<bnu-pi-fqdn>.ts.net/live` (plays `/hls/mosaico`; `?src=canteiro`
 or `?src=canteiro-fixa` = one lens alone) and
-`http://10.1.1.123:8888/mosaico-tv/index.m3u8?cookieCheck=1` (bnu TV cast, HLS — the
+**bnu has two TVs for it (since 2026-12-13):** `script.canteiro_na_tv` / `script.canteiro_na_tv_parar` = the **office** 55" Neo QLED (Cast, HLS below) and `script.canteiro_na_tv_sala` / `script.canteiro_na_tv_sala_parar` = the **living-room** 60" AU8000 (`media_player.samsung_au8000_60_tv`, DLNA — no Cast receiver; it plays only go2rtc's MPEG-TS `http://10.1.1.123:1984/api/stream.ts?src=canteiro_mosaico_tv`, content type `video/mp2t`; MP4 drops to idle in 5 s and HLS answers HTTP 500). Repo copy: `scripts/proxmox/homeassistant/bnu-homeassistant/canteiro_na_tv.scripts.yaml`. `http://10.1.1.123:8888/mosaico-tv/index.m3u8?cookieCheck=1` (bnu TV cast, HLS — the
 same mosaic at 1920x540, path `mosaico-tv`: the Neo QLED's Cast receiver refuses
 the 2560 px wide one and rebuffers on the progressive `stream.mp4?src=canteiro_mosaico_tv`,
 which bg still uses; **mia casts the same HLS** through `mia-proxmox` `canteiro-tv-proxy.socket` —

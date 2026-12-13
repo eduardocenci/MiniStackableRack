@@ -1,0 +1,79 @@
+# Canteiro na TV (bnu) — the ARA canteiro (obra / construction site) camera mosaic on the
+# two Blumenau TVs. Copy of the live entries in bnu-homeassistant /config/scripts.yaml
+# (UI-managed through the config API — edit there, then refresh this copy).
+#
+#   escritório (office)  55" Neo QLED  media_player.qn85f1443   Google Cast, mediamtx HLS
+#       http://10.1.1.123:8888/mosaico-tv/index.m3u8?cookieCheck=1
+#       script.canteiro_na_tv / script.canteiro_na_tv_parar
+#       (+ webhooks automation.webhook_canteiro_na_tv_ligar/_parar and the auto-resume
+#        automation.canteiro_na_tv_retomar_apos_travar — this TV only)
+#   sala (living room)   60" AU8000    media_player.samsung_au8000_60_tv   DLNA (no Cast receiver)
+#       http://10.1.1.123:1984/api/stream.ts?src=canteiro_mosaico_tv   video/mp2t
+#       script.canteiro_na_tv_sala / script.canteiro_na_tv_sala_parar
+#       MPEG-TS is the only format its DLNA player keeps playing live (MP4 → idle in 5 s,
+#       HLS → HTTP 500). Power-on goes through the samsungtv entity
+#       media_player.samsung_au8000_60_tv_un60au8000gxzd (area "Sala de estar").
+#
+# Both read the same mosaic (canteiro_mosaico_tv, 1920x1080 with the canteiro-painel band)
+# on bnu-raspberrypi; no extra load on ara's Starlink. Since 2026-12-13 (Eduardo).
+# Details: scripts/raspberry-pi/bnu-raspberrypi/docker/go2rtc/README.md
+canteiro_na_tv:
+  alias: Canteiro na TV do escritório
+  icon: mdi:cctv
+  mode: restart
+  sequence:
+  - target:
+      entity_id: media_player.qn85f1443
+    continue_on_error: true
+    action: media_player.turn_on
+  - wait_template: '{{ states("media_player.qn85f1443") != "unavailable" }}'
+    timeout:
+      seconds: 20
+    continue_on_timeout: true
+  - target:
+      entity_id: media_player.qn85f1443
+    data:
+      media_content_id: http://10.1.1.123:8888/mosaico-tv/index.m3u8?cookieCheck=1
+      media_content_type: application/x-mpegURL
+      extra:
+        stream_type: LIVE
+        media_info:
+          hlsVideoSegmentFormat: fmp4
+    action: media_player.play_media
+canteiro_na_tv_parar:
+  alias: Canteiro na TV do escritório (parar)
+  icon: mdi:cctv-off
+  mode: single
+  sequence:
+  - action: media_player.media_stop
+    target:
+      entity_id: media_player.qn85f1443
+    continue_on_error: true
+canteiro_na_tv_sala:
+  alias: Canteiro na TV da sala
+  icon: mdi:cctv
+  mode: restart
+  sequence:
+  - action: media_player.turn_on
+    target:
+      entity_id: media_player.samsung_au8000_60_tv_un60au8000gxzd
+    continue_on_error: true
+  - wait_template: '{{ states(''media_player.samsung_au8000_60_tv'') not in [''unavailable'',''unknown''] }}'
+    timeout:
+      seconds: 30
+    continue_on_timeout: true
+  - action: media_player.play_media
+    target:
+      entity_id: media_player.samsung_au8000_60_tv
+    data:
+      media_content_id: http://10.1.1.123:1984/api/stream.ts?src=canteiro_mosaico_tv
+      media_content_type: video/mp2t
+canteiro_na_tv_sala_parar:
+  alias: Canteiro na TV da sala (parar)
+  icon: mdi:cctv-off
+  mode: single
+  sequence:
+  - action: media_player.media_stop
+    target:
+      entity_id: media_player.samsung_au8000_60_tv
+    continue_on_error: true
