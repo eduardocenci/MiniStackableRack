@@ -408,3 +408,25 @@ all four streams: 53 → 32. At the relay all four at 8.0 fps from the 23:26 min
 the write this time); mosaic lenses live and Frigate at its usual detect rates right after.
 Backup `~/im9-encode/encode-192.168.1.56-antes-20261209-232411.json`; revert:
 `python3 im9-fps.py restore 192.168.1.56 encode-192.168.1.56-antes-20261209-232411.json`.
+
+**Experiment 15, days 2026-12-10 → 12-13 (07:00–19:00, site-network drops excluded).** Gaps ≥ 20 s
+per day: camera 1 (every stream at 8 fps) **2, 2, 2, 2** (was 24–45 on 12-02 → 12-04, 3–6 on
+12-08/09), one reboot (12-12 17:02, after a 383 s stall). Camera 2 (only the fixed main at 8 fps)
+was clean from 2026-12-07 11:13 until it rebooted on its own at **2026-12-10 14:01:28** (no stall
+before, ~50 s off the network, encode settings intact afterwards); from then on 6, 7, 2, 7 a day,
+now also at night with the site empty (22:35–04:33), and 6 reboots by 12-13 00:28. With identical
+fixed-main settings the camera with every stream at 8 fps is the stable one: the load that matters
+is the camera's total frame load, not the fixed lens alone. (Open alternative: the encoder comes up
+badly at boot and a config write re-initialises it — camera 2's clean streak started with a write
+and ended with a reboot.)
+
+## Experiment 16 — camera 2: EVERY stream at 8 fps too (since 2026-12-13 18:36:18 BRT)
+
+Request Eduardo ("passe a câmera 2 toda para 8 fps"). `im9-fps.py set 192.168.1.106 8 32` (one
+login): PT main, PT sub and fixed sub 15 → **8**, GOP 60 → **32**; fixed main already 8/32 CBR.
+Rate control and bitrate untouched. Both cameras are now identical: every stream 8 fps, GOP 32,
+fixed main CBR 1280, the rest VBR. At the relay all four camera 2 streams at 8.0 fps from the 18:38
+minute; mosaic lenses live, Frigate `canteiro2_pt` detect 5 fps and `canteiro2_fixa` 2 fps as before.
+Backup `~/im9-encode/encode-192.168.1.106-antes-20261213-183618.json`; revert:
+`python3 im9-fps.py restore 192.168.1.106 encode-192.168.1.106-antes-20261213-183618.json`.
+No control camera: read each against its own days above.
