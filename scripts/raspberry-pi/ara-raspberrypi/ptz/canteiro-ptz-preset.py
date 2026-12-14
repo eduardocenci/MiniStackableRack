@@ -13,6 +13,9 @@ de cima acerta (7 de 7, ≤ 20 px). Por isso ``casa`` sobe 3 s antes do GotoPres
 
 UM login RPC2 por execução, nunca repetido: login recusado = sai com 3 (a iM9 bloqueia a conta
 depois de muitos logins seguidos — 03/12/2026). Teto local: no máximo 6 execuções em 10 min.
+A recusa sai com o código e a mensagem da câmera (``codigo``, ``mensagem``): 486 "Busy Here"
+NÃO é bloqueio de senha — a câmera não abre sessão RPC2 nova (14/12/2026, das 09:20 até ser
+reiniciada pelo app às 20:40; o ONVIF seguia movendo). Bloqueio de senha vem com outro código.
 Credenciais: CANTEIRO_PTZ_ENV (padrão /etc/canteiro-ptz2.env: CAM_HOST, CAM_USER, CAM_PASS).
 """
 import hashlib
@@ -52,6 +55,20 @@ def teto():
         fh.write(" ".join("%.0f" % x for x in ts))
 
 
+OCUPADA = 486   # "Busy Here": a câmera não abre sessão RPC2 nova (não é a senha)
+
+
+def recusa(etapa, r):
+    """Login recusado: diz o que a câmera respondeu e sai com 3 (nunca tenta de novo)."""
+    err = r.get("error") or {}
+    codigo, msg = err.get("code"), err.get("message") or "sem mensagem"
+    motivo = "câmera ocupada, não é a senha" if codigo == OCUPADA else "ver código"
+    print(json.dumps({"ok": False, "erro": "login recusado %s: %s (%s) — %s" % (etapa, msg, codigo, motivo),
+                      "etapa": etapa, "codigo": codigo, "mensagem": msg, "ocupada": codigo == OCUPADA},
+                     ensure_ascii=False))
+    sys.exit(3)
+
+
 class Rpc:
     def __init__(self, host):
         self.host, self.id, self.sid = host, 0, None
@@ -74,16 +91,14 @@ class Rpc:
         self.sid = r.get("session")
         p = r.get("params") or {}
         if not p.get("random"):
-            print(json.dumps({"ok": False, "erro": "login recusado (sem desafio — conta bloqueada?)"}))
-            sys.exit(3)
+            recusa("antes da senha", r)
         h1 = hashlib.md5(("%s:%s:%s" % (user, p["realm"], pw)).encode()).hexdigest().upper()
         h2 = hashlib.md5(("%s:%s:%s" % (user, p["random"], h1)).encode()).hexdigest().upper()
         r = self.call("global.login", {"userName": user, "password": h2, "clientType": "Web3.0",
                                        "authorityType": p.get("encryption", "Default"),
                                        "passwordType": p.get("encryption", "Default")}, url="RPC2_Login")
         if not r.get("result"):
-            print(json.dumps({"ok": False, "erro": "login recusado"}))
-            sys.exit(3)
+            recusa("na senha", r)
         self.sid = r.get("session", self.sid)
 
 

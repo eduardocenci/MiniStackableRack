@@ -263,7 +263,9 @@ services:
     # sees one), move the lens until it fits; re-check at most every 5 min; back home after ENQ_CASA_S
     # (2 min, pedido Eduardo 03/12/2026) without a Frigate vehicle - home = preset 1 stored in the
     # camera (Dahua RPC2), hard-stop sweep as fallback. A session opened by the API alone that ends
-    # with the API saying "no vehicle" locks API-only sessions for ENQ_TRAVA_S (2 h).
+    # with the API saying "no vehicle" locks API-only sessions for ENQ_TRAVA_S (2 h). At most one
+    # return home per ENQ_CASA_INTERVALO_S (15 min, 14/12/2026): seven preset returns (= RPC2 logins)
+    # in 46 min left camera 2 answering "Busy Here" to every login until it was restarted.
     # Code: homes/ara/canteiro/enquadra.py (mounted until the next image build copies it in).
     # Moves go over SSH to ara-raspberrypi2 with a key whose authorized_keys line can only run
     # `move`/`stop`/`casa`/`marca-casa` on camera 2 (scripts/raspberry-pi/ara-raspberrypi/ptz/canteiro-ptz2-guard).
@@ -284,6 +286,7 @@ services:
       PTZ_HOST: ara-raspberrypi2
       PTZ_USER: eduardocenci
       ENQ_CASA_S: "120"
+      ENQ_CASA_INTERVALO_S: "900"
       ENQ_TRAVA_S: "7200"
       ENQ_CASA_MODO: preset
       HOME: /tmp
