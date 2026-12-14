@@ -7,9 +7,28 @@
 # (store the current position as that preset) - preset 1 only, via canteiro-ptz-preset (Dahua RPC2,
 # one login per call, capped at 6 calls / 10 min). Pedido Eduardo 03/12/2026. Credentials stay here, in /etc/canteiro-ptz2.env (640 root:eduardocenci).
 # Pedido Eduardo 01/12/2026 (homes/ara canteiro/enquadra.py).
+# Shared cap (14/12/2026): every `move` is an authenticated ONVIF call and every `casa` an RPC2
+# login; on 14/12 the framing sent 19 of them in 10 min and from 09:20 the camera answered every
+# RPC2 login "Busy Here" (486) until it was restarted at 20:40. So `move`, `casa` and `marca-casa`
+# together are capped at TETO_N per 10 min (refused here, the camera is never contacted); `stop`
+# is always allowed and not counted.
 set -f
 set -- $SSH_ORIGINAL_COMMAND
 num='^-?[0-9]*\.?[0-9]+$'
+TETO_N=15
+TETO_S=600
+TETO_F="/tmp/canteiro-ptz2-guard.$(id -u)"
+
+teto() {
+  agora=$(date +%s)
+  recentes=$(awk -v a="$agora" -v j="$TETO_S" '{ for (i = 1; i <= NF; i++) if (a - $i < j) printf "%s ", $i }' "$TETO_F" 2>/dev/null)
+  n=$(echo "$recentes" | wc -w)
+  if [ "$n" -ge "$TETO_N" ]; then
+    echo "teto: $n camera commands in $TETO_S s - not contacting the camera" >&2
+    exit 4
+  fi
+  echo "$recentes$agora" > "$TETO_F"
+}
 case "$1" in
   move)
     [ $# -eq 4 ] || { echo "usage: move vx vy s" >&2; exit 2; }
@@ -18,6 +37,7 @@ case "$1" in
     done
     awk -v x="$2" -v y="$3" -v s="$4" 'BEGIN { exit !(x >= -1 && x <= 1 && y >= -1 && y <= 1 && s > 0 && s <= 2) }' \
       || { echo "out of range" >&2; exit 2; }
+    teto
     CANTEIRO_PTZ_ENV=/etc/canteiro-ptz2.env exec /usr/local/bin/canteiro-ptz move "$2" "$3" "$4"
     ;;
   stop)
@@ -26,6 +46,7 @@ case "$1" in
     ;;
   casa|marca-casa)
     [ $# -eq 1 ] || exit 2
+    teto
     CANTEIRO_PTZ_ENV=/etc/canteiro-ptz2.env exec /usr/local/bin/canteiro-ptz-preset "$1" 1
     ;;
   *)
