@@ -2399,7 +2399,9 @@ def tv_loop_yuv(key: str) -> bytes | None:
 # Frigate sees a vehicle there, for as long as it does (an event open, or one ended less than
 # VEIC_PT2_HOLD_S ago: its events come in pieces with gaps of up to ~5 min, 30/11/2026), shown
 # live at one frame per second and held VEIC_LIVE_SLIDE_S (30 s) on screen each turn instead of
-# the 5 s of the other slides (pedido Eduardo 01/12/2026).
+# the 5 s of the other slides (pedido Eduardo 01/12/2026). A truck that was already parked when
+# Frigate restarted has no event at all, so the item also shows while canteiro-enquadra (the lens
+# service, which asks the Decisions API) says there is a vehicle there (15/12/2026).
 # The card is drawn HERE, as a picture (VEIC_GEO): the PNG carries the slide of its minute, /live
 # lays /veic/card.jpg over the PNG (and opens a big view on click), and the TV gets the same
 # picture as raw I420 (/veic/tv.json + /veic/tv/<key>.yuv), burned in by canteiro-mosaico.
@@ -2417,6 +2419,8 @@ VEIC_NOVO_S = int(E("VEIC_NOVO_S", "600"))
 VEIC_MESMO_S = int(E("VEIC_MESMO_S", "1800"))   # unidentified car with the same description ≤ this from a shown one = it
 VEIC_PT2 = E("VEIC_PT2", "canteiro2_pt")                       # "" = no live item
 VEIC_PT2_HOLD_S = int(E("VEIC_PT2_HOLD_S", "300"))
+VEIC_PT2_LENTE = Path(E("VEIC_PT2_LENTE", "/enquadra/pt2.json"))   # what canteiro-enquadra publishes
+VEIC_PT2_LENTE_S = int(E("VEIC_PT2_LENTE_S", "420"))            # it looks at least every 5 min; older = ignored
 VEIC_PT2_LABELS = {s.strip() for s in E("VEIC_PT2_LABELS", "car,truck,bus").split(",") if s.strip()}
 VEIC_AGORA = E("VEIC_AGORA")                                    # "YYYY-MM-DDTHH:MM[:SS]": a fake clock (tests)
 VEIC_LOCK = threading.Lock()
@@ -2917,12 +2921,23 @@ def veic_refresh() -> None:
         log(f"aviso veículo (smoke): {ex.__class__.__name__}: {ex}")
 
 
+def _pt2_lente(agora: float) -> float | None:
+    """Since when canteiro-enquadra sees a vehicle in the lens, or None (no vehicle, no file, stale)."""
+    try:
+        d = json.loads(VEIC_PT2_LENTE.read_text(encoding="utf-8"))
+        visto, desde = float(d["visto_em"]), float(d["desde"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return min(desde, visto) if d.get("veiculo") and abs(agora - visto) < VEIC_PT2_LENTE_S else None
+
+
 def pt2_refresh() -> None:
     """Is there a vehicle under the PT lens of the 2nd camera? An event of a vehicle open now, or
-    one that ended less than VEIC_PT2_HOLD_S ago (they come in pieces)."""
+    one that ended less than VEIC_PT2_HOLD_S ago (they come in pieces) - or the lens service sees one."""
     if not VEIC_PT2:
         return
     agora = veic_agora()
+    lente = _pt2_lente(agora)
     q = urllib.parse.urlencode({"cameras": VEIC_PT2, "labels": ",".join(sorted(VEIC_PT2_LABELS)), "limit": 50,
                                 "after": int(agora - VEIC_PT2_HOLD_S - 3600), "before": int(agora) + 1})
     evs = json.loads(_frigate(f"/api/events?{q}"))
@@ -2934,7 +2949,9 @@ def pt2_refresh() -> None:
         for e in sorted(evs, key=lambda e: -e["start_time"]):     # the whole run, back through short gaps
             if e.get("label") in VEIC_PT2_LABELS and e["start_time"] < ini and (e.get("end_time") or ini) > ini - VEIC_PT2_HOLD_S:
                 ini = e["start_time"]
-        pt2 = {"desde": ini, "label": vivos[0].get("label")}
+        pt2 = {"desde": min(ini, lente or ini), "label": vivos[0].get("label"), "fonte": "frigate"}
+    elif lente:
+        pt2 = {"desde": lente, "label": "car", "fonte": "lente"}
     with VEIC_LOCK:
         VEIC["pt2"], VEIC["pt2_erro"] = pt2, None
 
