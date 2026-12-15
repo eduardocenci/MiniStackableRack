@@ -22,14 +22,20 @@ on a missing or stale UPS reading.
 
 ```bash
 python scripts/devtool.py run bnu-raspberrypi "docker exec rack-power python3 /app/rack_power.py planned-off --confirm bnu"
-# the KVM and the router stay up until the power is cut — confirm both are dark from there:
+# the KVM stays up until the power is cut — confirm both are dark from there:
 python scripts/devtool.py run bnu-glkvm "ping -c2 -W1 10.1.1.50; ping -c2 -W1 10.1.1.123"
 ```
 
 Cut the power only after both stop answering **plus 30 s** (the Pi's SD card finishes writing).
-To power up: give the rack power; router, KVM and Pi start by themselves. The minipc's
-BIOS power-on-after-AC-loss setting is **not verified after a clean poweroff**: if it is
+To power up: give the rack power; the KVM and the Pi start by themselves. If the minipc is
 still off 5 min after the Pi is up, press its power button.
+
+**First planned shutdown, 2026-12-15 (BRT):** request 13:44:38 → minipc dark after ~2 min → Pi
+powered off 13:47:15, dark 13:47:57 → power cut, rack strip moved behind the Tuya meter →
+minipc booted 13:54:09, Pi up ~13:54:30 → Home Assistant, WAHA, Frigate and the canteiro jobs back by 13:57.
+All reserved IPs kept. The minipc was already up when the Pi came back, so **Wake-on-LAN is
+still untested**, and nobody recorded whether the minipc started by itself or by its button.
+The EdgeRouter did not lose power (it is not on that strip). Meter after: 64 W, 0.9 A, 112 V.
 
 ## Check
 
@@ -52,6 +58,7 @@ Install / update: push the four files to `~/rack-power/`, `docker compose up -d 
 (the build runs the tests). Thresholds: `compose.yml`.
 
 **SD card (2026-12-15):** this Pi's card (Samsung EB1QT 32 GB, 03/2021) stalled for minutes
-on writes, load 18, average 0.59 s per write since boot, no kernel errors. Copy of `/etc`, `/home` and
+on writes, load 18, average 0.59 s per write since boot, no kernel errors; 2.6 s per write in the first
+minutes after the planned reboot, then 84 ms. **Replace it.** Copy of `/etc`, `/home` and
 the service data made before the first planned shutdown:
 `bnu-proxmox:/root/backups/bnu-raspberrypi-2026-12-15-pre-rack-off.tar.gz` (contains credentials, root only).
