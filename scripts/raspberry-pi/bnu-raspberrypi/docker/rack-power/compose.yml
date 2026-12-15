@@ -1,0 +1,23 @@
+# rack-power — desligamento seguro do rack bnu (falta de energia + manutenção planejada).
+# Authoritative copy: scripts/raspberry-pi/bnu-raspberrypi/docker/rack-power/
+# Live copy:          bnu-raspberrypi:~/rack-power/   (docker compose up -d --build)
+services:
+  rack-power:
+    build: .
+    image: rack-power:local
+    container_name: rack-power
+    network_mode: host               # LAN probes, Wake-on-LAN broadcast, ups-monitor on :8795
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: America/Sao_Paulo
+      ACTIONS: "on"                  # on · dry (log only)
+      MINIPC_AFTER_S: "600"          # minipc off after 10 min on battery (same as mia)
+      GUARD_CHARGE: "35"
+    volumes:
+      - /var/lib/rack-power:/var/lib/rack-power            # state.json, ssh/
+      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
+    logging:
+      driver: json-file
+      options: {max-size: "1m", max-file: "2"}

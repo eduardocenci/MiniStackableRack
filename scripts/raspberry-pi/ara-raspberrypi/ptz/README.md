@@ -14,7 +14,7 @@ after a manual move. Use `snap` freely (it moves nothing).
 **2nd iM9 (192.168.1.106) — automated since 2026-12-01 (pedido Eduardo).** The
 PT lens of the second camera (`canteiro2_pt`, the brita access behind the shed)
 is aimed by `canteiro-enquadra` on bnu-raspberrypi (code: `homes/ara/canteiro/enquadra.py`).
-It frames a parked truck, re-checks it at most every 5 min, and goes back home 2 min after
+It frames a truck, re-checks it 45 s after a move and then every 5 min (since 2026-12-15), and goes back home 2 min after
 the Frigate stops seeing a vehicle (since 2026-12-03, pedido Eduardo). The camera's own auto-tracking is off in the Mibo app. That service reaches
 this host over SSH with a dedicated key whose `authorized_keys` line is
 `restrict,from="<bnu-raspberrypi tailnet IP>",command="/usr/local/bin/canteiro-ptz2-guard"`.
@@ -31,11 +31,18 @@ once over Dahua RPC2, tilts UP for 3 s, then `GotoPreset 1`: the tilt has backla
 from below lands ~40 px low at 640×480 (2 of 2) while arriving from above stayed within 20 px
 (7 of 7). `marca-casa` stores the current position as preset 1 (`SetPreset`). The tool allows
 at most 6 runs per 10 min and never retries a refused login (the camera locks the account after
-about ten refused or rapid logins). If the preset fails, `canteiro-enquadra` falls back to the
+about ten refused or rapid logins). A refusal prints the camera's own answer (`codigo`,
+`mensagem`): **486 "Busy Here" is not a password lock** — the camera stops opening new RPC2
+sessions. On 2026-12-14 it answered that to every login from 09:20 (after seven preset returns
+in 46 min plus the framing moves, 19 guard commands in 10 min) until it was restarted from the
+Mibo app at 20:40; ONVIF moves kept working and `im9-sonda`'s old session stayed alive. Since
+then the guard caps `move` + `casa` + `marca-casa` together at **15 per 10 min** (refused there
+with rc 4, the camera is never contacted; `stop` is always allowed), and `canteiro-enquadra`
+returns home at most once per 15 min (`ENQ_CASA_INTERVALO_S`). If the preset fails, `canteiro-enquadra` falls back to the
 hard stops (up 8 s, right 10 s, then left 2.5 s and down 1.8 s at 0.4). To move home somewhere
 else: aim the lens (app or `move`), then `python -m canteiro.enquadra marca-casa` in the
-`canteiro-enquadra` container (stores preset 1 and `casa.jpg`). Not yet checked: whether the
-preset survives a camera power loss.
+`canteiro-enquadra` container (stores preset 1 and `casa.jpg`). The preset survives a camera
+restart (checked 2026-12-14 20:42: `casa` right after the restart landed on the home view).
 
 `canteiro-ptz.py` counts each `move` burst from when the request is SENT (2026-12-03): the camera
 answers `ContinuousMove` in 0.1–1.2 s, and sleeping after the answer made every burst longer

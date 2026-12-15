@@ -141,6 +141,9 @@ services:
       VISTAS: "1"
       VAGA: "1"
       GALERIA_DUPLA: "1"
+      # A vaga na cerca (adendo 0011, 15/12/2026 (7); OK do Eduardo 15/12/2026): o carro parado na cerca pega
+      # o nome da trilha que terminou ali. Ligada por padrão no código junto com VAGA (por docker cp até o
+      # próximo build); desligar = FIO_CERCA: "0" aqui.
       # Caminhões no cadastro (adendo 0011, 10/12/2026; pedido Eduardo): cada caminhão alertado é comparado
       # com os já cadastrados e a leitura vai ao veiculos.jsonl - o texto do alerta não muda. Ligado por
       # padrão no código (por docker cp, com canteiro/caminhoes.py, até o próximo build); desligar =
@@ -263,7 +266,9 @@ services:
     # sees one), move the lens until it fits; re-check at most every 5 min; back home after ENQ_CASA_S
     # (2 min, pedido Eduardo 03/12/2026) without a Frigate vehicle - home = preset 1 stored in the
     # camera (Dahua RPC2), hard-stop sweep as fallback. A session opened by the API alone that ends
-    # with the API saying "no vehicle" locks API-only sessions for ENQ_TRAVA_S (2 h).
+    # with the API saying "no vehicle" locks API-only sessions for ENQ_TRAVA_S (2 h). At most one
+    # return home per ENQ_CASA_INTERVALO_S (15 min, 14/12/2026): seven preset returns (= RPC2 logins)
+    # in 46 min left camera 2 answering "Busy Here" to every login until it was restarted.
     # Code: homes/ara/canteiro/enquadra.py (mounted until the next image build copies it in).
     # Moves go over SSH to ara-raspberrypi2 with a key whose authorized_keys line can only run
     # `move`/`stop`/`casa`/`marca-casa` on camera 2 (scripts/raspberry-pi/ara-raspberrypi/ptz/canteiro-ptz2-guard).
@@ -284,6 +289,7 @@ services:
       PTZ_HOST: ara-raspberrypi2
       PTZ_USER: eduardocenci
       ENQ_CASA_S: "120"
+      ENQ_CASA_INTERVALO_S: "900"
       ENQ_TRAVA_S: "7200"
       ENQ_CASA_MODO: preset
       HOME: /tmp

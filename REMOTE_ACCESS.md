@@ -110,7 +110,7 @@ list on 2026-12-05: they are `<site>-proxmox-docker` now. `bnu-docker` and
 | `bnu_zb` | `10.1.1.132` | SLZB-06 Zigbee gateway (same pattern at other sites) |
 | `bnu_nvr` | `192.168.0.22` | Hikvision NVR + 8 cameras |
 | `bnu_doorbell` | `10.1.1.65` | Hikvision doorbell (ISAPI) |
-| `bnu_gw` | `10.1.1.2` | EdgeRouter |
+| `bnu_gw` | `10.1.1.2` | EdgeRouter X (EdgeOS 3.0.1) — SSH `BNU_EDGEROUTERX_USER`/`_PASSWORD`, see *bnu EdgeRouter* below |
 
 Reach them by hopping through the site's Proxmox host, which sits on both
 networks — `devtool.py lan` does exactly that:
@@ -285,6 +285,41 @@ root `.env`). The host is one setting (`COCKPIT_HOST` in the deploy commands). D
 `scripts/raspberry-pi/bnu-raspberrypi/docker/house-sync/README.md`. Runbook: globalnet
 `docs/runbooks/house-sync.md`. Producer: home-ara `.github/workflows/house-db.yml`.
 
+### bnu EdgeRouter X — DHCP reservations (IPs fixos, 2026-12-15)
+
+SSH to `10.1.1.2:22` through a `direct-tcpip` channel on bnu-proxmox (it is LAN-only), password
+auth with `BNU_EDGEROUTERX_USER` / `BNU_EDGEROUTERX_PASSWORD`. Non-interactive changes go through
+`/opt/vyatta/sbin/vyatta-cfg-cmd-wrapper` (`begin` · `set …` · `commit` · `save` · `end`) fed to
+`/bin/vbash -s`; reads through `cli-shell-api showCfg <path>` and `vyatta-op-cmd-wrapper show …`.
+After `save`, restore the file mode: `sudo chown root:vyattacfg /config/config.boot; sudo chmod 660 …`.
+A DHCP commit also restarts dnsmasq (the house DNS) for ~1 s.
+
+Until 2026-12-15 the router had **no reservation at all** and the pool `.38–.243` covered every rack
+address; on 10–11/12/2026 LXC 101 and 105 drifted through dozens of addresses (static since).
+Each address below is a `static-mapping` **and** an `exclude` of the pool:
+
+| Device | IP | MAC |
+|---|---|---|
+| bnu-proxmox (static on the host) | `10.1.1.50` | `78:55:36:03:fb:ed` |
+| bnu-glkvm | `10.1.1.122` | `94:83:c4:b1:e1:29` |
+| bnu-raspberrypi | `10.1.1.123` | `d8:3a:dd:cb:5a:ad` |
+| bnu-homeassistant (VM 100) | `10.1.1.124` | `bc:24:11:7e:84:3d` |
+| bnu-proxmox-docker (LXC 101, static) | `10.1.1.126` | `bc:24:11:55:f1:b1` |
+| bnu-win11 (VM 103) | `10.1.1.127` | `bc:24:11:b3:ea:0c` |
+| SLZB-06 Zigbee gateway | `10.1.1.132` | `6c:c8:40:32:9d:ff` |
+| UPS Wi-Fi module | `10.1.1.159` | `14:33:5c:1e:df:04` |
+| bnu-frigate (LXC 105, static) | `10.1.1.160` | `bc:24:11:71:1b:c5` |
+| Tuya plug 16A (rack power meter) | `10.1.1.164` | `20:f1:b2:82:c9:4a` |
+
+Config before the change: `/config/config.boot.pre-reservas-20261215` on the router.
+
+### bnu rack — safe power off / on (desligar o rack)
+
+`rack-power` on bnu-raspberrypi (`:8796/api/status`): minipc off after 10 min on battery and
+Wake-on-LAN when the grid returns; planned shutdown with
+`docker exec rack-power python3 /app/rack_power.py planned-off --confirm bnu`. Full procedure:
+`scripts/raspberry-pi/bnu-raspberrypi/docker/rack-power/README.md`.
+
 ### bnu UPS (nobreak) — read it through ups-monitor on bnu-raspberrypi (found 2026-11-11)
 
 The bnu rack UPS is an **SMS Premium 1500 VA bivolt** (reports `PRM1500BiBiW`, fw
@@ -432,7 +467,7 @@ Same LXC, since 2026-11-14: `canteiro-clipe.service` — 60 min rolling buffer o
 rollback: `systemctl disable --now canteiro-mosaico`). Consumers:
 `https://<bnu-pi-fqdn>.ts.net/live` (plays `/hls/mosaico`; `?src=canteiro`
 or `?src=canteiro-fixa` = one lens alone) and
-`http://10.1.1.123:8888/mosaico-tv/index.m3u8?cookieCheck=1` (bnu TV cast, HLS — the
+**bnu has two TVs for it (since 2026-12-13):** `script.canteiro_na_tv` / `script.canteiro_na_tv_parar` = the **office** 55" Neo QLED (Cast, HLS below) and `script.canteiro_na_tv_sala` / `script.canteiro_na_tv_sala_parar` = the **living-room** 60" AU8000 (`media_player.samsung_au8000_60_tv`, DLNA — no Cast receiver; it plays only go2rtc's MPEG-TS `http://10.1.1.123:1984/api/stream.ts?src=canteiro_mosaico_tv`, content type `video/mp2t`; MP4 drops to idle in 5 s and HLS answers HTTP 500). Repo copy: `scripts/proxmox/homeassistant/bnu-homeassistant/canteiro_na_tv.scripts.yaml`. `http://10.1.1.123:8888/mosaico-tv/index.m3u8?cookieCheck=1` (bnu TV cast, HLS — the
 same mosaic at 1920x540, path `mosaico-tv`: the Neo QLED's Cast receiver refuses
 the 2560 px wide one and rebuffers on the progressive `stream.mp4?src=canteiro_mosaico_tv`,
 which bg still uses; **mia casts the same HLS** through `mia-proxmox` `canteiro-tv-proxy.socket` —
@@ -495,7 +530,7 @@ on bnu-raspberrypi). `/api/presence?from=<ISO UTC>&to=<ISO UTC>` accepts **short
 | ARA LAN-only device | Address | What it is |
 |---|---|---|
 | Intelbras iM9+ Full Color camera | `192.168.1.56` | dual-lens canteiro camera — RTSP `:554` (Digest, `admin` + `ARA_CANTEIRO_CAM_KEY`), ONVIF/CGI `:80`, relayed to the tailnet by the `canteiro-relay` container on the Pi (`rtsp://ara-raspberrypi2:8554/canteiro`). Each lens also has a 640×480 H264 substream (`subtype=1`; channel 1's is relayed as `canteiro-sub` — the bnu Frigate detect feed since 2026-08-26; channel 2's as `canteiro-alt-sub` → bnu go2rtc `canteiro_fixa_sub` → **Frigate camera `canteiro_fixa`** (detect 5 fps, since 2026-11-04 — the FIXED lens, aimed at the path vehicles take in; re-aimed 2026-11-14 to look left to the street, the left half of the live mosaic; its HEVC main, relayed as `canteiro-alt` → bnu `canteiro-hls` path `canteiro-fixa` → bnu go2rtc `canteiro_fixa`, is that camera's **record** feed since 2026-11-05 — the second 24/7 main stream over the uplink, see "Canteiro uplink" below). No third stream (`subtype=2` → 404, probed 2026-11-04); ONVIF `GetVideoEncoderConfigurationOptions` caps the substreams at 640×480 and lists 1280×720/1920×1080/2304×1296 for the mains (`BitrateLimit` 1280 kbps), so a higher-res fixed feed means the main stream, not a bigger substream. ONVIF **events work** (PullPoint, probed 2026-08-26): topics are motion/tamper/scene-change only — **no person/vehicle classification locally** (that stays in the Imou cloud/Mibo app; CGI remains 401) |
-| Intelbras iM9 camera 2 (since 2026-11-28) | `192.168.1.106` (DHCP, no reservation yet — it was `.108` on 2026-11-24) | second dual-lens canteiro camera — same interfaces as the first (RTSP `:554` Digest, ONVIF `:80`), `admin` + `ARA_CANTEIRO_CAM2_KEY`. **The key is the one set in the Mibo app, not the "security code" on the sticker** (401); about ten refused logins lock the camera (403) for a while — test a key with ONE connection, never a loop. ONVIF encoder settings go through **Media2** (`/onvif/media2_service`; tokens `VideoEncoder000` = PT main, `VideoEncoder100` = fixed main) — Media1 describes the HEVC mains as H264 and must not be written to. Relayed by `canteiro-relay` as `rtsp://ara-raspberrypi2:8554/canteiro2` (PT), `canteiro2-alt` (fixed) and their `-sub` twins. **PTZ presets: Dahua RPC2, not ONVIF** (probed 2026-12-03 — the iM9 is a Dahua OEM, protocol DH-SD1): `POST /RPC2_Login` `global.login` (md5 challenge) → `ptz.factory.instance {channel:0}` → `ptz.start {code: SetPreset/GotoPreset, arg2: n}` stores/recalls presets 1–25 in the camera (preset 1 = the PT lens's home since 2026-12-03, used by `canteiro-ptz-preset` behind `canteiro-ptz2-guard`). No position readback anywhere (RPC2 has no getStatus; CGI `getStatus`/`getPresets` → 400; ONVIF `GetStatus` is a fake constant). **Do every RPC2 call in ONE login session**: ~15 logins in 10 min (one per call) made the camera refuse logins (`random` empty in the challenge) for ~30 min on 2026-12-03 — video kept flowing |
+| Intelbras iM9 camera 2 (since 2026-11-28) | `192.168.1.106` (DHCP, no reservation yet — it was `.108` on 2026-11-24) | second dual-lens canteiro camera — same interfaces as the first (RTSP `:554` Digest, ONVIF `:80`), `admin` + `ARA_CANTEIRO_CAM2_KEY`. **The key is the one set in the Mibo app, not the "security code" on the sticker** (401); about ten refused logins lock the camera (403) for a while — test a key with ONE connection, never a loop. ONVIF encoder settings go through **Media2** (`/onvif/media2_service`; tokens `VideoEncoder000` = PT main, `VideoEncoder100` = fixed main) — Media1 describes the HEVC mains as H264 and must not be written to. Relayed by `canteiro-relay` as `rtsp://ara-raspberrypi2:8554/canteiro2` (PT), `canteiro2-alt` (fixed) and their `-sub` twins. **PTZ presets: Dahua RPC2, not ONVIF** (probed 2026-12-03 — the iM9 is a Dahua OEM, protocol DH-SD1): `POST /RPC2_Login` `global.login` (md5 challenge) → `ptz.factory.instance {channel:0}` → `ptz.start {code: SetPreset/GotoPreset, arg2: n}` stores/recalls presets 1–25 in the camera (preset 1 = the PT lens's home since 2026-12-03, used by `canteiro-ptz-preset` behind `canteiro-ptz2-guard`). No position readback anywhere (RPC2 has no getStatus; CGI `getStatus`/`getPresets` → 400; ONVIF `GetStatus` is a fake constant). **Do every RPC2 call in ONE login session**: ~15 logins in 10 min (one per call) made the camera refuse logins (`random` empty in the challenge) for ~30 min on 2026-12-03 — video kept flowing. **Read the refusal's `error.code`** (a first-step `global.login` with an empty password costs no password attempt): **486 "Busy Here" is not a password lock** — on 2026-12-14 the camera answered it to every RPC2 login from 09:20 until it was **restarted from the Mibo app** (20:40), after the framing service's preset returns + moves (19 guard commands in 10 min); ONVIF moves and existing RPC2 sessions kept working, and preset 1 survived the restart. A normal first step answers `268632079 "login challenge"` with a `random` |
 | Starlink router | `192.168.1.1` | house LAN gateway (DHCP for the whole `192.168.1.0/24`). **Local gRPC API works** (`192.168.1.1:9000`, reflection on): `grpcurl -plaintext -d '{"wifi_get_clients":{}}' 192.168.1.1:9000 SpaceX.API.Device.Device/Handle` → associated clients with **name+MAC+IP** (what the app shows; `wifi_set_client_given_name` also exists). No local roster of DISCONNECTED clients (that list lives in the Starlink cloud — probed 2026-08-26). `grpcurl` v1.9.1 installed at `/usr/local/bin` on the Pi; the `starlink-names` container syncs these names into netoverview nicknames every 5 min. **Relayed onto the tailnet as `ara-raspberrypi2:9000`** by the `router-proxy` socat container (since 2026-10-22, twin of `starlink-proxy`): every `CLIENT` entry carries **`associatedTimeS`** (seconds since it joined the Wi-Fi, firmware apiVersion 132), so `now − associatedTimeS` pins the second a phone connected — the signal `canteiro-vigia` on bnu-raspberrypi uses to arm itself (Wi-Fi empty of people) and to judge each detection; the 5-min netoverview ARP scan is only its fallback |
 | Starlink dish | `192.168.100.1` | behind the router (any LAN client reaches it). **Local gRPC API works** (`192.168.100.1:9200`, plaintext, no auth, reflection on — probed 2026-08-30): `get_status` = instantaneous down/uplink throughput, pop latency, obstruction, alerts; `get_history` = 900 s of 1 Hz ring buffers (throughput, latency, drop rate, **`powerIn` watts**) + outage event log. **Relayed onto the tailnet as `ara-raspberrypi2:9200`** by the `starlink-proxy` socat container (since 2026-08-30) — globalnet reads the ARA live WAN ▼▲ + dish ⚡ from it. Same `Device/Handle` service as the router, different RPCs |
 
@@ -990,7 +1025,7 @@ at every site** — `.20` is always the Proxmox host, `.21` always the HA VM.
 
 | Site | LAN | Gateway | Status |
 |---|---|---|---|
-| bnu | `10.1.1.0/24` | `.2` EdgeRouter (`.1` unused) | stays; hosts not yet in the blocks (bnu last) |
+| bnu | `10.1.1.0/24` | `.2` EdgeRouter (`.1` unused) | stays; rack devices **reserved at their current addresses** 2026-12-15, not moved into the blocks |
 | mia | `192.168.2.0/24` | `.1` UCG Max | **cut over 2026-09-04** — reservations on the UCG |
 | bg | `192.168.0.0/24` | `.1` Claro HUMAX | stays; blocks not applied yet |
 | fln | `192.168.0.0/24` → `192.168.3.0/24` | `.1` Claro HUMAX | to do — check the modem can hold reservations, else a router behind it in bridge mode |
@@ -1533,7 +1568,8 @@ every guest's writes fail; `qm list` still says `running` while HA is paused (`i
 guests before making room — steps in globalnet `docs/runbooks/disk-pool.md`. globalnet warns Casa SmokeTests at
 85 % / 95 % (`/api/fleet-alerts`, since 2026-12-11).
 Then check that guests restarted on their **old LAN address**: before 2026-12-11 bnu LXC 101 (`10.1.1.126`) and
-105 (`10.1.1.160`) were DHCP leases with no reservation and came back as `.130`/`.135` — now static in `pct config`.
+105 (`10.1.1.160`) were DHCP leases with no reservation and came back as `.130`/`.135` — now static in `pct config`
+and reserved on the EdgeRouter (see *bnu EdgeRouter X* above).
 
 Guests other than the Win11 VMs (and `bnu-frigate` and the three `<site>-proxmox-docker` LXCs) have **no tailnet name of
 
