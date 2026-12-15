@@ -110,7 +110,7 @@ list on 2026-12-05: they are `<site>-proxmox-docker` now. `bnu-docker` and
 | `bnu_zb` | `10.1.1.132` | SLZB-06 Zigbee gateway (same pattern at other sites) |
 | `bnu_nvr` | `192.168.0.22` | Hikvision NVR + 8 cameras |
 | `bnu_doorbell` | `10.1.1.65` | Hikvision doorbell (ISAPI) |
-| `bnu_gw` | `10.1.1.2` | EdgeRouter |
+| `bnu_gw` | `10.1.1.2` | EdgeRouter X (EdgeOS 3.0.1) — SSH `BNU_EDGEROUTERX_USER`/`_PASSWORD`, see *bnu EdgeRouter* below |
 
 Reach them by hopping through the site's Proxmox host, which sits on both
 networks — `devtool.py lan` does exactly that:
@@ -284,6 +284,41 @@ Token: `~/house-sync/.env` on the Pi holds
 root `.env`). The host is one setting (`COCKPIT_HOST` in the deploy commands). Details:
 `scripts/raspberry-pi/bnu-raspberrypi/docker/house-sync/README.md`. Runbook: globalnet
 `docs/runbooks/house-sync.md`. Producer: home-ara `.github/workflows/house-db.yml`.
+
+### bnu EdgeRouter X — DHCP reservations (IPs fixos, 2026-12-15)
+
+SSH to `10.1.1.2:22` through a `direct-tcpip` channel on bnu-proxmox (it is LAN-only), password
+auth with `BNU_EDGEROUTERX_USER` / `BNU_EDGEROUTERX_PASSWORD`. Non-interactive changes go through
+`/opt/vyatta/sbin/vyatta-cfg-cmd-wrapper` (`begin` · `set …` · `commit` · `save` · `end`) fed to
+`/bin/vbash -s`; reads through `cli-shell-api showCfg <path>` and `vyatta-op-cmd-wrapper show …`.
+After `save`, restore the file mode: `sudo chown root:vyattacfg /config/config.boot; sudo chmod 660 …`.
+A DHCP commit also restarts dnsmasq (the house DNS) for ~1 s.
+
+Until 2026-12-15 the router had **no reservation at all** and the pool `.38–.243` covered every rack
+address; on 10–11/12/2026 LXC 101 and 105 drifted through dozens of addresses (static since).
+Each address below is a `static-mapping` **and** an `exclude` of the pool:
+
+| Device | IP | MAC |
+|---|---|---|
+| bnu-proxmox (static on the host) | `10.1.1.50` | `78:55:36:03:fb:ed` |
+| bnu-glkvm | `10.1.1.122` | `94:83:c4:b1:e1:29` |
+| bnu-raspberrypi | `10.1.1.123` | `d8:3a:dd:cb:5a:ad` |
+| bnu-homeassistant (VM 100) | `10.1.1.124` | `bc:24:11:7e:84:3d` |
+| bnu-proxmox-docker (LXC 101, static) | `10.1.1.126` | `bc:24:11:55:f1:b1` |
+| bnu-win11 (VM 103) | `10.1.1.127` | `bc:24:11:b3:ea:0c` |
+| SLZB-06 Zigbee gateway | `10.1.1.132` | `6c:c8:40:32:9d:ff` |
+| UPS Wi-Fi module | `10.1.1.159` | `14:33:5c:1e:df:04` |
+| bnu-frigate (LXC 105, static) | `10.1.1.160` | `bc:24:11:71:1b:c5` |
+| Tuya plug 16A (rack power meter) | `10.1.1.164` | `20:f1:b2:82:c9:4a` |
+
+Config before the change: `/config/config.boot.pre-reservas-20261215` on the router.
+
+### bnu rack — safe power off / on (desligar o rack)
+
+`rack-power` on bnu-raspberrypi (`:8796/api/status`): minipc off after 10 min on battery and
+Wake-on-LAN when the grid returns; planned shutdown with
+`docker exec rack-power python3 /app/rack_power.py planned-off --confirm bnu`. Full procedure:
+`scripts/raspberry-pi/bnu-raspberrypi/docker/rack-power/README.md`.
 
 ### bnu UPS (nobreak) — read it through ups-monitor on bnu-raspberrypi (found 2026-11-11)
 
@@ -990,7 +1025,7 @@ at every site** — `.20` is always the Proxmox host, `.21` always the HA VM.
 
 | Site | LAN | Gateway | Status |
 |---|---|---|---|
-| bnu | `10.1.1.0/24` | `.2` EdgeRouter (`.1` unused) | stays; hosts not yet in the blocks (bnu last) |
+| bnu | `10.1.1.0/24` | `.2` EdgeRouter (`.1` unused) | stays; rack devices **reserved at their current addresses** 2026-12-15, not moved into the blocks |
 | mia | `192.168.2.0/24` | `.1` UCG Max | **cut over 2026-09-04** — reservations on the UCG |
 | bg | `192.168.0.0/24` | `.1` Claro HUMAX | stays; blocks not applied yet |
 | fln | `192.168.0.0/24` → `192.168.3.0/24` | `.1` Claro HUMAX | to do — check the modem can hold reservations, else a router behind it in bridge mode |
