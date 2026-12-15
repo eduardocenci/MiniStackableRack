@@ -260,6 +260,9 @@ services:
       # VEÍCULOS NA OBRA card (30/11/2026): the day's vehicles as canteiro-alertas knows them
       # (veiculos/veiculos.jsonl + crops, alertas.jsonl, caminhoes/ photos) - read-only
       - /var/lib/canteiro-alertas:/alertas:ro
+      # "AO VIVO · PT2" also from the lens service (15/12/2026): only its public folder (pt2.json),
+      # never the whole state dir - the PTZ key lives there
+      - /var/lib/canteiro-enquadra/publico:/enquadra:ro
     command: ["python3", "/app/canteiro-painel.py"]
 
   canteiro-enquadra:

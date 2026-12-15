@@ -108,7 +108,11 @@ rotation as soon as they are known.
   **PT lens of the 2nd camera** (`canteiro2_pt`, the brita access behind the shed — in no lens of the
   mosaic) enters the rotation as **AO VIVO · PT2** (red) while Frigate sees a vehicle there, for as
   long as it does: an event of `car`/`truck`/`bus` open, or one ended less than `VEIC_PT2_HOLD_S`
-  (300 s) ago — its events come in pieces with gaps of up to ~5 min. Shown at one frame per second
+  (300 s) ago — its events come in pieces with gaps of up to ~5 min — **or while `canteiro-enquadra`
+  (the lens service) says there is a vehicle** (15/12/2026: a truck already parked when Frigate
+  restarts has no event). That comes from `/enquadra/pt2.json` (`VEIC_PT2_LENTE`; only the folder
+  `/var/lib/canteiro-enquadra/publico` is mounted — the PTZ key is in its parent), ignored when older
+  than `VEIC_PT2_LENTE_S` (420 s); `pt2.fonte` in `/veic.json` = `frigate` or `lente`. Shown at one frame per second
   (`/api/canteiro2_pt/latest.jpg`), also intercalated, and held **30 s** on screen each turn
   (`VEIC_LIVE_SLIDE_S`, pedido Eduardo 01/12/2026) — the other slides keep 5 s. Frigate's `car`
   threshold on this lens is 0.6 (the model has no truck class; pump and mixer score 0.6–0.8).
