@@ -33,8 +33,13 @@ still off 5 min after the Pi is up, press its power button.
 **First planned shutdown, 2026-12-15 (BRT):** request 13:44:38 → minipc dark after ~2 min → Pi
 powered off 13:47:15, dark 13:47:57 → power cut, rack strip moved behind the Tuya meter →
 minipc booted 13:54:09, Pi up ~13:54:30 → Home Assistant, WAHA, Frigate and the canteiro jobs back by 13:57.
-All reserved IPs kept. The minipc was already up when the Pi came back, so **Wake-on-LAN is
-still untested**, and nobody recorded whether the minipc started by itself or by its button.
+All reserved IPs kept. The minipc was already up when the Pi came back; nobody
+recorded whether it started by itself or by its button.
+
+**Wake-on-LAN tested, 2026-12-15 (BRT), mains present throughout:** minipc poweroff requested 15:14:05 → no answer
+after 112 s → dark 90 s without starting by itself → packet set from the Pi at 15:17:31 (a
+second one by hand at 15:17:42) → kernel started 15:17:44, answering at 15:17:55. Not tested: waking it after its **power was cut** while off, and the automatic
+shutdown at 10 min on battery.
 The EdgeRouter did not lose power (it is not on that strip). Meter after: 64 W, 0.9 A, 112 V.
 
 ## Check
