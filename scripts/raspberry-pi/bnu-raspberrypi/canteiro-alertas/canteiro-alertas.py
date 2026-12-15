@@ -129,7 +129,8 @@ from canteiro.decisions import (MAX_SIDE, BudgetExceeded, Client, build_payload,
 from canteiro.questions import CAMINHOES, contexto, question_set  # noqa: E402
 from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CAMINHAO, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
                                Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, media_ordens, dominio, na_cerca,
-                               promover, sem_veiculo, identidade_vaga, refs_ponto_de_vista, registrar_vista,
+                               promover, confundidos, separar, sem_veiculo, identidade_vaga, refs_ponto_de_vista, registrar_vista,
+                               CONTEXTO_RIGOR, INSTRUCAO_RIGOR, P_RIGOR,
                                claramente_outro, fio_do_lugar, VAGA_MAX_S,
                                semear_vistas,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
@@ -226,6 +227,10 @@ FIO_CERCA = E("FIO_CERCA", "1") == "1" and VAGA
 # candidatos em ordem inversa e vale a média — a resposta da API muda com a ordem (o hatch prata de
 # 03/12 06:35 deu "V-013 0,97" numa ordem e "nenhum 0,68" na outra). Uma pergunta a mais por carro.
 GALERIA_DUPLA = E("GALERIA_DUPLA", "0") == "1"
+# GALERIA_RIGOR (decisão 0011, adendo 15/12/2026 (8)): antes de dar um nome, a pergunta rigorosa (modelo →
+# cor → detalhes); "nenhum" ≥ P_RIGOR deixa a visita sem identificação. A galeria também passa a dizer o
+# nome confirmado de cada veículo (painel/cadastro.json) no lugar do palpite da câmera.
+GALERIA_RIGOR = E("GALERIA_RIGOR", "1") == "1"
 # Caminhões no cadastro (home-ara decisão 0011, adendo 10/12/2026): cada caminhão alertado é comparado com
 # os já cadastrados (domínio "caminhao" do veiculos.json) — só registra, nunca muda o alerta nem cria V-NNN.
 CAMINHOES_CADASTRO = E("CAMINHOES_CADASTRO", "1") == "1" and APRENDER      # 0 desliga
@@ -964,6 +969,15 @@ def _log_fim(vs: list[dict]) -> None:
                                  **({"vaga": v["fechada_por"]} if v.get("fechada_por") else {})}) + "\n")
 
 
+def _nomes() -> dict[str, str]:
+    """V-NNN → "Volkswagen Saveiro, clara": o nome do cadastro (``painel/cadastro.json``, escrito pela rodada)."""
+    try:
+        d = json.loads((VEIC_DIR / "painel" / "cadastro.json").read_text(encoding="utf-8"))
+        return {k: v["nome"] for k, v in (d.get("veiculos") or {}).items() if v.get("nome")}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
 def _vista(vid: str | None, key: str, direcao: str | None, box, t: float, raw: bytes | None = None,
            zona: str | None = None) -> None:
     """VISTAS: a foto ``key`` (raw, ou o recorte da visita) vira vista do veículo ``vid``."""
@@ -1239,10 +1253,11 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
                (box[2] * box[3]) if box else 0.0, desc)
     v.dom, v.direcao = zona or VEIC_DOM, direcao
     probs_log: dict = {}
+    rigor: dict = {}
 
-    def galeria(cands):
-        """Uma pergunta: a imagem nova é qual dos candidatos (ou nenhum)? Só candidatos com recorte."""
-        itens = []
+    def montar(cands):
+        """(id, nome, fotos) de cada candidato com recorte."""
+        itens, nomes = [], _nomes() if GALERIA_RIGOR else {}
         for c in cands:
             if VISTAS:                           # 1 do mesmo ponto de vista + 1 do oposto
                 rs = refs_ponto_de_vista(c, direcao, box, 1, 1, existe=lambda k: _foto(k) is not None, zona=zona)
@@ -1251,7 +1266,26 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
                 urls = [_img_url((REFS / f"{r}.jpg").read_bytes()) for r in c.referencias[-2:]
                         if (REFS / f"{r}.jpg").exists()]
             if urls:
-                itens.append((c.id, apelido_auto(c.desc), urls))
+                itens.append((c.id, nomes.get(c.id) or apelido_auto(c.desc), urls))
+        return itens
+
+    def confirmar(cands):
+        """A pergunta rigorosa, nas duas ordens, só quando a galeria já deu um nome."""
+        itens = montar(cands)
+        ps = []
+        for x in (itens, itens[::-1])[:2 if len(itens) > 1 else 1]:
+            a = classify.call(payload_galeria(url_novo, x, CONTEXTO_RIGOR, INSTRUCAO_RIGOR), 0.004)
+            q = a.get("qual") if a else None
+            if q is None or q.refused:
+                return False                     # sem resposta, não confirma: fica sem id
+            ps.append(dict(q.probabilities))
+        rigor["nenhum"] = round(sum(p.get("nenhum") or 0.0 for p in ps) / len(ps), 3)
+        log(f"{eid}: pergunta rigorosa — nenhum {rigor['nenhum']:.2f}")
+        return rigor["nenhum"] < P_RIGOR
+
+    def galeria(cands):
+        """Uma pergunta: a imagem nova é qual dos candidatos (ou nenhum)? Só candidatos com recorte."""
+        itens = montar(cands)
         if not itens:
             return {"nenhum": 1.0}           # nenhum candidato comparável no domínio
         a = classify.call(payload_galeria(url_novo, itens), 0.004)
@@ -1285,7 +1319,8 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     else:
         # a observação a mais de uma vaga nunca cria veículo: só identifica o que já existe
         # nem o carro da cerca cuja trilha aponta um nome que a foto desmente: fica para o Eduardo
-        vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, 1.01 if retentar or fio else P_NOVO) \
+        vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, 1.01 if retentar or fio else P_NOVO,
+                                      confirmar=confirmar if GALERIA_RIGOR else None) \
             if desc else (None, "indeterminado")
     desc_json = desc.to_json() if desc else None
     if retentar is not None:                 # VAGA: a vaga já tem a sua linha — esta só pode lhe dar o id
@@ -1330,6 +1365,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     with VEIC_LOG.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"ts": now, "visita": eid, "inicio": start, "box": box, "veiculo": vid,
                              "novo": novo_veiculo, "desfecho": desfecho, "galeria": probs_log,
+                             **({"rigor": rigor["nenhum"]} if rigor else {}),
                              "desc": desc_json,
                              "lente": VEICULOS_LENTE, **({"dom": v.dom} if v.dom else {}),
                              **({"tentativas": tentativas} if tentativas and RECORTE_TRAVESSIA == "v2" else {}),
@@ -1489,7 +1525,9 @@ def promover_pedidos(now: float) -> bool:
     """Pedidos da rodada semanal (``promover.json``: ``[{"visita", "destino"?}]``) — visita
     indeterminada que o Eduardo identificou na página vira V-NNN (ou entra no ``destino``). Cada
     promoção grava uma linha da visita COM o id (``desfecho: promovido``): o card e a sincronização
-    passam a vê-la como do veículo. O arquivo some depois de lido."""
+    passam a vê-la como do veículo. ``separar`` = o V-NNN em que a câmera a pôs e que NÃO é ela
+    ("Não é este" do cockpit, decisão 0011 adendo (8)): a visita e as fotos dela saem daquele
+    veículo, e os dois ficam marcados como já confundidos (``nao_e``). O arquivo some depois de lido."""
     global CADASTRO
     CADASTRO = CADASTRO or Cadastro()
     try:
@@ -1522,17 +1560,26 @@ def promover_pedidos(now: float) -> bool:
             if r is None or not crop.exists():
                 log(f"promover {k}: visita sem descrição ou sem recorte — ignorado")
                 continue
-            v = promover(CADASTRO.reg, k, r["desc"], r.get("dom") or dominio(r["inicio"]), destino)
-            if v is None:
+            if destino and not any(x.id == destino for x in CADASTRO.reg.veiculos):
                 log(f"promover {k}: destino {destino} não existe — ignorado")
                 continue
+            era = p.get("separar")
+            if era and era != destino:
+                separar(CADASTRO.reg, [k], era)
+            v = promover(CADASTRO.reg, k, r["desc"], r.get("dom") or dominio(r["inicio"]), destino)
+            if era and era != v.id:
+                confundidos(CADASTRO.reg, era, v.id)
+                for a in CADASTRO.abertas.abertas:      # ainda no lugar: a visita aberta troca de nome junto
+                    if a.get("key") == k and a.get("veiculo"):
+                        a["veiculo"] = v.id
             (REFS / f"{k}.jpg").write_bytes(crop.read_bytes())
             if p.get("grupo"):
                 grupos[p["grupo"]] = v.id
-            if r.get("dom") == DOM_CAMINHAO:
-                _vista(v.id, k, r.get("direcao"), r.get("box"), r["inicio"], crop.read_bytes())
+            if r.get("dom") == DOM_CAMINHAO or era:
+                _vista(v.id, k, r.get("direcao"), r.get("box"), r["inicio"], crop.read_bytes(), r.get("zona"))
             fh.write(json.dumps({**r, "ts": now, "veiculo": v.id, "novo": False, "desfecho": "promovido",
-                                 **({"destino": destino} if destino else {})}, ensure_ascii=False) + "\n")
+                                 **({"destino": destino} if destino else {}),
+                                 **({"corrige": era} if era and era != v.id else {})}, ensure_ascii=False) + "\n")
             feitos.append(f"{k[-6:]}→{v.id}")
     CADASTRO.salvar()
     PROMOVER.unlink(missing_ok=True)

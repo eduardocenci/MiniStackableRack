@@ -129,7 +129,18 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   is read at the start of the next round: each unidentified visit becomes a new V-NNN (or joins
   `destino`), its crop becomes a gallery reference, and a `desfecho: promovido` row with the id is
   appended to `veiculos.jsonl`; the file is then deleted. First use: V-018 (Naport) and V-019
-  (Superbeton VA-52), 2026-12-01.
+  (Superbeton VA-52), 2026-12-01. **"Not this one" (2026-12-15, home-ara decision 0011
+  addendum (8))**: an order with `separar: "V-NNN"` says the camera gave that visit to the wrong
+  vehicle — the visit and its photos (`visitas`, `referencias`, `vistas`) leave it, a new V-NNN is
+  born (`grupo`: several visits, one new vehicle) or it joins `destino`, the `promovido` row carries
+  `corrige: V-NNN`, and both vehicles keep each other in `nao_e` (`veiculos.json`): from then on
+  whenever one is a gallery candidate the other is put beside it. First case: a dark-grey Ford
+  Ranger read twice as the Saveiro V-016.
+- **Strict question (`GALERIA_RIGOR`, on by default, 2026-12-15).** The gallery now names each candidate as
+  the register does (`painel/cadastro.json`, "Volkswagen Saveiro, clara") instead of by the camera's own
+  guess, and before a name is given a second question compares model → shade → details in both orders:
+  "nenhum" ≥ 0.6 (`P_RIGOR`) leaves the visit without identification (`rigor` in `veiculos.jsonl`, log line
+  `pergunta rigorosa`). 95 questions on real photos: wrong names 3 → 0, right ones 34 → 32.
 - **Departure confirmed with a delay (home-ara rule 2h, phase 2, 2026-11-22).** Eduardo: the
   "saindo" notice may arrive late, but only when the camera really saw the truck leave. With
   `SAIDA_ESPERA_S` > 0 (seconds; 0 = off, the notice goes at once) an accepted "saindo" track is
