@@ -2647,13 +2647,21 @@ def _na_cerca(r: dict) -> bool:
     return r.get("zona") == "cerca" or r.get("dom") == "cerca"
 
 
+def _sem_corrigidas(rows: list[dict]) -> list[dict]:
+    """Drop what the camera first said of a sighting Eduardo corrected in the cockpit ("não é este",
+    home-ara decision 0011 adendo (8)): the line with ``corrige`` is the one that holds."""
+    vale = {r["visita"]: i for i, r in enumerate(rows) if r.get("corrige") and r.get("visita")}
+    return [r for i, r in enumerate(rows)
+            if i >= vale.get(r.get("visita"), 0) or r.get("tipo") or not r.get("veiculo")]
+
+
 def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
     """One item per vehicle the fixed lens learned today (V-NNN), first arrival first — plus one
     per visit it saw but could NOT identify (desfecho "indeterminado", or "ignorado" when the car
     was parked across the street at the fence: pedido Eduardo 01/12/2026, the Superbeton pickup
     and the Naport hatch were seen and never reached the card). A doubt about WHO never hides
     that someone came; the owner of a V-NNN still never comes here."""
-    rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
+    rows = _sem_corrigidas(_jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"))
     cad = _cadastro()
     cad_v, cad_k = cad.get("veiculos") or {}, cad.get("visitas") or {}
     antes: dict[str, float] = {}       # V-NNN -> last visit before today
@@ -3284,7 +3292,7 @@ def veic_cockpit() -> dict:
         _VCK["data"], _VCK["mtime"] = json.loads(f.read_text(encoding="utf-8")), mt
     doc = json.loads(json.dumps(_VCK["data"]))                   # a copy: the live visits go in below
     card = {m["id"]: v for v in doc["veiculos"] for m in v["ids"]}
-    rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
+    rows = _sem_corrigidas(_jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"))
     fim: dict[str, float] = {}
     for r in rows:
         if r.get("tipo") == "fim" and r.get("visita"):
@@ -3315,18 +3323,19 @@ def veic_cockpit() -> dict:
         if t0 <= corte.get(vid, 0.0) + 60:
             hit = next((x for x in v["visitas"] if x["vid"] == vid and not x.get("visita") and abs(x["t"] - t0) <= 120), None)
             if hit:
-                hit.update(info)
+                hit.update(info, obs=[k])
             continue
         a = aberta.get(vid)
         if a and t0 - a["_t1"] <= VCK_JUNTA_S:
             a["_t1"] = max(a["_t1"], t1)
             a["fim"] = f"{dt.datetime.fromtimestamp(a['_t1'], TZ):%H:%M}"
+            a["obs"].append(k)                   # every sighting folded in: the cockpit corrects them together
             if not a["crop"] and info["crop"]:
                 a.update(info)
             continue
         d = dt.datetime.fromtimestamp(t0, TZ)
         a = {"dia": f"{d:%Y-%m-%d}", "ini": f"{d:%H:%M}", "fim": f"{dt.datetime.fromtimestamp(t1, TZ):%H:%M}", "t": t0,
-             "vid": vid, "cam": r.get("dom") or "nova", "ao_vivo": True, **info, "_t1": t1}
+             "vid": vid, "cam": r.get("dom") or "nova", "ao_vivo": True, **info, "obs": [k], "_t1": t1}
         aberta[vid] = a
         v["visitas"].append(a)
     for v in doc["veiculos"]:
