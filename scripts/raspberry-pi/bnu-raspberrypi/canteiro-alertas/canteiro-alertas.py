@@ -130,6 +130,7 @@ from canteiro.questions import CAMINHOES, contexto, question_set  # noqa: E402
 from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CAMINHAO, DOM_CERCA, DOM_FIXA, HR_MIN_DUR, Desc,  # noqa: E402
                                Registro, Visita, VisitasAbertas, apelido_auto, casar_galeria, media_ordens, dominio, na_cerca,
                                promover, sem_veiculo, identidade_vaga, refs_ponto_de_vista, registrar_vista,
+                               claramente_outro, fio_do_lugar, VAGA_MAX_S,
                                semear_vistas,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
                                registro_from_json, registro_to_json, atraso_gravacao, recorte_bom)
@@ -216,6 +217,11 @@ RECORTE_TRAVESSIA = E("RECORTE_TRAVESSIA", "v1")
 #             de outro terminar ali, ou o dia virar); a identidade vem da chegada, da galeria ou da saída
 VISTAS = E("VISTAS", "0") == "1"
 VAGA = E("VAGA", "0") == "1"
+# A vaga na cerca (adendo 0011, 15/12/2026 — o V-020 manobrou, parou na cerca e 17 min depois virou o
+# V-041 "novo"): antes da galeria, o carro parado na cerca procura o nome na TRILHA que terminou ali
+# (canteiro.veiculos.fio_do_lugar, sobre os eventos do dia no Frigate — as detecções curtas contam).
+# Faz parte da VAGA: ligada com ela; FIO_CERCA=0 desliga só esta parte.
+FIO_CERCA = E("FIO_CERCA", "1") == "1" and VAGA
 # galeria de carros/vans nas duas ordens (adendo 0011, 08/12/2026 (3)): a pergunta vai de novo com os
 # candidatos em ordem inversa e vale a média — a resposta da API muda com a ordem (o hatch prata de
 # 03/12 06:35 deu "V-013 0,97" numa ordem e "nenhum 0,68" na outra). Uma pergunta a mais por carro.
@@ -389,6 +395,19 @@ def frigate_events(after: float) -> list[dict]:
     q = urllib.parse.urlencode({"cameras": ",".join(CAMERAS), "labels": LABELS, "after": int(after),
                                 "limit": 200})
     return [e for e in http_json(f"{FRIGATE_URL}/api/events?{q}") if e.get("camera") in CAMERAS]
+
+
+def eventos_do_dia(cam: str, t: float) -> list[dict]:
+    """Eventos de veículo da lente até ``t``, desde a meia-noite (no máximo VAGA_MAX_S + 1 h atrás), com
+    a trilha inteira — o fio do lugar (FIO_CERCA). Falha do Frigate = lista vazia: segue a galeria."""
+    meia_noite = dt.datetime.fromtimestamp(t, TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    q = urllib.parse.urlencode({"cameras": cam, "labels": LABELS, "after": int(max(meia_noite, t - VAGA_MAX_S - 3600)),
+                                "before": int(t) + 1, "limit": 500, "include_thumbnails": 0})
+    try:
+        return [e for e in http_json(f"{FRIGATE_URL}/api/events?{q}") if e.get("camera") == cam]
+    except Exception as ex:  # noqa: BLE001
+        log(f"eventos do dia de {cam}: {ex}")
+        return []
 
 
 def eventos_abertos(cam: str, exceto: str) -> list[dict]:
@@ -945,7 +964,8 @@ def _log_fim(vs: list[dict]) -> None:
                                  **({"vaga": v["fechada_por"]} if v.get("fechada_por") else {})}) + "\n")
 
 
-def _vista(vid: str | None, key: str, direcao: str | None, box, t: float, raw: bytes | None = None) -> None:
+def _vista(vid: str | None, key: str, direcao: str | None, box, t: float, raw: bytes | None = None,
+           zona: str | None = None) -> None:
     """VISTAS: a foto ``key`` (raw, ou o recorte da visita) vira vista do veículo ``vid``."""
     if not (VISTAS and vid):
         return
@@ -957,7 +977,7 @@ def _vista(vid: str | None, key: str, direcao: str | None, box, t: float, raw: b
         if not f.exists():
             return
         raw = f.read_bytes()
-    if registrar_vista(v, key, direcao, box, t):
+    if registrar_vista(v, key, direcao, box, t, zona):
         (REFS / f"{key}.jpg").write_bytes(raw)
 
 
@@ -1111,6 +1131,25 @@ def _vaga_registrar(vid: str, key: str) -> None:
         v.visitas.append(key)
 
 
+def _fio_da_cerca(eid: str, start: float, now: float, desc) -> tuple[str, str] | str | None:
+    """FIO_CERCA: (V-NNN, evento que deu o nome) do carro parado na cerca, pela trilha que terminou
+    ali; o motivo (texto) quando a trilha aponta um carro que a foto desmente; None = sem fio."""
+    ids = {k: v.id for v in CADASTRO.reg.veiculos if v.camera != DOM_CAMINHAO for k in v.visitas}
+    try:
+        fio = fio_do_lugar(eventos_do_dia(VEICULOS_LENTE, start), eid, ids, now)
+    except Exception as ex:  # noqa: BLE001 — nunca derruba a rodada: sem fio, decide a galeria
+        log(f"{eid}: fio do lugar falhou — {ex.__class__.__name__}: {ex}")
+        return None
+    if fio is None:
+        return None
+    v = next(x for x in CADASTRO.reg.veiculos if x.id == fio[0])
+    motivo = claramente_outro(desc, v.desc)
+    if motivo:
+        log(f"{eid}: a trilha que terminou aqui era do {v.id} ({fio[1][-6:]}), mas a foto é outra ({motivo})")
+        return motivo
+    return fio
+
+
 def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, tentativa=0,
              zona=None) -> str | None:
     """Uma observação nova de carro/van → recorte em alta + descrição + casamento. Parado: uma
@@ -1206,7 +1245,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         itens = []
         for c in cands:
             if VISTAS:                           # 1 do mesmo ponto de vista + 1 do oposto
-                rs = refs_ponto_de_vista(c, direcao, box, 1, 1, existe=lambda k: _foto(k) is not None)
+                rs = refs_ponto_de_vista(c, direcao, box, 1, 1, existe=lambda k: _foto(k) is not None, zona=zona)
                 urls = [_img_url(_foto(r).read_bytes()) for r in rs]
             else:
                 urls = [_img_url((REFS / f"{r}.jpg").read_bytes()) for r in c.referencias[-2:]
@@ -1231,7 +1270,13 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
         probs_log.update(sorted(probs.items(), key=lambda kv: -(kv[1] or 0))[:3])
         return probs
 
-    if fonte_recorte == "snapshot":
+    fio = _fio_da_cerca(eid, start, now, desc) if FIO_CERCA and zona == DOM_CERCA and desc \
+        and not sem_veiculo(desc) and desc.top("tipo") != "outro" else None
+    if isinstance(fio, tuple):                   # FIO_CERCA: o nome vem da trilha — nem pergunta à galeria
+        vid, desfecho = fio[0], "vaga"
+        _vaga_registrar(vid, eid)
+        log(f"{eid}: {vid} pela trilha que terminou neste lugar ({fio[1][-6:]})")
+    elif fonte_recorte == "snapshot":
         # 640×480 diz QUE veio um carro, não QUAL: em 03/12/2026 o SUV cinza das 16:33 (208×120 px)
         # casou "V-016 79 %" — a Saveiro. Recorte do snapshot nunca casa nem cria: fica sem
         # identificação (o card mostra; a página semanal decide).
@@ -1239,7 +1284,8 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
                                "ignorado" if desc is None or desc.top("tipo") == "outro" else "indeterminado")
     else:
         # a observação a mais de uma vaga nunca cria veículo: só identifica o que já existe
-        vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, 1.01 if retentar else P_NOVO) \
+        # nem o carro da cerca cuja trilha aponta um nome que a foto desmente: fica para o Eduardo
+        vid, desfecho = casar_galeria(CADASTRO.reg, v, galeria, P_CONHECIDO, 1.01 if retentar or fio else P_NOVO) \
             if desc else (None, "indeterminado")
     desc_json = desc.to_json() if desc else None
     if retentar is not None:                 # VAGA: a vaga já tem a sua linha — esta só pode lhe dar o id
@@ -1275,7 +1321,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
     if vid and any(eid in x.referencias for x in CADASTRO.reg.veiculos):
         (REFS / f"{eid}.jpg").write_bytes(raw)
     if vid and fonte_recorte != "snapshot" and desfecho not in RUINS and not (desc and sem_veiculo(desc)):
-        _vista(vid, eid, direcao, box, start, raw)
+        _vista(vid, eid, direcao, box, start, raw, zona)
     vis["veiculo"] = vid
     if travessia:
         ULTIMA_TRAVESSIA.clear()
@@ -1289,6 +1335,7 @@ def aprender(eid, start, last, box, classify, now, direcao=None, trilha=None, te
                              **({"tentativas": tentativas} if tentativas and RECORTE_TRAVESSIA == "v2" else {}),
                              **({"recorte": fonte_recorte} if fonte_recorte else {}),
                              **({"zona": zona} if zona else {}),
+                             **({"vaga": {"por": "trilha", "evento": fio[1]}} if isinstance(fio, tuple) else {}),
                              **({"direcao": direcao} if direcao else {}),
                              **({"fim": last} if travessia else {})}, ensure_ascii=False) + "\n")
     CADASTRO.salvar()
