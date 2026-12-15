@@ -14,7 +14,7 @@ after a manual move. Use `snap` freely (it moves nothing).
 **2nd iM9 (192.168.1.106) — automated since 2026-12-01 (pedido Eduardo).** The
 PT lens of the second camera (`canteiro2_pt`, the brita access behind the shed)
 is aimed by `canteiro-enquadra` on bnu-raspberrypi (code: `homes/ara/canteiro/enquadra.py`).
-It frames a parked truck, re-checks it at most every 5 min, and goes back home 2 min after
+It frames a truck, re-checks it 45 s after a move and then every 5 min (since 2026-12-15), and goes back home 2 min after
 the Frigate stops seeing a vehicle (since 2026-12-03, pedido Eduardo). The camera's own auto-tracking is off in the Mibo app. That service reaches
 this host over SSH with a dedicated key whose `authorized_keys` line is
 `restrict,from="<bnu-raspberrypi tailnet IP>",command="/usr/local/bin/canteiro-ptz2-guard"`.
