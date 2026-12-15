@@ -240,6 +240,22 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   goes from 4 items (three unidentified) to 2. Both default off (= as until 08/12/2026); **on in
   the compose since 08/12/2026 23:40** (Eduardo's OK) — code by `docker cp` over the saved `/app`,
   backup in `/tmp/app-alertas-20261208g`.
+- **The spot at the fence** (`FIO_CERCA`, on by default with `VAGA`; home-ara decision 0011 addendum
+  15/12/2026 (7)): on 2026-12-15 V-020 was read at 06:34:17 (12 s in, "arriving"), manoeuvred and
+  parked at the fence at 06:35:35; at 06:51 the same car became V-041 "new". The fence only compared
+  itself with the fence, the two short detections in between (6 s, 55 s) fell under `CERCA_MIN_S`, and
+  nobody re-read where the first trail ended. Now, before the gallery, `_fio_da_cerca` asks Frigate for
+  the lens's events of the day and `canteiro.veiculos.fio_do_lugar` walks the spot backwards: parked ←
+  parked at the same point (≤ 0.02 of the frame) ← … ← the trail that ENDED there (≤ 0.04, up to 3 min
+  before). It breaks when a trail starts there and leaves, after 6 h, or when spot and arrival carry
+  different ids. A photo that clearly contradicts it (van × car, light × dark, both ≥ 0.6) wins: the
+  visit stays without id and never creates a vehicle. Row: `desfecho: vaga`, `zona: cerca`,
+  `vaga: {por: trilha, evento}` (chip PELA VAGA). The far photo becomes a view with `zona: cerca` of that
+  vehicle, used only by the fence gallery. Replay of 15/12 in the container: V-020 · V-041 new · V-041 →
+  V-020 three times, the other observations unchanged. Of the 7 fence visits with a trail (09–15/12):
+  3 named, 4 left to the gallery, none wrong. No extra API call (it saves the gallery question). Do not
+  copy `refs/`+`crops/` inside the Pi for a replay while the service runs: on 2026-12-15 it took the load
+  to 14 and two rounds failed on DNS (caught up by themselves).
 - **Gallery in both orders** (`GALERIA_DUPLA=1`, home-ara decision 0011 addendum 08/12/2026 (3)): the
   car/van gallery question is asked twice — candidates in descriptor order and reversed — and the
   average decides (P ≥ 0.7). The API's answer depends on the order: the silver hatch of 03/12 06:35
