@@ -23,7 +23,7 @@ the registration checklist in the root `CLAUDE.md`.
 | Type | **privileged**, `features: nesting=1,fuse=1`; `lxc.cgroup2.devices.allow: a` + USB serial and `/dev/dri` passthrough |
 | CPU / RAM | 2 cores · 4096 MB + 512 MB swap |
 | Disk | rootfs `local-lvm:vm-101-disk-0`, 40 GB |
-| Network | `net0` on `vmbr0`, **DHCP** — `10.1.1.126`, MAC `BC:24:11:55:F1:B1`; DNS from DHCP (`10.1.1.2`) |
+| Network | `net0` on `vmbr0`, **static** `10.1.1.126/24`, gw `10.1.1.2` (DHCP until 2026-12-11), MAC `BC:24:11:55:F1:B1`; also reserved on the EdgeRouter |
 | Devices | `dev0: /dev/net/tun` (added 2026-12-05 for Tailscale, kernel mode) |
 | Docker | 28.5.2 · Compose 2.40.3 (2026-12-05) |
 

@@ -1,0 +1,15 @@
+# Keep Wake-on-LAN (magic packet) armed on bnu-proxmox's wired NIC, so bnu-raspberrypi's
+# rack-power can switch the minipc on. The NIC came up with "Wake-on: d" (off), 2026-12-15.
+# Deploy: copy to /etc/systemd/system/, systemctl daemon-reload,
+#         systemctl enable --now wol-enp2s0.service
+[Unit]
+Description=Arm Wake-on-LAN (magic packet) on enp2s0
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ethtool -s enp2s0 wol g
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -24,6 +24,10 @@ recent episodes and messages in its tooltip (`GET /api/ups`). Decisão Eduardo
 Runbook (rule, sample messages, operate, failure modes): globalnet
 `docs/runbooks/ups-monitor.md`.
 
+**Consumer:** [`rack-power`](../rack-power/README.md) (desligamento seguro do rack) reads `/api/status`
+every 2 s and powers the minipc off after 10 min on battery. Keep `state`, `comm_ok`, `read_ts` and
+`reading` stable.
+
 ## The UPS
 
 | | |

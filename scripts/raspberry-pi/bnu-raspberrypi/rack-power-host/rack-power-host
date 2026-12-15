@@ -1,0 +1,10 @@
+#!/bin/sh
+# rack-power-host — the ONLY thing the rack-power key may run on bnu-raspberrypi itself
+# (forced command in ~eduardocenci/.ssh/authorized_keys, from 127.0.0.1 only).
+# Installed at /usr/local/bin/rack-power-host (root:root 755).
+case "$SSH_ORIGINAL_COMMAND" in
+  poweroff) logger -t rack-power "poweroff requested by rack-power (planned shutdown)"
+            sudo -n /usr/bin/systemctl poweroff && echo "poweroff queued" ;;
+  bootinfo) echo "boot_id $(cat /proc/sys/kernel/random/boot_id)"; echo "up since $(uptime -s)" ;;
+  *) echo "rack-power-host: not allowed" >&2; exit 2 ;;
+esac
