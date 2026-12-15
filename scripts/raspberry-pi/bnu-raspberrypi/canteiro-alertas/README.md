@@ -13,7 +13,7 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
    cameras "canteiro" (PT)  recording      │  vehicle event ≥ 10 s (PT) / ≥ 1 s (fixed lens)
    + "canteiro_fixa" (fixed) frames        │  ONE episode per truck across both lenses
                                             ├─▶ OpenAI /v1/decisions (V2 questions, gpt-6-luna)
-                                            ├─▶ canteiro.alertas.Motor (episodes, quiet hours, caps)
+                                            ├─▶ canteiro.alertas.Motor (episodes, caps)
                                             └─▶ WAHA sendImage (LXC 101) ──▶ obra group / SmokeTests
 ```
 
@@ -199,7 +199,9 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
 - **Latest frame of an event still running**: an open event ≥ 20 s also classifies the frame
   at now − 10 s ("agora"), even when the first frame said "car" — on 09/11 the PT lens had the
   Poter poliguindaste for 54 s and judged it on the +3 s frame alone (P 0,04).
-- Never: team van, cars, machines; below threshold; 19:00–06:00 (log only).
+- Never: team van, cars, machines; below threshold. **Any hour** (horário silencioso desligado, Eduardo
+  2026-12-15): trucks alert at night too, arrivals and departures; until then 19:00–06:00 was
+  log only. Switch: `quiet_from`/`quiet_to` in home-ara `canteiro/alertas.py` (24/0 = off).
 - Caps: 6/hour, 15/day — one "alertas pausados" note to SmokeTests.
 - OpenAI failure (key, IP, credits, network) = no alert, only a log line.
 - Concrete pours (start + end summary): **retired 29/10/2026** — the pour happens out of
