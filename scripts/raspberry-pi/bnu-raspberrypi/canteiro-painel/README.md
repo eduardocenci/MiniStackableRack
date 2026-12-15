@@ -112,7 +112,9 @@ rotation as soon as they are known.
   (the lens service) says there is a vehicle** (15/12/2026: a truck already parked when Frigate
   restarts has no event). That comes from `/enquadra/pt2.json` (`VEIC_PT2_LENTE`; only the folder
   `/var/lib/canteiro-enquadra/publico` is mounted — the PTZ key is in its parent), ignored when older
-  than `VEIC_PT2_LENTE_S` (420 s); `pt2.fonte` in `/veic.json` = `frigate` or `lente`. Shown at one frame per second
+  than `VEIC_PT2_LENTE_S` (420 s); `pt2.fonte` in `/veic.json` = `frigate` or `lente`. The same
+  file's `vazio_em` (the lens service looks ~15 s after the event ends) ends the item at once instead
+  of after the 300 s when the vehicle really left (15/12/2026). Shown at one frame per second
   (`/api/canteiro2_pt/latest.jpg`), also intercalated, and held **30 s** on screen each turn
   (`VEIC_LIVE_SLIDE_S`, pedido Eduardo 01/12/2026) — the other slides keep 5 s. Frigate's `car`
   threshold on this lens is 0.6 (the model has no truck class; pump and mixer score 0.6–0.8).
