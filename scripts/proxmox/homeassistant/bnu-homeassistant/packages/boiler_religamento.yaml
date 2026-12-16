@@ -1,0 +1,451 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Boiler — religamento automático do controlador (bnu-homeassistant)
+# Deploy to: /config/packages/boiler_religamento.yaml
+#
+# O controlador de temperatura do boiler (Tholz TLZ Smart, sotão, 10.1.1.43:4000) às vezes
+# para de responder e só volta quando alguém corta a energia dele. Ele é alimentado pela
+# "Tomada Boiler" (Tuya 16 A com medição, 10.1.1.185, switch.tomada_boiler), que alimenta
+# SÓ o controlador — não a resistência nem a bomba (Eduardo, 15/12/2026). Até 16/12 à tarde a
+# tomada estava, por engano, no modem ZTE: o primeiro teste derrubou a internet da casa. NUNCA
+# ligar modem, roteador ou ponto de acesso nela.
+# Corte real testado em 16/12/2026 18:11: controlador fora da rede por 35 s e de volta sozinho,
+# internet intacta. O medidor marca 0 W com o controlador ligado: não usar o consumo como sinal.
+#
+# A REGRA, em ordem (o estado de sensor.boiler_religamento diz em qual linha estamos, e
+# sensor.boiler_religamento_motivo explica em português):
+#   1. ciclo em andamento                          -> Religando
+#   2. input_boolean.boiler_religamento_ativo off  -> Desativado
+#   3. há leitura de temperatura                   -> Normal
+#   4. sem leitura há menos de 10 min              -> Confirmando queda
+#   5. ciclo feito há menos de 6 min               -> Verificando retorno
+#   6. 3 tentativas nesta queda                    -> Desistiu
+#   7. sem internet, ou a tomada não responde      -> Sem rede          (a culpa não é do controlador)
+#   8. a tomada foi desligada por alguém           -> Tomada desligada  (não religa por conta própria)
+#   9. 1ª tentativa, ou já passou a espera         -> Religar agora     (única linha que age)
+#  10. senão                                       -> Aguardando nova tentativa
+# Espera desde a tentativa anterior: 1 h para a 2ª, 6 h para a 3ª.
+#
+# O CICLO (script.boiler_religar): desliga 30 s, religa, espera até 5 min pela leitura e
+# avisa no WhatsApp Casa Blumenau — uma mensagem por atuação, já com o resultado.
+#
+# SINAL DE QUEDA: sensor.boiler_temperatura_boiler. NÃO usar water_heater.boiler_boiler nem
+# sensor.boiler_current_temperature: quando o controlador cai, a integração Tholz (0.3.3)
+# levanta erro no update e o water_heater CONGELA no último valor em vez de ficar
+# indisponível.
+#
+# SEGURANÇA: a tomada é comandada pela nuvem da Tuya. input_boolean.boiler_ciclo_em_andamento
+# é ligado antes de cortar e só apagado com a tomada confirmada ligada; se o HA reiniciar ou a
+# internet cair no meio, a automação "garantir tomada ligada" religa assim que der. O estado "on"
+# sozinho NÃO confirma nada: sem internet o HA continua mostrando o último estado que a nuvem
+# mandou (16/12/2026: tomada desligada, HA dizendo "on"). Por isso script.boiler_devolver_energia
+# só aceita a confirmação com internet de pé antes E depois do comando. Depois de
+# falta de energia a própria tomada volta ligada (select.tomada_boiler_comportamento_ao_ligar
+# = power_on).
+#
+# TESTE: input_boolean.boiler_avisos_em_teste manda os avisos para o Casa SmokeTests.
+#
+# Reusa rest_command.send_whatsapp_bnu (family_presence.yaml), !secret whatsapp_group_jid e
+# !secret whatsapp_smoketest_jid.
+# ──────────────────────────────────────────────────────────────────────────────
+
+# Vale a partir do próximo restart do HA (o recorder não recarrega). O de bnu é só-inclusão.
+recorder:
+  include:
+    entities:
+      - sensor.boiler_temperatura_boiler
+      - binary_sensor.boiler_controlador_offline
+      - binary_sensor.boiler_controlador_na_rede
+      - sensor.boiler_religamento
+      - switch.tomada_boiler
+      - sensor.tomada_boiler_potencia
+
+input_boolean:
+  boiler_religamento_ativo:
+    name: "Boiler · religamento automático"
+    icon: mdi:restart
+  boiler_ciclo_em_andamento:
+    name: "Boiler · ciclo em andamento"
+    icon: mdi:power-cycle
+  boiler_avisos_em_teste:
+    name: "Boiler · avisos só no grupo de teste"
+    icon: mdi:test-tube
+
+input_number:
+  boiler_religamentos_na_queda:
+    name: "Boiler · tentativas nesta queda"
+    icon: mdi:counter
+    min: 0
+    max: 3
+    step: 1
+    mode: box
+  boiler_religamentos_total:
+    name: "Boiler · religamentos desde o início"
+    icon: mdi:counter
+    min: 0
+    max: 100000
+    step: 1
+    mode: box
+
+input_datetime:
+  boiler_ultimo_religamento:
+    name: "Boiler · último religamento"
+    icon: mdi:clock-outline
+    has_date: true
+    has_time: true
+  boiler_offline_desde:
+    name: "Boiler · última queda desde"
+    icon: mdi:clock-alert-outline
+    has_date: true
+    has_time: true
+
+input_text:
+  boiler_ultimo_resultado:
+    name: "Boiler · resultado do último religamento"
+    icon: mdi:text-box-check-outline
+    max: 255
+
+command_line:
+  # A tomada na rede local: prova que o Wi-Fi do sotão e o caminho até o HA estão de pé.
+  - binary_sensor:
+      name: "Tomada Boiler na rede"
+      unique_id: boiler_tomada_na_rede
+      device_class: connectivity
+      command: "ping -c 3 -W 2 10.1.1.185 >/dev/null 2>&1 && echo ON || echo OFF"
+      payload_on: "ON"
+      payload_off: "OFF"
+      scan_interval: 60
+      command_timeout: 15
+  # Só diagnóstico: responde ao ping mas não lê = travou; não responde = sumiu da rede.
+  - binary_sensor:
+      name: "Boiler controlador na rede"
+      unique_id: boiler_controlador_na_rede
+      device_class: connectivity
+      command: "ping -c 3 -W 2 10.1.1.43 >/dev/null 2>&1 && echo ON || echo OFF"
+      payload_on: "ON"
+      payload_off: "OFF"
+      scan_interval: 60
+      command_timeout: 15
+
+  # A tomada só obedece pela nuvem: sem internet, não cortar e não acreditar no estado dela.
+  - binary_sensor:
+      name: "Internet para a Tomada Boiler"
+      unique_id: boiler_internet_para_a_tomada
+      device_class: connectivity
+      command: "(ping -c 2 -W 2 1.1.1.1 || ping -c 2 -W 2 8.8.8.8) >/dev/null 2>&1 && echo ON || echo OFF"
+      payload_on: "ON"
+      payload_off: "OFF"
+      scan_interval: 60
+      command_timeout: 15
+
+template:
+  - binary_sensor:
+      # Queda confirmada: 10 min sem leitura. Só volta a "ok" com 2 min de leitura estável.
+      - name: "Boiler controlador offline"
+        unique_id: boiler_controlador_offline
+        device_class: problem
+        state: "{{ not is_number(states('sensor.boiler_temperatura_boiler')) }}"
+        delay_on: "00:10:00"
+        delay_off: "00:02:00"
+
+  - sensor:
+      # A DECISÃO. O executor só age em "Religar agora".
+      - name: "Boiler religamento"
+        unique_id: boiler_religamento
+        icon: mdi:water-boiler-alert
+        state: >
+          {% set n = states('input_number.boiler_religamentos_na_queda') | int(0) %}
+          {% set desde = as_timestamp(now())
+             - (state_attr('input_datetime.boiler_ultimo_religamento', 'timestamp') | float(0)) %}
+          {% set espera = [0, 3600, 21600] %}
+          {% if is_state('input_boolean.boiler_ciclo_em_andamento', 'on') %}Religando
+          {% elif not is_state('input_boolean.boiler_religamento_ativo', 'on') %}Desativado
+          {% elif is_number(states('sensor.boiler_temperatura_boiler')) %}Normal
+          {% elif not is_state('binary_sensor.boiler_controlador_offline', 'on') %}Confirmando queda
+          {% elif n > 0 and desde < 360 %}Verificando retorno
+          {% elif n >= 3 %}Desistiu
+          {% elif states('switch.tomada_boiler') not in ['on', 'off']
+                  or not is_state('binary_sensor.tomada_boiler_na_rede', 'on')
+                  or not is_state('binary_sensor.internet_para_a_tomada_boiler', 'on') %}Sem rede
+          {% elif is_state('switch.tomada_boiler', 'off') %}Tomada desligada
+          {% elif n == 0 or desde >= espera[n] %}Religar agora
+          {% else %}Aguardando nova tentativa
+          {% endif %}
+
+      # A explicação, para o painel.
+      - name: "Boiler religamento motivo"
+        unique_id: boiler_religamento_motivo
+        icon: mdi:comment-question-outline
+        state: >
+          {% set d = states('sensor.boiler_religamento') %}
+          {% set n = states('input_number.boiler_religamentos_na_queda') | int(0) %}
+          {% set ult = state_attr('input_datetime.boiler_ultimo_religamento', 'timestamp') | float(0) %}
+          {% set espera = [0, 3600, 21600, 0] %}
+          {% set rede = 'responde ao ping, mas não envia leituras'
+             if is_state('binary_sensor.boiler_controlador_na_rede', 'on') else 'sumiu da rede' %}
+          {{ {
+            'Religando': 'Cortando e devolvendo a energia do controlador.',
+            'Desativado': 'O religamento automático está desligado na chave.',
+            'Normal': 'O controlador está enviando leituras.',
+            'Confirmando queda': 'Sem leitura; espero 10 min antes de agir. O controlador ' ~ rede ~ '.',
+            'Verificando retorno': 'Energia religada; esperando o controlador voltar.',
+            'Desistiu': 'Três tentativas sem retorno. Precisa de alguém no sotão.',
+            'Sem rede': 'A internet ou a tomada também está fora do ar: não dá para religar com segurança agora.',
+            'Tomada desligada': 'Alguém desligou a tomada; não religo por conta própria.',
+            'Religar agora': 'Queda confirmada: o controlador ' ~ rede ~ '.',
+            'Aguardando nova tentativa': 'Tentativa ' ~ n ~ ' de 3 não resolveu. Próxima às '
+              ~ ((ult + espera[n]) | timestamp_custom('%H:%M', true)) ~ '.'
+          }.get(d, 'Aguardando dados.') }}
+
+script:
+  boiler_avisar:
+    alias: "Boiler · avisar no WhatsApp"
+    icon: mdi:whatsapp
+    mode: queued
+    fields:
+      mensagem:
+        description: "Texto da mensagem"
+        required: true
+        selector:
+          text:
+    variables:
+      grupo: !secret whatsapp_group_jid
+      grupo_teste: !secret whatsapp_smoketest_jid
+      em_teste: "{{ is_state('input_boolean.boiler_avisos_em_teste', 'on') }}"
+    sequence:
+      - action: rest_command.send_whatsapp_bnu
+        continue_on_error: true
+        data:
+          jid: "{{ grupo_teste if em_teste else grupo }}"
+          message: "{{ ('[TESTE] ' if em_teste else '') ~ mensagem }}"
+
+  # Uma tentativa CONFIRMADA de ligar a tomada. Só apaga a marca de "ciclo em andamento" se a
+  # internet estava de pé antes e depois do comando e a tomada diz "on".
+  boiler_devolver_energia:
+    alias: "Boiler · devolver a energia ao controlador"
+    icon: mdi:power-plug
+    mode: queued
+    sequence:
+      - action: homeassistant.update_entity
+        continue_on_error: true
+        data:
+          entity_id: [binary_sensor.internet_para_a_tomada_boiler]
+      - if: "{{ is_state('binary_sensor.internet_para_a_tomada_boiler', 'on') }}"
+        then:
+          - action: switch.turn_on
+            continue_on_error: true
+            target:
+              entity_id: switch.tomada_boiler
+          - delay: "00:00:05"
+          - wait_template: "{{ is_state('switch.tomada_boiler', 'on') }}"
+            timeout: "00:00:20"
+            continue_on_timeout: true
+          - action: homeassistant.update_entity
+            continue_on_error: true
+            data:
+              entity_id: [binary_sensor.internet_para_a_tomada_boiler]
+          - if: >
+              {{ is_state('switch.tomada_boiler', 'on')
+                 and is_state('binary_sensor.internet_para_a_tomada_boiler', 'on') }}
+            then:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.boiler_ciclo_em_andamento
+        else:
+          - delay: "00:00:20"
+
+  boiler_religar:
+    alias: "Boiler · religar o controlador"
+    description: "Corta a energia do controlador por 30 s, religa, confere a leitura e avisa."
+    icon: mdi:restart
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - variables:
+          n: "{{ [states('input_number.boiler_religamentos_na_queda') | int(0) + 1, 3] | min }}"
+          # 1ª tentativa: desde quando o sensor parou. As seguintes: o horário guardado pela 1ª.
+          desde_ts: >
+            {% set s = states.sensor.boiler_temperatura_boiler %}
+            {% if n > 1 %}{{ state_attr('input_datetime.boiler_offline_desde', 'timestamp') | float(0) }}
+            {% elif s and not is_number(s.state) %}{{ as_timestamp(s.last_changed) }}
+            {% else %}{{ as_timestamp(now()) }}{% endif %}
+          desde: "{{ desde_ts | float(0) | timestamp_custom('%d/%m às %H:%M', true) }}"
+          proxima: "{{ {1: 'Tento de novo em 1 hora.', 2: 'Tento de novo em 6 horas.'}.get(n,
+            'Não vou tentar mais: alguém precisa ver o controlador no sotão.') }}"
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.boiler_ciclo_em_andamento
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.boiler_offline_desde
+        data:
+          timestamp: "{{ desde_ts | float(0) }}"
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.boiler_ultimo_religamento
+        data:
+          timestamp: "{{ as_timestamp(now()) }}"
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.boiler_religamentos_na_queda
+        data:
+          value: "{{ n }}"
+      - action: input_number.increment
+        target:
+          entity_id: input_number.boiler_religamentos_total
+      # ── corta ──
+      - action: switch.turn_off
+        continue_on_error: true
+        target:
+          entity_id: switch.tomada_boiler
+      - wait_template: "{{ is_state('switch.tomada_boiler', 'off') }}"
+        timeout: "00:00:30"
+        continue_on_timeout: true
+      - variables:
+          cortou: "{{ wait.completed }}"
+      - if: "{{ cortou }}"
+        then:
+          - delay: "00:00:30"
+      # ── devolve (insiste por ~5 min; depois disso a automação de garantia assume) ──
+      - repeat:
+          sequence:
+            - action: script.boiler_devolver_energia
+          until: "{{ is_state('input_boolean.boiler_ciclo_em_andamento', 'off') or repeat.index >= 10 }}"
+      - if: "{{ is_state('input_boolean.boiler_ciclo_em_andamento', 'on') }}"
+        then:
+          - stop: "A tomada não confirmou que religou; a automação de garantia assume."
+      - if: "{{ not cortou }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.boiler_ultimo_resultado
+            data:
+              value: "A tomada não confirmou que desligou (tentativa {{ n }} de 3)"
+          - action: script.boiler_avisar
+            data:
+              mensagem: >-
+                ⚠️ Boiler: o controlador está sem resposta desde {{ desde }}. Tentei desligar e
+                religar a tomada dele, mas a tomada não confirmou que desligou (tentativa {{ n }} de 3). {{ proxima }}
+          - stop: "A tomada não confirmou que desligou."
+      # ── confere ──
+      - wait_template: "{{ is_number(states('sensor.boiler_temperatura_boiler')) }}"
+        timeout: "00:05:00"
+        continue_on_timeout: true
+      - variables:
+          voltou: "{{ wait.completed }}"
+          temperatura: "{{ states('sensor.boiler_temperatura_boiler') | replace('.', ',') }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.boiler_ultimo_resultado
+        data:
+          value: >-
+            {{ 'Voltou (tentativa ' ~ n ~ ' de 3)' if voltou
+               else 'Não voltou (tentativa ' ~ n ~ ' de 3)' }}
+      - if: "{{ voltou }}"
+        then:
+          - action: script.boiler_avisar
+            data:
+              mensagem: >-
+                🔌 Boiler: o controlador parou de responder em {{ desde }}. Desliguei e religuei a
+                tomada dele e ele voltou. Temperatura agora: {{ temperatura }} °C.
+        else:
+          - action: script.boiler_avisar
+            data:
+              mensagem: >-
+                {{ '🚨' if n >= 3 else '⚠️' }} Boiler: o controlador está sem resposta desde {{ desde }}.
+                Desliguei e religuei a tomada dele, mas ele não voltou (tentativa {{ n }} de 3). {{ proxima }}
+
+automation:
+  # Executor: não decide nada, só obedece à decisão. O time_pattern cobre uma borda perdida.
+  - id: boiler_religamento_executor
+    alias: "Boiler: religar o controlador quando a decisão mandar"
+    mode: single
+    max_exceeded: silent
+    trigger:
+      - platform: state
+        entity_id: sensor.boiler_religamento
+        to: "Religar agora"
+      - platform: time_pattern
+        minutes: "/5"
+    condition:
+      - condition: state
+        entity_id: sensor.boiler_religamento
+        state: "Religar agora"
+    action:
+      - action: script.boiler_religar
+
+  # Ciclo interrompido (HA reiniciou, internet caiu): a tomada nunca pode ficar desligada.
+  - id: boiler_religamento_garantir_tomada
+    alias: "Boiler: garantir tomada ligada depois de ciclo interrompido"
+    mode: single
+    max_exceeded: silent
+    trigger:
+      - platform: homeassistant
+        event: start
+      - platform: time_pattern
+        minutes: "/1"
+    condition:
+      - condition: state
+        entity_id: input_boolean.boiler_ciclo_em_andamento
+        state: "on"
+      - condition: state
+        entity_id: script.boiler_religar
+        state: "off"
+      - condition: template
+        value_template: "{{ states('switch.tomada_boiler') in ['on', 'off'] }}"
+    action:
+      - action: script.boiler_devolver_energia
+      - condition: state
+        entity_id: input_boolean.boiler_ciclo_em_andamento
+        state: "off"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.boiler_ultimo_resultado
+        data:
+          value: "Ciclo interrompido; tomada religada depois"
+      - action: script.boiler_avisar
+        data:
+          mensagem: >-
+            🔌 Boiler: desliguei a tomada do controlador para religá-lo e o ciclo foi interrompido
+            no meio (internet ou Home Assistant). A tomada já está ligada de novo.
+
+  # A volta: zera as tentativas e, se a última não tinha resolvido, avisa que voltou.
+  - id: boiler_religamento_volta
+    alias: "Boiler: registrar a volta do controlador"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.boiler_controlador_offline
+        to: "off"
+    condition:
+      - condition: numeric_state
+        entity_id: input_number.boiler_religamentos_na_queda
+        above: 0
+    action:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.boiler_religamentos_na_queda
+        data:
+          value: 0
+      - if: "{{ not states('input_text.boiler_ultimo_resultado').startswith('Voltou') }}"
+        then:
+          - action: script.boiler_avisar
+            data:
+              mensagem: >-
+                ✅ Boiler: o controlador voltou a responder. Temperatura agora:
+                {{ states('sensor.boiler_temperatura_boiler') | replace('.', ',') }} °C.
+
+  # Ligar a chave de novo dá três tentativas novas.
+  - id: boiler_religamento_rearmar
+    alias: "Boiler: rearmar as tentativas ao ligar a chave"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: input_boolean.boiler_religamento_ativo
+        from: "off"
+        to: "on"
+    action:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.boiler_religamentos_na_queda
+        data:
+          value: 0
