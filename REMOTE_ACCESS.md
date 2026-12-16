@@ -311,7 +311,7 @@ Each address below is a `static-mapping` **and** an `exclude` of the pool:
 | bnu-frigate (LXC 105, static) | `10.1.1.160` | `bc:24:11:71:1b:c5` |
 | Tuya plug 16A (rack power meter) | `10.1.1.164` | `20:f1:b2:82:c9:4a` |
 | Tholz TLZ Smart — boiler controller (Sotão), polled by HA on `:4000` | `10.1.1.43` | `10:06:1c:e9:1f:a4` |
-| Tuya plug 16A "Tomada Boiler" (Sotão), HA `switch.tomada_boiler` | `10.1.1.185` | `30:48:7d:46:c0:e1` |
+| Tuya plug 16A "Tomada Boiler" (Sotão), HA `switch.tomada_boiler` — feeds ONLY the boiler controller; HA cuts it on its own when the controller goes offline (`packages/boiler_religamento.yaml`, WhatsApp Casa Blumenau), so never plug a modem, router or AP into it. Cloud-controlled; its meter reads 0 W with the controller running | `10.1.1.185` | `30:48:7d:46:c0:e1` |
 
 Config before each change, on the router: `/config/config.boot.pre-reservas-20261215` (rack),
 `…pre-tomada-boiler-20261215` (boiler plug), `…pre-boiler-20261215` (boiler controller).

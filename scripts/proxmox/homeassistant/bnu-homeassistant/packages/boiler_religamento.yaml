@@ -8,6 +8,8 @@
 # SÓ o controlador — não a resistência nem a bomba (Eduardo, 15/12/2026). Até 16/12 à tarde a
 # tomada estava, por engano, no modem ZTE: o primeiro teste derrubou a internet da casa. NUNCA
 # ligar modem, roteador ou ponto de acesso nela.
+# Corte real testado em 16/12/2026 18:11: controlador fora da rede por 35 s e de volta sozinho,
+# internet intacta. O medidor marca 0 W com o controlador ligado: não usar o consumo como sinal.
 #
 # A REGRA, em ordem (o estado de sensor.boiler_religamento diz em qual linha estamos, e
 # sensor.boiler_religamento_motivo explica em português):
