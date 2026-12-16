@@ -205,7 +205,7 @@ stay on the Pi for one wave as rollback).
 
 | File | Purpose |
 |---|---|
-| `~/go2rtc/compose.yml` | copy of [`compose.yml`](compose.yml) — image `alexxit/go2rtc:1.9.14` (pinned), host network, `/dev/video10-12` + `video` group for v4l2m2m encode |
+| `~/go2rtc/compose.yml` | copy of [`compose.yml`](compose.yml) — image `alexxit/go2rtc:1.9.14` (pinned), host network, `/dev/video10-12` + `video` group for v4l2m2m encode, DNS pinned to MagicDNS since 2026-12-16 (a start before tailscaled left it unable to find `ara-raspberrypi2` after a power cut) |
 | `~/go2rtc/go2rtc.yaml` | copy of [`go2rtc.yaml`](go2rtc.yaml), ro-mounted at `/config/go2rtc.yaml` |
 | `/usr/local/share/canteiro-live/index.html` | copy of [`canteiro-live.html`](canteiro-live.html) — the `/live` page, served as a static file by `tailscale serve` (independent of the container) |
 | `~/go2rtc/go2rtc.yaml.bak-20261114` · `/usr/local/share/canteiro-live/index.html.bak-20261114` | pre-mosaic copies (rollback together with `~/canteiro-hls/mediamtx.yml.bak-20261114`) |

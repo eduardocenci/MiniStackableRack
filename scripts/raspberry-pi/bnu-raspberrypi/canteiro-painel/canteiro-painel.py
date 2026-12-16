@@ -2921,26 +2921,29 @@ def veic_refresh() -> None:
         log(f"aviso veículo (smoke): {ex.__class__.__name__}: {ex}")
 
 
-def _pt2_lente(agora: float) -> float | None:
-    """Since when canteiro-enquadra sees a vehicle in the lens, or None (no vehicle, no file, stale)."""
+def _pt2_lente(agora: float) -> tuple[float | None, float]:
+    """(since when canteiro-enquadra sees a vehicle in the lens, or None; when it last saw the lens
+    EMPTY, 0 = never). No file, broken or stale = (None, 0)."""
     try:
         d = json.loads(VEIC_PT2_LENTE.read_text(encoding="utf-8"))
-        visto, desde = float(d["visto_em"]), float(d["desde"])
+        visto, desde, vazio = float(d["visto_em"]), float(d["desde"]), float(d.get("vazio_em") or 0)
     except (OSError, ValueError, KeyError, TypeError):
-        return None
-    return min(desde, visto) if d.get("veiculo") and abs(agora - visto) < VEIC_PT2_LENTE_S else None
+        return None, 0.0
+    vivo = d.get("veiculo") and abs(agora - visto) < VEIC_PT2_LENTE_S
+    return (min(desde, visto) if vivo else None), (vazio if vazio <= agora else 0.0)
 
 
 def pt2_refresh() -> None:
     """Is there a vehicle under the PT lens of the 2nd camera? An event of a vehicle open now, or
-    one that ended less than VEIC_PT2_HOLD_S ago (they come in pieces) - or the lens service sees one."""
+    one that ended less than VEIC_PT2_HOLD_S ago (they come in pieces) - or the lens service sees one. An event that ended before the lens service
+    saw the lens empty is over: no tolerance (15/12/2026: the card stayed live on an empty yard)."""
     if not VEIC_PT2:
         return
     agora = veic_agora()
-    lente = _pt2_lente(agora)
+    lente, vazio = _pt2_lente(agora)
     q = urllib.parse.urlencode({"cameras": VEIC_PT2, "labels": ",".join(sorted(VEIC_PT2_LABELS)), "limit": 50,
                                 "after": int(agora - VEIC_PT2_HOLD_S - 3600), "before": int(agora) + 1})
-    evs = json.loads(_frigate(f"/api/events?{q}"))
+    evs = [e for e in json.loads(_frigate(f"/api/events?{q}")) if e.get("end_time") is None or e["end_time"] > vazio]
     vivos = [e for e in evs if e.get("label") in VEIC_PT2_LABELS and e["start_time"] <= agora
              and (e.get("end_time") is None or e["end_time"] > agora - VEIC_PT2_HOLD_S)]
     pt2 = None

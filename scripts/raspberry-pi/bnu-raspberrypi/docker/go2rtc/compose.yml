@@ -13,6 +13,16 @@ services:
     container_name: go2rtc
     network_mode: host   # :8554 RTSP + :1984 API must stay on the host IPs
     restart: unless-stopped
+    # Pin the resolver to Tailscale MagicDNS. Docker copies the host's resolv.conf
+    # when the container starts; after a power cut it can start BEFORE tailscaled
+    # rewrites that file, and the container is left with the router (10.1.1.2),
+    # which does not know `ara-raspberrypi2` — every canteiro lens stays down until
+    # a restart (2026-12-16). Only MagicDNS here: a second nameserver would answer
+    # "no such host" first.
+    dns:
+      - 100.100.100.100
+    dns_search:
+      - woodpecker-shark.ts.net
     devices:
       # bcm2835-codec trio for the canteiro_h264 fallback's h264_v4l2m2m
       # hardware encode (the image ships its own ffmpeg)

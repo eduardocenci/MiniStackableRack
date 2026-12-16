@@ -141,6 +141,12 @@ diagnostics.
 
 ## Gotchas
 
+- **Canteiro cameras down after a power cut or reboot at bnu** (câmeras fora do
+  ar; `lookup ara-raspberrypi2 on 10.1.1.2:53: no such host` in the log): the
+  container had started before tailscaled and kept the router as its DNS. The
+  compose file pins MagicDNS (`dns` + `dns_search`) since 2026-12-16; before that
+  only a restart cured it. The offline card keeps the paths "ready" meanwhile, so
+  the mosaic state file says `live` — trust the log, or Frigate's `camera_fps`.
 - **`?cookieCheck=1` must be in the entry URL.** mediamtx (≥ v1.20) answers
   a bare `index.m3u8` request with a 302 to `/<path>/index.m3u8?cookieCheck=1`
   — an absolute path that escapes the `/hls` mount, because `tailscale

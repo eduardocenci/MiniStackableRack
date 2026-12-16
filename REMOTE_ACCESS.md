@@ -92,7 +92,10 @@ public).** Two of the docker LXCs also serve a container registry over
   tailnet-probed node offline and the WAN panel null for all sites while the
   LAN-IP-probed bnu nodes stayed green. Fix: pin `dns: [100.100.100.100]` +
   `dns_search: [woodpecker-shark.ts.net]` in the compose file (done for
-  globalnet, 2026-09-04) and `docker compose up -d` to recreate. Diagnose with
+  globalnet, 2026-09-04; go2rtc, canteiro-hls and canteiro-vigia, 2026-12-16 — after
+  a power cut at bnu they lost `ara-raspberrypi2` and every canteiro lens stayed down) and
+  `docker compose up -d` to recreate. Only MagicDNS in the list: with the router as
+  a second nameserver its "no such host" can win. Diagnose with
   `docker exec <c> cat /etc/resolv.conf` — look at the `ExtServers:` line.
 
 ### ⚠ Not every device is on the tailnet
@@ -312,6 +315,8 @@ Each address below is a `static-mapping` **and** an `exclude` of the pool:
 | Tuya plug 16A (rack power meter) | `10.1.1.164` | `20:f1:b2:82:c9:4a` |
 | Tholz TLZ Smart — boiler controller (Sotão), polled by HA on `:4000` | `10.1.1.43` | `10:06:1c:e9:1f:a4` |
 | Tuya plug 16A "Tomada Boiler" (Sotão), HA `switch.tomada_boiler` — feeds ONLY the boiler controller; HA cuts it on its own when the controller goes offline (`packages/boiler_religamento.yaml`, WhatsApp Casa Blumenau), so never plug a modem, router or AP into it. Cloud-controlled; its meter reads 0 W with the controller running | `10.1.1.185` | `30:48:7d:46:c0:e1` |
+| Eduardo's iPhone 17 Pro Max — HA presence `device_tracker.duda` | `10.1.1.112` | private Wi-Fi MAC, see the router (`bnu-iphone-cenci`) |
+| Jorge's iPhone — HA presence `device_tracker.jorge` | `10.1.1.113` | private Wi-Fi MAC, see the router (`bnu-iphone-jorge`) |
 
 Config before each change, on the router: `/config/config.boot.pre-reservas-20261215` (rack),
 `…pre-tomada-boiler-20261215` (boiler plug), `…pre-boiler-20261215` (boiler controller).
@@ -675,6 +680,13 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     but that strip is driven by the Matter server in mia HA, which runs on
     this same minipc, so with the minipc off only the Tapo app could do it,
     and outlet 4 also feeds the rest of the rack.
+- **Presence at bnu** (presença, quem está em casa; 2026-12-15): `iphonedetect` entries
+  Duda `.112` and Jorge `.113` (both reserved on the EdgeRouter), Silvana `.134` (**not**
+  reserved) and Ivani `.250` = a parked, unused address outside the DHCP pool: Ivani's phone
+  had lost `.112` to Eduardo's and was not in the lease list, so "Ivani chegou/saiu" is
+  silent until the entry gets that phone's real address. Change an address with the entry's
+  **Reconfigure** (the options form only has `consider_home`); two entries cannot share one.
+  A reservation holds only while the iPhone's *Private Wi-Fi Address* is Fixed or Off.
 - **Presence at mia** (2026-09-05): HACS **`mudape/iphonedetect` 2.5.0** ("iPhone
   Device Tracker", the same integration bnu/bg/fln use — polls a fixed LAN IP with
   UDP-5353 probes + the ARP table) with one entry **Duda** = Eduardo's iPhone 17 Pro
