@@ -98,7 +98,9 @@ phone reconnects (raise `ARMAR_APOS_MIN` if that happens).
 - Container `canteiro-vigia` on bnu-raspberrypi, own image
   ([`../docker/canteiro-vigia/`](../docker/canteiro-vigia/): python 3.13-slim
   + grpcurl 1.9.1, no pip layer). Host network: WAHA on the bnu LAN
-  (`10.1.1.126:3000`), Frigate and the ara Pi over the tailnet.
+  (`10.1.1.126:3000`), Frigate and the ara Pi over the tailnet. DNS pinned to
+  MagicDNS in the compose file since 2026-12-16: a start before tailscaled after a
+  power cut left it unable to find `ara-raspberrypi2` (no Wi-Fi list).
 - Live layout `~/canteiro-vigia/`: `Dockerfile`, `compose.yml`,
   `canteiro-vigia.py`, `env/canteiro-vigia.env` (chmod 600, NOT in git — values
   from the repo-root `.env`: `BNU_WAHA_*`, `ARA_ALERTAS_GROUP_JID` = Casa Céu
