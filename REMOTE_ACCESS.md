@@ -92,7 +92,10 @@ public).** Two of the docker LXCs also serve a container registry over
   tailnet-probed node offline and the WAN panel null for all sites while the
   LAN-IP-probed bnu nodes stayed green. Fix: pin `dns: [100.100.100.100]` +
   `dns_search: [woodpecker-shark.ts.net]` in the compose file (done for
-  globalnet, 2026-09-04) and `docker compose up -d` to recreate. Diagnose with
+  globalnet, 2026-09-04; go2rtc and canteiro-hls, 2026-12-16 — after a power cut
+  at bnu both lost `ara-raspberrypi2` and every canteiro lens stayed down) and
+  `docker compose up -d` to recreate. Only MagicDNS in the list: with the router as
+  a second nameserver its "no such host" can win. Diagnose with
   `docker exec <c> cat /etc/resolv.conf` — look at the `ExtServers:` line.
 
 ### ⚠ Not every device is on the tailnet
