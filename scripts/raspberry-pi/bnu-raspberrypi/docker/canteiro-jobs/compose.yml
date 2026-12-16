@@ -200,6 +200,11 @@ services:
     # Ran by hand inside canteiro-alertas-sombra2 from 01/12 to 04/12/2026 (provisional); its own
     # service since 04/12/2026. Evidence, never state - the real volume is the O.S. (decision 0009).
     # Code mounted until the next image build copies it in (like canteiro-enquadra).
+    # PAUSED since 16/12/2026 (OK Eduardo): it asks the API every 20 s all day, pour or no pour (~92 % of
+    # December's Decisions calls), and the project hit its spend limit. The profile keeps a plain
+    # `docker compose up -d` from starting it. On a pour day:
+    #   docker compose up -d canteiro-betoneiras     ... after the pour: docker compose stop canteiro-betoneiras
+    profiles: ["concretagem"]
     image: canteiro-jobs:local
     container_name: canteiro-betoneiras
     network_mode: host
