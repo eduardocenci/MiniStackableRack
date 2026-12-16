@@ -5,7 +5,9 @@
 # O controlador de temperatura do boiler (Tholz TLZ Smart, sotão, 10.1.1.43:4000) às vezes
 # para de responder e só volta quando alguém corta a energia dele. Ele é alimentado pela
 # "Tomada Boiler" (Tuya 16 A com medição, 10.1.1.185, switch.tomada_boiler), que alimenta
-# SÓ o controlador — não a resistência nem a bomba (Eduardo, 15/12/2026).
+# SÓ o controlador — não a resistência nem a bomba (Eduardo, 15/12/2026). Até 16/12 à tarde a
+# tomada estava, por engano, no modem ZTE: o primeiro teste derrubou a internet da casa. NUNCA
+# ligar modem, roteador ou ponto de acesso nela.
 #
 # A REGRA, em ordem (o estado de sensor.boiler_religamento diz em qual linha estamos, e
 # sensor.boiler_religamento_motivo explica em português):
@@ -15,7 +17,7 @@
 #   4. sem leitura há menos de 10 min              -> Confirmando queda
 #   5. ciclo feito há menos de 6 min               -> Verificando retorno
 #   6. 3 tentativas nesta queda                    -> Desistiu
-#   7. a tomada não responde (nuvem ou Wi-Fi)      -> Sem rede          (a culpa não é do controlador)
+#   7. sem internet, ou a tomada não responde      -> Sem rede          (a culpa não é do controlador)
 #   8. a tomada foi desligada por alguém           -> Tomada desligada  (não religa por conta própria)
 #   9. 1ª tentativa, ou já passou a espera         -> Religar agora     (única linha que age)
 #  10. senão                                       -> Aguardando nova tentativa
@@ -31,7 +33,10 @@
 #
 # SEGURANÇA: a tomada é comandada pela nuvem da Tuya. input_boolean.boiler_ciclo_em_andamento
 # é ligado antes de cortar e só apagado com a tomada confirmada ligada; se o HA reiniciar ou a
-# internet cair no meio, a automação "garantir tomada ligada" religa assim que der. Depois de
+# internet cair no meio, a automação "garantir tomada ligada" religa assim que der. O estado "on"
+# sozinho NÃO confirma nada: sem internet o HA continua mostrando o último estado que a nuvem
+# mandou (16/12/2026: tomada desligada, HA dizendo "on"). Por isso script.boiler_devolver_energia
+# só aceita a confirmação com internet de pé antes E depois do comando. Depois de
 # falta de energia a própria tomada volta ligada (select.tomada_boiler_comportamento_ao_ligar
 # = power_on).
 #
@@ -119,6 +124,17 @@ command_line:
       scan_interval: 60
       command_timeout: 15
 
+  # A tomada só obedece pela nuvem: sem internet, não cortar e não acreditar no estado dela.
+  - binary_sensor:
+      name: "Internet para a Tomada Boiler"
+      unique_id: boiler_internet_para_a_tomada
+      device_class: connectivity
+      command: "(ping -c 2 -W 2 1.1.1.1 || ping -c 2 -W 2 8.8.8.8) >/dev/null 2>&1 && echo ON || echo OFF"
+      payload_on: "ON"
+      payload_off: "OFF"
+      scan_interval: 60
+      command_timeout: 15
+
 template:
   - binary_sensor:
       # Queda confirmada: 10 min sem leitura. Só volta a "ok" com 2 min de leitura estável.
@@ -146,7 +162,8 @@ template:
           {% elif n > 0 and desde < 360 %}Verificando retorno
           {% elif n >= 3 %}Desistiu
           {% elif states('switch.tomada_boiler') not in ['on', 'off']
-                  or not is_state('binary_sensor.tomada_boiler_na_rede', 'on') %}Sem rede
+                  or not is_state('binary_sensor.tomada_boiler_na_rede', 'on')
+                  or not is_state('binary_sensor.internet_para_a_tomada_boiler', 'on') %}Sem rede
           {% elif is_state('switch.tomada_boiler', 'off') %}Tomada desligada
           {% elif n == 0 or desde >= espera[n] %}Religar agora
           {% else %}Aguardando nova tentativa
@@ -170,7 +187,7 @@ template:
             'Confirmando queda': 'Sem leitura; espero 10 min antes de agir. O controlador ' ~ rede ~ '.',
             'Verificando retorno': 'Energia religada; esperando o controlador voltar.',
             'Desistiu': 'Três tentativas sem retorno. Precisa de alguém no sotão.',
-            'Sem rede': 'A tomada também está fora do ar: parece ser a internet ou o Wi-Fi, não o controlador.',
+            'Sem rede': 'A internet ou a tomada também está fora do ar: não dá para religar com segurança agora.',
             'Tomada desligada': 'Alguém desligou a tomada; não religo por conta própria.',
             'Religar agora': 'Queda confirmada: o controlador ' ~ rede ~ '.',
             'Aguardando nova tentativa': 'Tentativa ' ~ n ~ ' de 3 não resolveu. Próxima às '
@@ -198,6 +215,41 @@ script:
         data:
           jid: "{{ grupo_teste if em_teste else grupo }}"
           message: "{{ ('[TESTE] ' if em_teste else '') ~ mensagem }}"
+
+  # Uma tentativa CONFIRMADA de ligar a tomada. Só apaga a marca de "ciclo em andamento" se a
+  # internet estava de pé antes e depois do comando e a tomada diz "on".
+  boiler_devolver_energia:
+    alias: "Boiler · devolver a energia ao controlador"
+    icon: mdi:power-plug
+    mode: queued
+    sequence:
+      - action: homeassistant.update_entity
+        continue_on_error: true
+        data:
+          entity_id: [binary_sensor.internet_para_a_tomada_boiler]
+      - if: "{{ is_state('binary_sensor.internet_para_a_tomada_boiler', 'on') }}"
+        then:
+          - action: switch.turn_on
+            continue_on_error: true
+            target:
+              entity_id: switch.tomada_boiler
+          - delay: "00:00:05"
+          - wait_template: "{{ is_state('switch.tomada_boiler', 'on') }}"
+            timeout: "00:00:20"
+            continue_on_timeout: true
+          - action: homeassistant.update_entity
+            continue_on_error: true
+            data:
+              entity_id: [binary_sensor.internet_para_a_tomada_boiler]
+          - if: >
+              {{ is_state('switch.tomada_boiler', 'on')
+                 and is_state('binary_sensor.internet_para_a_tomada_boiler', 'on') }}
+            then:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.boiler_ciclo_em_andamento
+        else:
+          - delay: "00:00:20"
 
   boiler_religar:
     alias: "Boiler · religar o controlador"
@@ -254,34 +306,24 @@ script:
       # ── devolve (insiste por ~5 min; depois disso a automação de garantia assume) ──
       - repeat:
           sequence:
-            - action: switch.turn_on
-              continue_on_error: true
-              target:
-                entity_id: switch.tomada_boiler
-            - delay: "00:00:03"
-            - wait_template: "{{ is_state('switch.tomada_boiler', 'on') }}"
-              timeout: "00:00:27"
-              continue_on_timeout: true
-          until: "{{ is_state('switch.tomada_boiler', 'on') or repeat.index >= 10 }}"
-      - if: "{{ not is_state('switch.tomada_boiler', 'on') }}"
+            - action: script.boiler_devolver_energia
+          until: "{{ is_state('input_boolean.boiler_ciclo_em_andamento', 'off') or repeat.index >= 10 }}"
+      - if: "{{ is_state('input_boolean.boiler_ciclo_em_andamento', 'on') }}"
         then:
           - stop: "A tomada não confirmou que religou; a automação de garantia assume."
-      - action: input_boolean.turn_off
-        target:
-          entity_id: input_boolean.boiler_ciclo_em_andamento
       - if: "{{ not cortou }}"
         then:
           - action: input_text.set_value
             target:
               entity_id: input_text.boiler_ultimo_resultado
             data:
-              value: "A tomada não obedeceu ao comando de desligar (tentativa {{ n }} de 3)"
+              value: "A tomada não confirmou que desligou (tentativa {{ n }} de 3)"
           - action: script.boiler_avisar
             data:
               mensagem: >-
                 ⚠️ Boiler: o controlador está sem resposta desde {{ desde }}. Tentei desligar e
-                religar a tomada dele, mas a tomada não obedeceu (tentativa {{ n }} de 3). {{ proxima }}
-          - stop: "A tomada não obedeceu."
+                religar a tomada dele, mas a tomada não confirmou que desligou (tentativa {{ n }} de 3). {{ proxima }}
+          - stop: "A tomada não confirmou que desligou."
       # ── confere ──
       - wait_template: "{{ is_number(states('sensor.boiler_temperatura_boiler')) }}"
         timeout: "00:05:00"
@@ -349,16 +391,10 @@ automation:
       - condition: template
         value_template: "{{ states('switch.tomada_boiler') in ['on', 'off'] }}"
     action:
-      - action: switch.turn_on
-        target:
-          entity_id: switch.tomada_boiler
-      - delay: "00:00:03"
-      - wait_template: "{{ is_state('switch.tomada_boiler', 'on') }}"
-        timeout: "00:00:30"
-        continue_on_timeout: false
-      - action: input_boolean.turn_off
-        target:
-          entity_id: input_boolean.boiler_ciclo_em_andamento
+      - action: script.boiler_devolver_energia
+      - condition: state
+        entity_id: input_boolean.boiler_ciclo_em_andamento
+        state: "off"
       - action: input_text.set_value
         target:
           entity_id: input_text.boiler_ultimo_resultado
