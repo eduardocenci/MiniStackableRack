@@ -28,6 +28,7 @@ Root
     │   ├── ollama/             Ollama LLM host in an LXC (bnu: LXC 106)
     │   ├── plex/               Plex media server in an LXC (bg: LXC 102)
     │   ├── runner/             GitHub Actions self-hosted runner in an LXC (mia: LXC 103, tailnet node `mia-proxmox-runner`) — builds the globalnet and netoverview images and pushes them to the two tailnet registries
+    │   ├── linux/              Claude's Ubuntu desktop VM (bnu: VM 107, tailnet node `bnu-proxmox-linux`, user `claude`, since 2026-12-17) — Claude Remote Control folders `claude-workspace`/`repos`, rclone remotes `gdrive:`/`onedrive:`; access in REMOTE_ACCESS.md §4 — folder not created yet
     │   └── win11/              Windows 11 VM (Tailscale node, e.g. bnu-win11) — folder not created yet
     ├── raspberry-pi/           Raspberry Pi — independent rack component (not a VM); runs Docker; serves as network monitoring node (device discovery, traffic analysis via ARP spoofing)
     │   ├── <site>-raspberrypi/
