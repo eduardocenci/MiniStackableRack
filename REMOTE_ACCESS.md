@@ -1195,6 +1195,7 @@ so plain `ssh` works non-interactively.
 | Windows 11 VM | `<region>-win11` | ~~SSH~~ → guest agent (§4) → RDP | `eduardocenci` | ~~key~~ **broken** | **SSH key auth REJECTED on all four win11 VMs since ≤2026-08-28** (paramiko AuthenticationException; no password fallback). Use the QEMU guest agent (`devtool.py guest <site> <vmid>`), which works on all four. Default shell is **PowerShell**. No SFTP — `push`/`pull` go through base64 |
 | Raspberry Pi | `<region>-raspberrypi` | SSH | `eduardocenci` | **key**, else `RASPBERRYPI_PW` | SFTP OK. `sudo` is passwordless on bnu/mia/bg but **asks a password on fln** (seen 2026-08-26, mia confirmed 2026-08-29) — plain `docker` works everywhere (user in `docker` group); for root-only cmds on fln pipe the password: `devtool.ssh_run(dev, "sudo -S <cmd>", input_bytes=(ENV["RASPBERRYPI_PW"]+"\n").encode())`. **Plain OpenSSH from this machine is NOT reliable on the rack Pis** (2026-09-01): bnu/bg answered `Permission denied (publickey)` to the key, mia/fln had no known host key — `devtool.py run` (paramiko, key → `RASPBERRYPI_PW` fallback) worked on all four; ara-raspberrypi accepts plain `ssh` with the key. **Git Bash rewrites POSIX-looking arguments before Python sees them (MSYS path conversion)**: `devtool.py pull bnu-proxmox /tmp/x.tgz out.tgz` was asked for `C:/Users/eduar/AppData/Local/Temp/x.tgz` (remote `/tmp` → Windows temp, 2026-10-29) and long local `/c/Users/.../AppData/Local/Temp/claude/...` paths come out truncated — prefix the call with `MSYS_NO_PATHCONV=1` (or run it from PowerShell) and `push`/`pull` work as designed (SFTP, a 57 KB file OK). The `echo <base64> \| base64 -d > /tmp/x.sh` trick through `run` is capped by the Windows command line (`Argument list too long` at ~75 KB of base64) — bigger files go `push` → `/tmp` on the Proxmox host → `pct push 101 /tmp/x <path in the LXC>`. `run`/`guest` read the channel with a 120 s timeout (`ssh_run(timeout=120)`): a longer remote job dies with `PipeTimeout` while the job itself may keep running — launch anything slow with `nohup … > log 2>&1 &` and poll (psvis `render_test.py`, 2026-10-29). **Line endings (2026-09-10)**: this checkout has `core.autocrlf=true` — the index is LF but working-tree text files are CRLF (`git ls-files --eol <path>` → `i/lf w/crlf`), so anything shipped verbatim from the tree (`cat f \| ssh … 'cat > f'`, scp, base64) lands with `\r`; a `#!/usr/bin/env python3` shebang then dies with `env: 'python3\r': No such file or directory` (the rebuilt `canteiro-timelapse` on ara lost the 16:00 grab that way). Ship the raw blob — `git cat-file -p HEAD:<path>` (NOT `git show HEAD:<path>`, which applies the CRLF conversion here) — or run `sed -i 's/\r$//' <file>` on the target before building. **WAN speedtest on demand**: `curl -X POST "http://<site>-raspberrypi:5000/api/speedtest/run?wait=1"` (~20 s, returns the stored row; Ookla CLI → Cloudflare fallback), history at `GET /api/speedtest?limit=N` — see globalnet `docs/runbooks/monitoring.md` → *WAN speedtest* |
 | GL-KVM | `<region>-glkvm` | SSH → web `http://<host>` | `root` | **key**, else `GLKVM_PW` | **mia: no ATX power board** — the KVM cannot press the minipc's power button; power-on is Wake-on-LAN from the Pi (MIA site specifics). Runs **dropbear**: keys live in `/etc/dropbear/authorized_keys`, not just `~/.ssh`. SFTP may fail → devtool falls back to base64 |
+| Claude's Linux VM (bnu only) | `bnu-proxmox-linux` | Claude Remote Control (cloud session, `_host`) → SSH → Proxmox noVNC console | `claude` | Remote Control: account-bound; SSH: **key only** — Eduardo's Mac key, *not* this machine's | Ubuntu 24.04 desktop VM; carries the rclone remotes `gdrive:` and `onedrive:`. Since 2026-12-17 — see §4 *bnu-proxmox-linux* |
 | Synology NAS | `mia-nas-ds918plus` (alias `mia-nas`) | SSH → DSM web `:5000` | `MIA_NAS_SSH_LOGIN` | **key**, else `MIA_NAS_SSH_PW` | Only at mia. Power off/on remotely: `synopoweroff` (stop VMM guests first — it refuses silently while one runs) + WoL `python3 ~/wol.py nas` on mia-raspberrypi (not after the NAS lost power while off — press its button); see `scripts/synology/mia-synology/README.md`. Docker still needs root: `echo $PW \| sudo -S docker …`; compose is v1 at `/usr/local/bin/docker-compose` |
 
 **Rule:** use the highest-priority interface that works, and fall back down the
@@ -1623,6 +1624,58 @@ Current guest inventory (2026-07-30; mia 102 added 2026-10-29, bg 104 added 2026
 | bg | 100 haos, 101 ubuntu, 103 Win11 | 102 plex, 104 bg-proxmox-docker (added 2026-12-05; Docker host on the tailnet, no containers yet — `scripts/proxmox/docker/bg-docker/`) |
 | fln | 100 haos, 103 Win11 | — |
 
+### bnu-proxmox-linux — Claude's Linux VM, Remote Control + rclone drives (added 2026-12-17)
+
+Ubuntu 24.04 desktop VM (XFCE on `:0`, Firefox) on bnu-proxmox: 2 vCPU, 4 GB, user `claude` with
+passwordless `sudo`. LAN `10.1.1.23` (DHCP, gateway `10.1.1.2` — ping 0.5 ms avg, 0 % loss,
+2026-12-17), tailnet node `bnu-proxmox-linux` (`100.120.152.88`). **VMID not confirmed** — not yet in the
+guest table above, `devtool.py` or `globalnet/architecture.yaml`; check `qm list` on bnu-proxmox
+(the old "102 ubuntu (stopped)" may be it).
+
+**1. Claude Remote Control (how a cloud Claude Code session works on it — verified 2026-12-17).**
+The VM's Claude app serves two folders, `claude-workspace` (`~/claude-workspace`) and `repos` (`~/repos`).
+From a claude.ai/code session: `list_computer_folders` → `request_computer_folder` (bnu-proxmox-linux,
+`claude-workspace`) → Bash/Read/Write/Edit with `_host: bnu-proxmox-linux`. What it took:
+- **Update the Claude app on the VM first** — before the update both folders were listed as
+  `not_available` ("that computer does not offer it to cloud sessions").
+- The session owner must confirm, once per session, that they trust what is attached to it (an
+  in-app card), or `list_computer_folders` refuses with `repository_trust_required`. Attaching a computer
+  limits that session to trusted devices for good.
+- The VM refuses cloud sessions any read or write of `~/.ssh/**` and `~/.claude.json`. A cloud session
+  cannot add an SSH key — the person does it on the console (below).
+- A background command started with `_host` never notifies the session — read its output file with
+  `Read` + `_host`, stop it with `TaskStop` + `_host` (not `ps`/`pkill`: sandboxed, they see nothing).
+
+**2. SSH — key only, from Eduardo's Mac.** `ssh claude@bnu-proxmox-linux` works from `cenci-macbook`
+with its `~/.ssh/id_ed25519` (created 2026-12-17, `SHA256:3YtLzijV394q7iTnkp3P5jZfQfu8uOkbPMUO4WupMD4`).
+Password auth is refused (`Permission denied (publickey)`), and **this machine's key is not authorized**,
+so `devtool.py` cannot reach it yet. **To add a key** — the Proxmox noVNC console has no clipboard
+paste, so carry the key through OneDrive: drop the `.pub` in the OneDrive root, run
+`rclone copyto onedrive:id_ed25519.pub ~/mac_id_ed25519.pub` on the VM, and on the console type
+`cat ~/mac_id_ed25519.pub >> ~/.ssh/authorized_keys`.
+
+**3. Proxmox web console** (`https://bnu-proxmox:8006` → the VM → Console): the desktop, for OAuth
+sign-ins that need the VM's own browser. No paste.
+
+**Cloud drives — rclone v1.76.1** (official `.deb` from downloads.rclone.org; Ubuntu's apt package is 1.60).
+Config `~/.config/rclone/rclone.conf` (OAuth tokens — never copy it into the repo). Both remotes passed
+`about` / `lsd` / `rcat` / `cat` / `moveto` / `deletefile` on 2026-12-17:
+
+| Remote | What | OAuth client | Notes |
+|---|---|---|---|
+| `gdrive:` | Eduardo's Google Drive, `scope=drive`, **whole Drive** (no `root_folder_id` — unlike the Pis' `ceuazul:`, rooted at `CeuAzul`) | **own client**: Google Cloud project *PersonalAssistant*, type *Desktop app*, app published *In production* (in *Testing* the token dies after 7 days) | **rclone's built-in client is unusable** — Google answered `Error 403: rate_limit_exceeded` ("This app has reached its sign-in rate limit") on 2026-12-17 |
+| `onedrive:` | Eduardo's personal OneDrive (`drive_type personal`, 1 TiB) | rclone's built-in client | After the sign-in, `rclone config create onedrive onedrive` looped on `Failed to query root for drive "b!…": ObjectHandle is Invalid` — but it had already saved the right personal drive. Stop it and check with `rclone config dump` (redact `token`) |
+
+OAuth redirects to `http://127.0.0.1:53682/` **on the VM**, so sign in either on the VM desktop
+(`DISPLAY=:0 rclone config create …` opens Firefox there) or from the Mac through a tunnel:
+`ssh -t -L 53682:127.0.0.1:53682 claude@bnu-proxmox-linux 'rclone config create gdrive drive scope=drive client_id=… client_secret=…'`,
+then open the printed link in the Mac's browser.
+
+**Not the same as the claude.ai connectors.** The *Google Drive* connector (connected 2026-12-17) reads the
+whole Drive but can change only files it created itself (`canEdit: false` on everything else). The
+*Microsoft 365* connector (OneDrive) was still `connect_incomplete` that day. For full read/write, use
+rclone on this VM.
+
 ## 5. Credentials
 
 All values live in the repo-root `.env` (gitignored); `.env.example` mirrors its
@@ -1713,6 +1766,9 @@ before it is relied upon.
 - **HA add-on SSH has no key auth** — password (`HA_SSH_PW`) via paramiko is the
   only non-interactive route. Left as-is deliberately: REST is the preferred
   interface, so changing add-on config buys little.
+- **bnu-proxmox-linux (2026-12-17) is not registered anywhere but §4** — no VMID in the guest table,
+  not in `devtool.py` and not in `globalnet/architecture.yaml`, and this machine's key is not
+  authorized on it (only Eduardo's Mac key is).
 - **fln has no folders under `scripts/`** — the site exists in `devtool.py`,
   `.env`, and `globalnet/architecture.yaml`, but not in the docs tree.
 - **sshd `PerSourcePenalties` locks out mia-desktop (root cause found
