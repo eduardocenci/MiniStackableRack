@@ -22,7 +22,9 @@ Usage (run from anywhere):
   <region> = bnu | mia | bg | fln
   <device> = <region>-<component>, component =
              proxmox | homeassistant | raspberrypi | glkvm | win11 | nas | proxmox-docker
-             (e.g. bnu-proxmox, mia-raspberrypi, bg-win11, mia-nas, bg-proxmox-docker)
+             | proxmox-linux
+             (e.g. bnu-proxmox, mia-raspberrypi, bg-win11, mia-nas, bg-proxmox-docker,
+              bnu-proxmox-linux)
 
 Examples:
   python scripts/devtool.py test all
@@ -51,6 +53,12 @@ Device facts this tool encodes (do not rediscover these):
                     `base64 -d | sudo tee`. After pushing package/helper YAML,
                     reload the right domain, e.g.
                     `ha <region> POST /api/services/automation/reload`.
+  - proxmox-linux:  ssh claude (bnu only: Claude's Ubuntu desktop VM 107, tailnet
+                    bnu-proxmox-linux) - KEY ONLY and, since 2026-12-17, only
+                    Eduardo's Mac key is authorized: from this machine `run` fails
+                    until ~/.ssh/id_ed25519.pub is added to the VM's authorized_keys.
+                    No password fallback (sshd refuses passwords). Holds the rclone
+                    remotes gdrive: / onedrive:. See REMOTE_ACCESS.md section 4.
   - <site>-proxmox-docker (the Docker LXCs) falls back by itself: when the
     tailnet SSH cannot connect, run/push/pull go through `pct exec` on the
     site's Proxmox host (a note on stderr says so); `test` does not fall back.
@@ -96,12 +104,15 @@ COMPONENTS = {
     # Docker LXC on the site's Proxmox, joined to the tailnet as <region>-proxmox-docker
     # (key auth as root): bg LXC 104, bnu LXC 101, mia LXC 102. fln has none yet.
     "proxmox-docker": (None, None),
+    # Claude's Ubuntu desktop VM on bnu-proxmox (VM 107, since 2026-12-17), joined to the
+    # tailnet as bnu-proxmox-linux; user claude, key auth only (no password in .env).
+    "proxmox-linux": (None, None),
 }
 # Components whose tailnet hostname is not "<region>-<component>".
 HOSTNAME_OVERRIDES = {"nas": "{region}-nas-ds918plus"}
 # Components that exist only at some sites.
-ONLY_AT = {"nas": ["mia"], "proxmox-docker": ["bnu", "mia", "bg"]}
-STATIC_USER = {"win11": "eduardocenci", "proxmox-docker": "root"}
+ONLY_AT = {"nas": ["mia"], "proxmox-docker": ["bnu", "mia", "bg"], "proxmox-linux": ["bnu"]}
+STATIC_USER = {"win11": "eduardocenci", "proxmox-docker": "root", "proxmox-linux": "claude"}
 # Tailnet guests that can also be reached through their Proxmox host
 # (pct exec <vmid>) when the tailnet SSH cannot connect - Eduardo 2026-12-05.
 GUEST_FALLBACK = {"proxmox-docker": {"bnu": 101, "mia": 102, "bg": 104}}
@@ -196,7 +207,10 @@ def ssh_client(device):
                        look_for_keys=False, **common)
     except paramiko.AuthenticationException:
         if not pw:
-            raise RuntimeError(f"key auth failed for {host} and {pw_key} missing in .env")
+            raise RuntimeError(
+                f"key auth failed for {host} and {pw_key} missing in .env" if pw_key else
+                f"key auth failed for {host} ({user}@, key-only device): authorize "
+                f"{KEY_FILE}.pub on it - REMOTE_ACCESS.md section 3")
         raise
     except socket.gaierror:
         raise Unreachable(f"'{host}' does not resolve. Is it on the tailnet? "
