@@ -359,6 +359,19 @@ python scripts/devtool.py run bnu-raspberrypi "tail -5 /var/lib/canteiro-alertas
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-alertas python3 /app/canteiro-alertas.py --test-alert <SMOKETESTS_JID>"
 ```
 
+**One loop per `STATE_DIR` (since 2026-12-18).** The script accepts only
+`--selftest`, `--test-alert <JID>` and `--once`; `-h`/`--help` prints the usage and
+any other argument exits with an error — none of them starts the loop. The loop
+itself holds an exclusive `flock` on `STATE_DIR/lock` and a second one refuses to
+start ("já há um canteiro-alertas rodando"). Why: until then an unknown argument
+was ignored, so a `docker exec canteiro-alertas python3 /app/canteiro-alertas.py --help`
+on 16/12/2026 became a SECOND live loop inside the container (invisible in
+`docker logs` — its output went to the exec's terminal) and the Poter truck of
+18/12 got every alert twice in the obra group (mensagem dobrada / duplicada /
+alerta em dobro). Diagnosis of a doubled alert: `docker top canteiro-alertas`
+must show exactly one `python3 /app/canteiro-alertas.py`, and
+`alertas.jsonl` shows two lines with `mensagens` for the same event.
+
 `--selftest` failing with `401 ip_not_authorized` = the Pi left bnu's allowlisted IP;
 `429 insufficient_quota` = the OpenAI account (shared with bnu HA) is out of credits.
 
