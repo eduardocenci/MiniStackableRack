@@ -1639,7 +1639,48 @@ def test_alert(chat: str) -> int:
     return 0
 
 
+ARGS = ("--selftest", "--test-alert", "--once")
+USO = ("uso: canteiro-alertas.py [--selftest | --test-alert <JID> | --once]\n"
+       "sem argumento = o laço de alertas (o serviço); um argumento desconhecido NÃO o inicia.")
+
+
+def args_invalidos(argv: list[str]) -> list[str]:
+    """Argumentos que este script não conhece. Até 18/12/2026 eram ignorados e o script caía
+    no laço: um `docker exec … canteiro-alertas.py --help` (16/12) virou um SEGUNDO laço live
+    no mesmo container e dobrou os alertas do caminhão de 18/12 no grupo da obra."""
+    ruins, pula = [], False
+    for a in argv:
+        if pula:
+            pula = False
+        elif a == "--test-alert":
+            pula = True
+        elif a not in ARGS:
+            ruins.append(a)
+    return ruins
+
+
+def trava_instancia():
+    """Um laço por STATE_DIR: flock exclusivo em STATE_DIR/lock, solto pelo kernel quando o
+    processo morre. Devolve o arquivo aberto (guardar a referência) ou None se já há dono."""
+    import fcntl
+    f = open(STATE_DIR / "lock", "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    f.write(str(os.getpid()))
+    f.flush()
+    return f
+
+
 def main() -> int:
+    if "-h" in sys.argv[1:] or "--help" in sys.argv[1:]:
+        print(USO)
+        return 0
+    ruins = args_invalidos(sys.argv[1:])
+    if ruins:
+        sys.exit(f"argumento desconhecido: {' '.join(ruins)}\n{USO}")
     if "--selftest" in sys.argv:
         return selftest()
     if "--test-alert" in sys.argv:
@@ -1650,6 +1691,9 @@ def main() -> int:
     if MODE not in ("log", "shadow", "live"):
         sys.exit(f"MODE inválido: {MODE}")
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    trava = trava_instancia()   # noqa: F841 — a referência segura o flock enquanto o laço vive
+    if trava is None:
+        sys.exit(f"já há um canteiro-alertas rodando com STATE_DIR={STATE_DIR} — não inicio um segundo laço")
     motor = Motor(CFG, load_state())
     classify = Classifier()
     log(f"canteiro-alertas MODE={MODE} limiar={CFG.thr} lentes={CAMERAS} perguntas={VERSION} "
