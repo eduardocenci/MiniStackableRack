@@ -44,7 +44,14 @@ after a busy visit they can hit the cap halfway. On 2026-12-18 that left the len
 to 23:32, because the return restarted at once and used up the cap again. Since 2026-12-19 an
 interrupted fallback waits 11 min (cap) or 2 min (camera or network down) before starting over, a
 refused preset gets its own log line (`acao: preset_recusado`), and after a 486 the returns skip the
-RPC2 login for 1 h (`ENQ_PRESET_PAUSA_S`); the manual `casa` command always tries it. To move home somewhere
+RPC2 login for 1 h (`ENQ_PRESET_PAUSA_S`); the manual `casa` command always tries it.
+**What causes the 486 is not proven.** Checked on 2026-12-19: sessions do not pile up (`im9-sonda`'s
+client list never showed more than 2 entries before or during the 12-14 and 12-17 refusals), and the
+PTZ object does not either (`ptz.destroy` does not exist on this firmware, and
+`ptz.factory.instance` returned the same id 2 three times in one session). Since then the tool logs
+out even when the login stops halfway, prints `logout` (`true` or the error) and, on a refusal, the
+rest of the camera's answer in `resposta`; `canteiro-enquadra` copies both into `enquadra.jsonl`.
+To move home somewhere
 else: aim the lens (app or `move`), then `python -m canteiro.enquadra marca-casa` in the
 `canteiro-enquadra` container (stores preset 1 and `casa.jpg`). The preset survives a camera
 restart (checked 2026-12-14 20:42: `casa` right after the restart landed on the home view).

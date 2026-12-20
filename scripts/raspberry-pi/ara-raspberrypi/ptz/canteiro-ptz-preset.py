@@ -16,6 +16,10 @@ depois de muitos logins seguidos — 03/12/2026). Teto local: no máximo 6 execu
 A recusa sai com o código e a mensagem da câmera (``codigo``, ``mensagem``): 486 "Busy Here"
 NÃO é bloqueio de senha — a câmera não abre sessão RPC2 nova (14/12/2026, das 09:20 até ser
 reiniciada pelo app às 20:40; o ONVIF seguia movendo). Bloqueio de senha vem com outro código.
+Ela também traz em ``resposta`` o que mais a câmera mandou. A saída diz em ``logout`` se a câmera
+confirmou a saída da sessão (true) ou o erro; login interrompido no meio também faz logout
+(19/12/2026). O objeto do ``ptz.factory.instance`` não tem como ser solto: a câmera não tem
+``ptz.destroy`` (InterfaceNotFound) e devolveu o mesmo id 2 nas três chamadas da sessão de teste.
 Credenciais: CANTEIRO_PTZ_ENV (padrão /etc/canteiro-ptz2.env: CAM_HOST, CAM_USER, CAM_PASS).
 """
 import hashlib
@@ -63,9 +67,13 @@ def recusa(etapa, r):
     err = r.get("error") or {}
     codigo, msg = err.get("code"), err.get("message") or "sem mensagem"
     motivo = "câmera ocupada, não é a senha" if codigo == OCUPADA else "ver código"
+    # o resto da resposta, sem a sessão nem o desafio da senha — pista para o 486
+    resto = {k: v for k, v in r.items() if k not in ("session", "id")}
+    if isinstance(resto.get("params"), dict):
+        resto["params"] = {k: v for k, v in resto["params"].items() if k not in ("random", "realm")}
     print(json.dumps({"ok": False, "erro": "login recusado %s: %s (%s) — %s" % (etapa, msg, codigo, motivo),
-                      "etapa": etapa, "codigo": codigo, "mensagem": msg, "ocupada": codigo == OCUPADA},
-                     ensure_ascii=False))
+                      "etapa": etapa, "codigo": codigo, "mensagem": msg, "ocupada": codigo == OCUPADA,
+                      "resposta": resto}, ensure_ascii=False))
     sys.exit(3)
 
 
@@ -88,10 +96,10 @@ class Rpc:
     def login(self, user, pw):
         r = self.call("global.login", {"userName": user, "password": "", "clientType": "Web3.0"},
                       url="RPC2_Login")
-        self.sid = r.get("session")
         p = r.get("params") or {}
         if not p.get("random"):
-            recusa("antes da senha", r)
+            recusa("antes da senha", r)         # nenhuma sessão aberta: nada a fechar
+        self.sid = r.get("session")             # daqui em diante main() faz logout aconteça o que acontecer
         h1 = hashlib.md5(("%s:%s:%s" % (user, p["realm"], pw)).encode()).hexdigest().upper()
         h2 = hashlib.md5(("%s:%s:%s" % (user, p["random"], h1)).encode()).hexdigest().upper()
         r = self.call("global.login", {"userName": user, "password": h2, "clientType": "Web3.0",
@@ -100,6 +108,16 @@ class Rpc:
         if not r.get("result"):
             recusa("na senha", r)
         self.sid = r.get("session", self.sid)
+
+    def logout(self):
+        """True se a câmera confirmou; senão o erro, em texto. None se nenhuma sessão foi aberta."""
+        if not self.sid:
+            return None
+        try:
+            r = self.call("global.logout")
+        except Exception as exc:  # noqa: BLE001
+            return ("%s: %s" % (type(exc).__name__, exc))[:120]
+        return True if r.get("result") else json.dumps(r.get("error") or "recusado")[:120]
 
 
 def main(argv):
@@ -112,9 +130,10 @@ def main(argv):
     teto()
     host, user, pw = env()
     c = Rpc(host)
-    c.login(user, pw)
     t0 = time.monotonic()
+    saida = None
     try:
+        c.login(user, pw)
         obj = c.call("ptz.factory.instance", {"channel": 0}).get("result")
 
         def ptz(code, arg2):
@@ -133,12 +152,10 @@ def main(argv):
                 time.sleep(ESPERA_S)
             out = {"ok": ok, "acao": "casa", "preset": n, "subiu": subiu}
     finally:
-        try:
-            c.call("global.logout")
-        except Exception:  # noqa: BLE001
-            pass
+        saida = c.logout()
+    out["logout"] = saida
     out["s"] = round(time.monotonic() - t0, 1)
-    print(json.dumps(out))
+    print(json.dumps(out, ensure_ascii=False))
     return 0 if out["ok"] else 1
 
 
