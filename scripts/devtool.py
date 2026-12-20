@@ -90,8 +90,10 @@ try:
 except ImportError:
     sys.exit("paramiko missing. Fix: pip install --user paramiko")
 
+from repo_env import env_file
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
-ENV_FILE = REPO_ROOT / ".env"
+ENV_FILE = env_file(REPO_ROOT)   # in a git worktree: the main clone's .env
 KEY_FILE = Path.home() / ".ssh" / "id_ed25519"
 
 REGIONS = ["bnu", "mia", "bg", "fln"]
@@ -124,7 +126,7 @@ SSH_TIMEOUT = 12
 
 def load_env():
     if not ENV_FILE.exists():
-        sys.exit(f"Missing {ENV_FILE}. Copy .env.example to .env and fill in credentials.")
+        sys.exit(f"Missing {ENV_FILE} (and none in the main clone). Copy .env.example to .env and fill in credentials.")
     env = {}
     for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
         m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line.strip())
