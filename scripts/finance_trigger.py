@@ -26,6 +26,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from repo_env import env_file
+
 REPO = Path(__file__).resolve().parents[1]
 LOG = REPO / "gitignore" / "finance" / "trigger.log"
 
@@ -38,7 +40,7 @@ RULE_PROMPTS = {
 def env() -> dict:
     """KEY=VALUE pairs from the repo root .env (no external deps)."""
     out = {}
-    path = REPO / ".env"
+    path = env_file(REPO)
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
             line = line.strip()

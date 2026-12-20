@@ -167,6 +167,7 @@ said 2 s, and a session told Eduardo that bnu polls every 2 s (decisão Eduardo
 - Within each region section, keys are grouped by component (e.g. `# Home Assistant`, `# Raspberry Pi`)
 - Live copies exist outside `.env` (LXC 101 service `.env`s, HA `secrets.yaml`, NAS compose) — the root `.env` is authoritative; see `REMOTE_ACCESS.md` §5 for the drift list
 - `.env` and `.env.*` are gitignored — never committed
+- A git worktree has no `.env`: scripts find the main clone's through `scripts/repo_env.py` (`env_file(root)`). Never copy `.env` into a worktree; a new script that reads the root `.env` uses that function
 - `.env.example` mirrors `.env` structure exactly but with placeholder values — **keep it in sync whenever `.env` changes** — it is committed to the repo
 - The `gitignore/` folder is also gitignored and can hold any other local-only files
 
