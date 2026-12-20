@@ -23,7 +23,8 @@ computer", auto mode). bnu-win11 (VM 103) was shut down on 2026-12-19.
 
 Remote Control serves `~/repos/MiniStackableRack` and `~/repos/Senior` as separate folders with **Worktree on**,
 so each session gets its own worktree and branch and loads that repo's CLAUDE.md and skills; the main clones
-stay on `main`. `~/claude-workspace` is the third folder (Worktree off). `~/repos/MiniStackableRack/.env` and `globalnet/.env` are symlinks into `~/OneDrive`.
+stay on `main`, fast-forwarded at the start of every Claude session by the `pull-main-clones.sh` hook (only a
+fast-forward, never over local changes; it never blocks a session). `~/claude-workspace` is the third folder (Worktree off). `~/repos/MiniStackableRack/.env` and `globalnet/.env` are symlinks into `~/OneDrive`.
 
 ## Extra apt packages
 | Package | Why |
@@ -39,6 +40,8 @@ After a rebuild: `sudo apt install python-is-python3`.
 | `systemd-user/onedrive-scripts.service` + `.timer` | `~/.config/systemd/user/` (timer enabled) |
 | `rclone/onedrive-scripts.filter` | `~/.config/rclone/` |
 | `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` — standing rules for every session on the VM |
+| `claude/pull-main-clones.sh` | `~/.claude/hooks/` — git pull of the main clones at session start |
+| `claude/settings.json` | `~/.claude/settings.json` — holds the `SessionStart` hook that runs it |
 
 `~/.config/rclone/rclone.conf` holds the OAuth tokens and is **not** in the repo.
 

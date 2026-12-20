@@ -1,0 +1,21 @@
+{
+  "agentPushNotifEnabled": true,
+  "permissions": {
+    "defaultMode": "auto"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/pull-main-clones.sh",
+            "timeout": 60,
+            "statusMessage": "Updating the main clones"
+          }
+        ]
+      }
+    ]
+  }
+}
