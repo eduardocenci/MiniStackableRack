@@ -11,10 +11,10 @@ people (TV, `/live`, watchdog frame). The substreams are still pulled here
 directly:
 
 ```
-rtsp://ara-raspberrypi2:8554/canteiro ─────tailnet (1 copy)──▶ canteiro-hls path canteiro      ──▶ go2rtc `canteiro`      (127.0.0.1:8555/canteiro)
-rtsp://ara-raspberrypi2:8554/canteiro-alt ─tailnet (1 copy)──▶ canteiro-hls path canteiro-fixa ──▶ go2rtc `canteiro_fixa` (127.0.0.1:8555/canteiro-fixa)
-rtsp://ara-raspberrypi2:8554/canteiro-sub ──tailnet (1 copy)──────────────────▶ go2rtc `canteiro_sub`
-rtsp://ara-raspberrypi2:8554/canteiro-alt-sub ──tailnet (1 copy, 2026-11-04)──▶ go2rtc `canteiro_fixa_sub` (fixed lens, 640×480)
+rtsp://127.0.0.1:18554/canteiro ─────tailnet (1 copy)──▶ canteiro-hls path canteiro      ──▶ go2rtc `canteiro`      (127.0.0.1:8555/canteiro)
+rtsp://127.0.0.1:18554/canteiro-alt ─tailnet (1 copy)──▶ canteiro-hls path canteiro-fixa ──▶ go2rtc `canteiro_fixa` (127.0.0.1:8555/canteiro-fixa)
+rtsp://127.0.0.1:18554/canteiro-sub ──tailnet (1 copy)──────────────────▶ go2rtc `canteiro_sub`
+rtsp://127.0.0.1:18554/canteiro-alt-sub ──tailnet (1 copy, 2026-11-04)──▶ go2rtc `canteiro_fixa_sub` (fixed lens, 640×480)
 go2rtc on bnu-raspberrypi
   ├─ rtsp://10.1.1.123:8554/canteiro + canteiro_sub → bnu Frigate LXC 105 (record + person/vehicle detect, 2026-08-26)
   ├─ rtsp://10.1.1.123:8554/canteiro_fixa_sub + canteiro_fixa → bnu Frigate camera `canteiro_fixa` (detect 5 fps on the sub since 2026-11-04; record on the HEVC main since 2026-11-05)

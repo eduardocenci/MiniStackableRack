@@ -1,5 +1,7 @@
 # site-gate — the ara stack stays dormant until the Pi is on the ara LAN
 
+Only on `ara-raspberrypi2`. The spare (`ara-raspberrypi`) uses [`../standby/`](../standby/) instead.
+
 Added 2026-09-28 for the replacement unit (`ara-raspberrypi2`: OS hostname
 and tailnet name), staged on the **mia** LAN after the
 original ara Pi died (offline since ~2026-09-21). Every image is

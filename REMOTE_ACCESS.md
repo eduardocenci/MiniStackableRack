@@ -415,11 +415,22 @@ sites' Pis over the tailnet** every 10 s and keeps the transitions:
 `ara-raspberrypi2` is a tailnet node (the "computadorzinho" in the canteiro
 shed): reach it with plain `ssh eduardocenci@ara-raspberrypi2`.
 
+**canteiro-forwarder (since 2026-12-20).** The bnu consumers reach the canteiro Pi
+through haproxy on `bnu-raspberrypi` (`:15000` netoverview, `127.0.0.1:18554` streams,
+`:18795` nobreak, `:18796` antenna; who answers: `http://bnu-raspberrypi:18404/stats`),
+which uses `ara-raspberrypi2` or, when it is down, the standby. Table:
+`scripts/raspberry-pi/bnu-raspberrypi/docker/canteiro-forwarder/README.md`.
+
 **Replacement unit since 2026-09-28.** The original `ara-raspberrypi`
-(`100.66.255.82`) went offline around 2026-09-21 and was declared dead. Its
-node still sits offline in the tailnet. The successor joined as its own
+(`100.66.255.82`) went offline around 2026-09-21 and was declared dead, wrongly: its hardware
+tested healthy on 2026-12-20, and a restart had left its Wi-Fi profiles with 0 bytes. It
+is now the **spare** (Pi reserva): dormant while the main one works
+(`ssh eduardocenci@ara-raspberrypi "sudo ara-standby --check"`; password login
+`RASPBERRYPI_PW` works there; folders `standby/`, `wifi-guard/`, `cable-rescue/` under
+`scripts/raspberry-pi/ara-raspberrypi/`). Until it goes to the obra it is at bnu, on the
+Wi-Fi `CENCI`. The successor joined as its own
 node, **`ara-raspberrypi2` (`100.65.218.33`)**, and every consumer was
-repointed the same day:
+repointed the same day (since 2026-12-20 they go through canteiro-forwarder instead):
 - bnu go2rtc (since 2026-10-29 only `canteiro-sub`, plus `canteiro-alt-sub`
   since 2026-11-04; the two main streams, `canteiro` and — since 2026-11-14 —
   `canteiro-alt`, are pulled by bnu `canteiro-hls`, see below);

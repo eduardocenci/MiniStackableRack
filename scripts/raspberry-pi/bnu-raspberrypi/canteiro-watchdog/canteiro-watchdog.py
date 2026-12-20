@@ -59,7 +59,8 @@ WAHA_URL = os.environ.get("WAHA_URL", "http://10.1.1.126:3000")
 WAHA_KEY = os.environ["WAHA_KEY"]
 WAHA_SESSION = os.environ.get("WAHA_SESSION", "default")
 GROUP_JID = os.environ["GROUP_JID"]
-ARA_HOST = os.environ.get("ARA_HOST", "100.65.218.33")
+# principal, reserva: the relay runs on one of them (canteiro-forwarder)
+ARA_HOSTS = [h.strip() for h in os.environ.get("ARA_HOST", "100.65.218.33,100.66.255.82").split(",") if h.strip()]
 ARA_PORT = int(os.environ.get("ARA_PORT", "8554"))
 FAILS_TO_ALERT = int(os.environ.get("FAILS_TO_ALERT", "3"))
 
@@ -111,11 +112,13 @@ def cache_frame():
 
 
 def relay_up():
-    try:
-        with socket.create_connection((ARA_HOST, ARA_PORT), timeout=5):
-            return True
-    except OSError:
-        return False
+    for host in ARA_HOSTS:
+        try:
+            with socket.create_connection((host, ARA_PORT), timeout=5):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def waha_post(endpoint, payload):

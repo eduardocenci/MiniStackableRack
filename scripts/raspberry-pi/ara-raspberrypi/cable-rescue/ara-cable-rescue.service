@@ -1,0 +1,14 @@
+# Authoritative copy: scripts/raspberry-pi/ara-raspberrypi/cable-rescue/
+[Unit]
+Description=Repair ara-raspberrypi2 when it is connected to this Pi by a direct cable
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/ara-cable-rescue
+ExecStopPost=-/usr/local/sbin/ara-cable-rescue --stop
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

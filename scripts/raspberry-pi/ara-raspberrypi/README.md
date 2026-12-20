@@ -13,20 +13,28 @@ netoverview self-updates via the 5-min pull cron with prune (see
 pinned images, updated deliberately.
 
 **Replacement unit since 2026-09-28.** The original Pi (8 GB, 58 GB SD)
-went offline ~2026-09-21 and was declared dead. A second Pi 4 was flashed
+went offline ~2026-09-21 and was declared dead — wrongly: on 2026-12-20 its hardware
+tested healthy; a restart had left its Wi-Fi profiles empty ([`wifi-guard/`](wifi-guard/)). A second Pi 4 was flashed
 and staged on the **mia** LAN with this whole folder deployed, credentials
 included. Its containers stay dormant until [`site-gate/`](site-gate/)
 sees the ara LAN, so on site it is plug and play: power, Wi-Fi, and
-everything comes up. **Do not power the old unit up on the ara LAN next to
-this one.** Two relays mean two main-stream pulls, which is more than the
-Starlink uplink carries.
+everything comes up. **The old unit is now the spare** (Pi reserva,
+backup): powered on the ara LAN next to this one, with its containers stopped until
+this one fails ([`standby/`](standby/)). Never start its containers by hand while this
+one works: two relays mean two main-stream pulls, more than the Starlink uplink
+carries. [`cable-rescue/`](cable-rescue/): an Ethernet cable between the two repairs
+this one.
+
+**Not on the spare yet:** camera 2 (its key, `ARA_CANTEIRO_CAM2_KEY`, is missing from
+the root `.env`, so its four streams are left out of the spare's `mediamtx.yml`: a
+placeholder key would lock the camera) and the `canteiro-enquadra` key.
 
 | Fact | Value |
 |---|---|
 | Hardware | Raspberry Pi 4 Model B Rev 1.5, **4 GB** RAM, **32 GB** SD. OS hostname `ara-raspberrypi2`; wlan0 `88:a2:9e:3c:7b:9e`, eth0 `88:a2:9e:3c:7b:9d` |
 | OS | Raspberry Pi OS (Debian 13 trixie), aarch64, desktop image (LightDM). Docker 29.8 / Compose v5.5, Tailscale 1.102 |
 | Network | Wi-Fi `wlan0` on the house LAN `192.168.1.0/24` (Starlink router `192.168.1.1`, DHCP). NetworkManager profile `netplan-wlan0-Cenci_starlink`, written by Imager |
-| Tailnet | `ara-raspberrypi2` (100.65.218.33), joined 2026-09-29 as a new node. The dead unit's node `ara-raspberrypi` (100.66.255.82) is still listed offline. Two consumers hardcode the IP because MagicDNS doesn't resolve inside their containers: bnu `canteiro-watchdog` (`ARA_HOST`) and HA `frigate_whatsapp.py`. The rest use the name |
+| Tailnet | `ara-raspberrypi2` (100.65.218.33), joined 2026-09-29 as a new node. The first unit, now the spare, is `ara-raspberrypi` (100.66.255.82). The bnu consumers reach whichever works through [`canteiro-forwarder`](../bnu-raspberrypi/docker/canteiro-forwarder/). Two consumers hardcode the IP because MagicDNS doesn't resolve inside their containers: bnu `canteiro-watchdog` (`ARA_HOST`) and HA `frigate_whatsapp.py`. The rest use the name |
 | SSH | `ssh eduardocenci@ara-raspberrypi2`, **key only**. Imager's public-key mode sets `PasswordAuthentication no`, so the `RASPBERRYPI_PW` fallback does not work over SSH here. Sudo is passwordless |
 | Site gate | [`site-gate/`](site-gate/): the containers start only once the Pi sees the ara LAN |
 
