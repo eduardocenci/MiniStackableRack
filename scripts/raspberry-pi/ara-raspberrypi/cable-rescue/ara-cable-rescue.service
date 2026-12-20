@@ -6,7 +6,7 @@ Wants=NetworkManager.service
 
 [Service]
 ExecStart=/usr/local/sbin/ara-cable-rescue
-ExecStopPost=-/usr/bin/nmcli connection down cable-rescue
+ExecStopPost=-/usr/local/sbin/ara-cable-rescue --stop
 Restart=always
 RestartSec=10
 

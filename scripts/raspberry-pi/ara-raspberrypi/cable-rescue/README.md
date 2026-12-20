@@ -15,6 +15,11 @@ from it to `ara-raspberrypi2`; nothing to type.
 is refused and retried every minute while step 2 keeps it online. `bnu-proxmox-linux`, whose key
 it trusts, then installs wifi-guard and authorizes the rescue key over the tailnet.
 
+Sharing needs an exception in Docker's firewall (its forward policy drops everything); it is opened
+for this cable only and removed with the sharing profile, which is never saved to disk. Tested
+2026-12-20 on the spare with a simulated main Pi (network namespace with its MAC): address, internet,
+and sharing that stops for good when another device appears. Not yet tried with the two real Pis.
+
 ```bash
 ssh eduardocenci@ara-raspberrypi "journalctl -u ara-cable-rescue -n 20"
 ```

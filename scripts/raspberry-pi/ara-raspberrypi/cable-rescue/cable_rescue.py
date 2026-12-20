@@ -91,16 +91,35 @@ def listen(sock, seconds, seen, own):
     return verdict(seen, own)
 
 
+def firewall(on):
+    """Docker's FORWARD policy is DROP, which blocks NetworkManager's sharing: open this cable only."""
+    net = SUBNET + "0/24"
+    for rule in (["-i", IFACE, "-s", net, "-j", "ACCEPT"],
+                 ["-o", IFACE, "-d", net, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"]):
+        while run("iptables", "-w", "-D", "DOCKER-USER", *rule).returncode == 0:
+            pass
+        if on:
+            run("iptables", "-w", "-I", "DOCKER-USER", *rule)
+
+
+def stop_sharing():
+    # delete, not "down": `device connect` would pick the profile again and restart the DHCP server
+    run("nmcli", "connection", "delete", PROFILE)
+    firewall(False)
+
+
 def share():
-    if run("nmcli", "-g", "connection.id", "connection", "show", PROFILE).returncode:
-        run("nmcli", "connection", "add", "type", "ethernet", "ifname", IFACE, "con-name", PROFILE,
-            "autoconnect", "no", "ipv4.method", "shared", "ipv4.addresses", SUBNET + "1/24",
-            "ipv6.method", "link-local")
+    stop_sharing()
+    firewall(True)
+    # save no: the profile lives in memory only and never survives a reboot
+    run("nmcli", "connection", "add", "save", "no", "type", "ethernet", "ifname", IFACE, "con-name", PROFILE,
+        "autoconnect", "no", "ipv4.method", "shared", "ipv4.addresses", SUBNET + "1/24",
+        "ipv6.method", "link-local")
     return run("nmcli", "--wait", "30", "connection", "up", PROFILE).returncode == 0
 
 
 def unshare():
-    run("nmcli", "connection", "down", PROFILE)
+    stop_sharing()
     run("nmcli", "device", "connect", IFACE)        # back to a normal DHCP client
 
 
@@ -167,7 +186,11 @@ def session(sock):
         time.sleep(2)
 
 
-def main():
+def main(argv):
+    if argv == ["--stop"]:                          # ExecStopPost: leave nothing behind
+        unshare()
+        return 0
+    stop_sharing()
     while True:
         if carrier():
             # opened per session: ETH_P_ALL, source addresses only (64 bytes of each frame)
@@ -179,4 +202,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -98,3 +98,27 @@ def test_repair_reads_the_ssh_answer(monkeypatch):
 
 def test_remote_script_is_valid_shell():
     assert subprocess.run(["sh", "-n", "-c", cr.REMOTE]).returncode == 0
+
+
+@pytest.fixture
+def cmds(monkeypatch):
+    out = []
+
+    def run(*c, **k):
+        out.append(" ".join(c))
+        return subprocess.CompletedProcess(c, 1 if "-D" in c else 0, b"", b"")
+    monkeypatch.setattr(cr, "run", run)
+    return out
+
+
+def test_profile_is_deleted_before_the_port_reconnects(cmds):
+    cr.unshare()
+    assert cmds.index("nmcli connection delete cable-rescue") < cmds.index("nmcli device connect eth0")
+    assert not [c for c in cmds if " -I " in c]
+
+
+def test_sharing_opens_dockers_firewall_for_this_cable_only(cmds):
+    assert cr.share()
+    opened = [c for c in cmds if " -I DOCKER-USER " in c]
+    assert len(opened) == 2 and all("eth0" in c and "10.42.77.0/24" in c for c in opened)
+    assert any("connection add save no" in c for c in cmds)
