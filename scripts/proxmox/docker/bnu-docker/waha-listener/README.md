@@ -146,6 +146,9 @@ image as `latest` and `docker compose up -d`.
 `BNU_WAHA_LISTENER_TOKEN`) and `FINANCE_NOTIFY_URL` (the PC trigger URL,
 repo `.env`: `ARA_FIN_PC_TRIGGER_URL`).
 
+**Down since 2026-12-19: bnu-win11 is stopped**, so "Casa, financeiro" reaches nothing until the
+trigger runs somewhere else (not moved to bnu-proxmox-linux — Eduardo, 2026-12-17).
+
 `FINANCE_NOTIFY_URL` is **`http://10.1.1.127:8799/`** — the finance trigger on
 bnu-win11 (set 2026-07-30, replacing a dead `10.1.1.48` that had been silently
 severing the real-time trigger). It must stay a **LAN IP**: this LXC is not a
