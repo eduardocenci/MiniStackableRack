@@ -5,8 +5,11 @@ User `claude` has passwordless sudo. Claude Desktop must stay open in the XFCE s
 
 ## Folders
 - `~/repos/<project>`: Git clones from GitHub. ALL code changes happen here and leave through Git.
-  Remote Control serves `~/repos` as one folder. A session that starts there must `cd` into the project
-  and read that project's CLAUDE.md before working on it (its skills load only when a session starts in it).
+  Remote Control serves `~/repos/MiniStackableRack` and `~/repos/Senior` as separate folders with
+  **Worktree on**: each session gets its own worktree and branch, so parallel sessions never share a checkout.
+  Never switch branches in, or commit from, the main clones `~/repos/<project>` themselves: they stay on
+  `main` as the base for worktrees. A session started elsewhere (no folder, `claude-workspace`) that must
+  edit a repo makes its own `git worktree add` first.
   - `~/repos/MiniStackableRack` (submodules globalnet, netoverview, homes/ara) and `~/repos/Senior` (senior-sistemas).
   - Follow each repo's own CLAUDE.md for branches, PRs and merging (MiniStackableRack: open a PR,
     merge it yourself once CI is green, under the conditions in its "Merging PRs without asking" rule).

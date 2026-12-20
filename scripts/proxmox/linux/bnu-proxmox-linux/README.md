@@ -21,8 +21,9 @@ computer", auto mode). bnu-win11 (VM 103) was shut down on 2026-12-19.
 | `~/GoogleDrive` | Eduardo's Google My Drive | **read-write** mount |
 | `~/claude-workspace` | scratch space for network tasks | local |
 
-Remote Control serves `~/repos` as one folder; a session started there `cd`s into the project and reads
-its CLAUDE.md. `~/repos/MiniStackableRack/.env` and `globalnet/.env` are symlinks into `~/OneDrive`.
+Remote Control serves `~/repos/MiniStackableRack` and `~/repos/Senior` as separate folders with **Worktree on**,
+so each session gets its own worktree and branch and loads that repo's CLAUDE.md and skills; the main clones
+stay on `main`. `~/claude-workspace` is the third folder (Worktree off). `~/repos/MiniStackableRack/.env` and `globalnet/.env` are symlinks into `~/OneDrive`.
 
 ## Extra apt packages
 | Package | Why |
