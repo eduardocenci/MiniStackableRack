@@ -1,0 +1,19 @@
+[Unit]
+Description=Google Drive (rclone remote gdrive:) mounted read-write at ~/GoogleDrive
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+ExecStartPre=/bin/mkdir -p %h/GoogleDrive
+ExecStart=/usr/bin/rclone mount gdrive: %h/GoogleDrive \
+  --vfs-cache-mode full --vfs-cache-max-size 10G --vfs-cache-max-age 72h \
+  --cache-dir %h/.cache/rclone-gdrive --dir-cache-time 5m --poll-interval 1m \
+  --drive-skip-dangling-shortcuts --umask 077 \
+  --log-level NOTICE --log-file %h/.cache/rclone-gdrive/mount.log
+ExecStop=/bin/fusermount3 -uz %h/GoogleDrive
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=default.target
