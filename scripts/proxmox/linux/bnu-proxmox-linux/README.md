@@ -24,6 +24,13 @@ computer", auto mode). bnu-win11 (VM 103) was shut down on 2026-12-19.
 Remote Control serves `~/repos` as one folder; a session started there `cd`s into the project and reads
 its CLAUDE.md. `~/repos/MiniStackableRack/.env` and `globalnet/.env` are symlinks into `~/OneDrive`.
 
+## Extra apt packages
+| Package | Why |
+|---|---|
+| `python-is-python3` | makes `python` run the system `python3` (3.12), so the `python scripts/devtool.py …` commands in the docs work as written (2026-12-19) |
+
+After a rebuild: `sudo apt install python-is-python3`.
+
 ## Files here (copies of what is installed)
 | File | Installed at |
 |---|---|
