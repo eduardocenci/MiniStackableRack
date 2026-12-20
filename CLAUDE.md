@@ -184,22 +184,22 @@ python scripts/devtool.py guest bnu 101 "docker ps"   # inside an LXC/VM
 
 **Tailscale is the network layer.** Tailnet devices are nodes named exactly after their `<deployment>-<component>` name (e.g. `bnu-proxmox`, `mia-nas-ds918plus`). A site's **Docker LXC on the Proxmox mini PC joins as `<site>-proxmox-docker`** (`bnu-proxmox-docker`, `mia-proxmox-docker`, `bg-proxmox-docker` since 2026-12-05) — the name says it runs inside Proxmox, not on the Raspberry Pi (Eduardo, 2026-12-05). The machine Claude runs on is itself a tailnet node, so **those devices are directly reachable by their bare name** (MagicDNS) — no VPN setup, no port forwarding. Run `tailscale status` locally to list all nodes and their `100.x` IPs. Services bound to a device's Tailscale IP (e.g. Copyparty on the NAS) are reachable only through the tailnet, by design.
 
-**But not every device is on the tailnet.** Ollama, the Zigbee gateways, the Hikvision NVR and doorbell, and the routers are **LAN-only**: their bare names do not resolve. Reach them by hopping through the site's Proxmox host — `python scripts/devtool.py lan bnu 10.1.1.132 "curl -sS http://10.1.1.132/"`. Full list in `REMOTE_ACCESS.md` §2. Outside those devices, prefer tailnet names over LAN IPs in new work.
+**But not every device is on the tailnet.** Ollama, the Zigbee gateways, the Hikvision NVR and doorbell, and the routers are **LAN-only**: their bare names do not resolve. From `bnu-proxmox-linux` the bnu ones answer directly by IP; from anywhere else, hop through the site's Proxmox host — `python scripts/devtool.py lan bnu 10.1.1.132 "curl -sS http://10.1.1.132/"`. Full list in `REMOTE_ACCESS.md` §2. Outside those devices, prefer tailnet names over LAN IPs in new work.
 
 **Sites are `bnu`, `mia`, `bg`, `fln`** — four, not three. `fln` has no folders under `scripts/` yet, but it is a full rack in `.env`, `devtool.py` and `globalnet/architecture.yaml`.
 
-**SSH tooling:** this machine's `~/.ssh/id_ed25519` is authorized on every device except the Home Assistant SSH add-on, so plain OpenSSH (`ssh`, in PATH via Git Bash) works non-interactively. Password auth (HA add-on, or key-auth fallback) requires Python `paramiko` (installed). `plink` and `sshpass` are **not** installed — do not use them.
+**SSH tooling:** use `devtool.py`, not plain `ssh`. The keys of mia-desktop and `bnu-proxmox-linux` are authorized only on the Docker LXCs and the ARA Pi (mia-desktop's also on `bnu-proxmox-linux`); the Proxmox hosts, Pis, KVMs and NAS take the `.env` password, which needs Python `paramiko` (installed). Table: `REMOTE_ACCESS.md` §3 *Which key opens what*. `plink` and `sshpass` are **not** installed — do not use them.
 
 Priority-ordered access interfaces — LLM vs human (details, users and auth in `REMOTE_ACCESS.md`):
 
 | Device | LLM priority | Human priority |
 |---|---|---|
-| Proxmox | SSH (`root`, key) | Web UI `https://<host>:8006` |
+| Proxmox | SSH (`root`, password via `devtool.py`) | Web UI `https://<host>:8006` |
 | Home Assistant | REST API (`<REGION>_HA_TOKEN`) → SSH add-on (`hassio`, password only) | Web UI `http://<host>:8123` |
-| Windows 11 VM | SSH (`eduardocenci`, key; shell is PowerShell) → QEMU guest agent via Proxmox | RDP |
-| Raspberry Pi | SSH (`eduardocenci`, key) | SSH |
-| GL KVM | SSH (`root`, key; dropbear) | Web UI `http://<host>` |
-| Synology NAS | SSH (key, `MIA_NAS_SSH_LOGIN`; see `scripts/synology/README.md`) | Web UI (DSM) `http://<host>:5000` |
+| Windows 11 VM | QEMU guest agent via Proxmox, only while the VM is running (SSH key is rejected; all four off or offline on 2026-12-19) | RDP |
+| Raspberry Pi | SSH (`eduardocenci`, password via `devtool.py`) | SSH |
+| GL KVM | SSH (`root`, password via `devtool.py`; dropbear) | Web UI `http://<host>` |
+| Synology NAS | SSH (`MIA_NAS_SSH_LOGIN`, password via `devtool.py`; see `scripts/synology/README.md`) | Web UI (DSM) `http://<host>:5000` |
 | Docker LXC (`<site>-proxmox-docker`: bnu, mia, bg) | SSH (`root`, key) — `devtool.py run bnu-proxmox-docker "docker ps"`; its services at `http://<site>-proxmox-docker:<port>/` | SSH |
 | VMs / LXCs / containers | `devtool.py list` + `devtool.py guest` through the Proxmox host | Proxmox web console |
 

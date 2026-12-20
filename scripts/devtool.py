@@ -5,9 +5,11 @@ If you are an LLM: do NOT invent your own SSH/API calls, and do NOT try several
 methods until one works. This tool already encodes every credential lookup and
 device quirk. See REMOTE_ACCESS.md at the repo root for the full access map.
 
-Auth: key first (~/.ssh/id_ed25519, authorized on every Linux/Windows device),
-password from the repo-root .env as fallback. plink/sshpass are NOT installed
-on this machine; paramiko is.
+Auth: ~/.ssh/id_ed25519 and the password from the repo-root .env, offered on one
+connection. The key is NOT authorized everywhere: from mia-desktop and
+bnu-proxmox-linux, the Proxmox hosts, Pis, KVMs and NAS take the password, so plain
+`ssh` to them fails (REMOTE_ACCESS.md section 3, "Which key opens what").
+plink/sshpass are NOT installed; paramiko is.
 
 Usage (run from anywhere):
   python scripts/devtool.py test [all|<region>|<device>]   # verify connectivity
@@ -29,22 +31,22 @@ Usage (run from anywhere):
 Examples:
   python scripts/devtool.py test all
   python scripts/devtool.py run bnu-proxmox "qm list"
-  python scripts/devtool.py run bg-win11 "Get-Service sshd | Format-List"
   python scripts/devtool.py run mia-nas "sudo -S docker ps"
   python scripts/devtool.py list bnu
   python scripts/devtool.py guest bnu 101 "docker ps"          # LXC -> pct exec
-  python scripts/devtool.py guest bnu 103 "Get-Process | select -First 3"  # VM -> guest agent
+  python scripts/devtool.py guest bnu 107 "uptime"             # VM -> guest agent (VM must be on)
   python scripts/devtool.py lan bnu 10.1.1.132 http://10.1.1.132/  # Zigbee GW via host hop
   python scripts/devtool.py ha bnu GET /api/states/sun.sun
   python scripts/devtool.py push bnu-homeassistant ./automations.yaml /config/automations.yaml
 
 Device facts this tool encodes (do not rediscover these):
   - All hosts are Tailscale MagicDNS names (<region>-<component>), port 22.
-  - proxmox:        ssh root         - key auth OK, SFTP OK
-  - raspberrypi:    ssh eduardocenci - key auth OK, SFTP OK
-  - glkvm:          ssh root         - key auth OK (dropbear), SFTP may fail -> auto fallback
-  - win11:          ssh eduardocenci - key auth OK, default shell is PowerShell, NO SFTP
-  - nas:            ssh (MIA_NAS_SSH_LOGIN) - key auth OK; docker needs `sudo -S` with
+  - proxmox:        ssh root         - password (PROXMOX_PW), SFTP OK
+  - raspberrypi:    ssh eduardocenci - password (RASPBERRYPI_PW), SFTP OK
+  - glkvm:          ssh root         - password (GLKVM_PW), dropbear, SFTP may fail -> auto fallback
+  - win11:          ssh eduardocenci - key auth REJECTED (since 2026-08), no password fallback:
+                    use `guest` while the VM is on. PowerShell, NO SFTP
+  - nas:            ssh (MIA_NAS_SSH_LOGIN) - password (MIA_NAS_SSH_PW); docker needs `sudo -S` with
                     MIA_NAS_SSH_PW piped in; compose v1 binary is /usr/local/bin/docker-compose
   - homeassistant:  prefer REST API (<REGION>_HA_URL + <REGION>_HA_TOKEN).
                     SSH is the "Advanced SSH & Web Terminal" add-on: user hassio
@@ -54,8 +56,8 @@ Device facts this tool encodes (do not rediscover these):
                     reload the right domain, e.g.
                     `ha <region> POST /api/services/automation/reload`.
   - proxmox-linux:  ssh claude (bnu only: Claude's Ubuntu desktop VM 107, tailnet
-                    bnu-proxmox-linux) - KEY ONLY: Eduardo's Mac key and this machine's
-                    ~/.ssh/id_ed25519 are authorized.
+                    bnu-proxmox-linux) - KEY ONLY: Eduardo's Mac and mia-desktop keys are
+                    authorized (from the VM itself this check fails: expected).
                     No password fallback (sshd refuses passwords). Holds the rclone
                     remotes gdrive: / onedrive:. See REMOTE_ACCESS.md section 4.
   - <site>-proxmox-docker (the Docker LXCs) falls back by itself: when the
@@ -65,9 +67,10 @@ Device facts this tool encodes (do not rediscover these):
     bnu-frigate): reach them through their Proxmox host with `list` / `guest`
     (pct exec for LXC, QEMU guest agent for VMs - enabled fleet-wide 2026-07-30).
   - NOT everything is on the tailnet. Zigbee gateways, the NVR, the doorbell,
-    the routers and the bnu docker/ollama LXCs are LAN-only (10.1.1.x /
-    192.168.0.x): their bare names do NOT resolve. Reach them with `lan`, which
-    hops through the site's Proxmox host. See REMOTE_ACCESS.md section 2.
+    the routers and the bnu Ollama proxy are LAN-only (10.1.1.x / 192.168.0.x):
+    their bare names do NOT resolve. From bnu-proxmox-linux the bnu ones answer
+    directly by IP; from elsewhere use `lan`, which hops through the site's
+    Proxmox host. See REMOTE_ACCESS.md section 2.
 """
 
 import base64
@@ -192,8 +195,8 @@ def ssh_client(device):
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     common = dict(hostname=host, port=22, username=user, timeout=SSH_TIMEOUT,
                   banner_timeout=SSH_TIMEOUT, auth_timeout=SSH_TIMEOUT)
-    # Key (works on every device except the HA add-on) with the .env password
-    # as fallback - offered on ONE connection: paramiko tries the key, then the
+    # Key (authorized only on some devices - REMOTE_ACCESS.md section 3) with the
+    # .env password as fallback - offered on ONE connection: paramiko tries the key, then the
     # password, on the same transport. A separate key-only connect costs one
     # failed-auth disconnect per call wherever the key is not authorized, and
     # OpenSSH >= 9.8 PerSourcePenalties then drops the source for a while
