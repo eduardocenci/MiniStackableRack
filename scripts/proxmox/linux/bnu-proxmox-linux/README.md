@@ -1,0 +1,38 @@
+# bnu-proxmox-linux — Claude's Ubuntu desktop VM (bnu VM 107)
+
+Ubuntu 24.04 (cloud image) + XFCE on bnu-proxmox, built 2026-12-17 to replace bnu-win11 as the place
+where Claude sessions run on the bnu LAN. Claude Desktop (apt repo `downloads.claude.ai`) is open in
+the autologin session and serves **Remote Control** and **cloud sessions** ("Let cloud sessions use this
+computer", auto mode). bnu-win11 (VM 103) was shut down on 2026-12-19.
+
+| | |
+|---|---|
+| VM | 107 on bnu-proxmox · 2 vCPU · 8 GB + 2 GB swap file · 48 GB `local-lvm` · onboot 1 |
+| Network | LAN `10.1.1.23` (EdgeRouter reservation) · tailnet `bnu-proxmox-linux` |
+| User | `claude`, passwordless sudo, autologin to XFCE, no lock / blanking / sleep |
+| Access | see `REMOTE_ACCESS.md` §4 *bnu-proxmox-linux* |
+| Snapshots | `base-desktop`, `claude-ready`, `repos-ready` |
+
+## Folders on the VM
+| Path | What | Direction |
+|---|---|---|
+| `~/repos/MiniStackableRack`, `~/repos/Senior` | Git clones (VM's own GitHub key) | edit, commit, push |
+| `~/OneDrive/Documents/Scripts` | only the files Git does not hold (`.env`, `gitignore/`, inboxes) | **download only**, every 15 min |
+| `~/GoogleDrive` | Eduardo's Google My Drive | **read-write** mount |
+| `~/claude-workspace` | scratch space for network tasks | local |
+
+Remote Control serves `~/repos` as one folder; a session started there `cd`s into the project and reads
+its CLAUDE.md. `~/repos/MiniStackableRack/.env` and `globalnet/.env` are symlinks into `~/OneDrive`.
+
+## Files here (copies of what is installed)
+| File | Installed at |
+|---|---|
+| `systemd-user/rclone-gdrive.service` | `~/.config/systemd/user/` (enabled; linger on for `claude`) |
+| `systemd-user/onedrive-scripts.service` + `.timer` | `~/.config/systemd/user/` (timer enabled) |
+| `rclone/onedrive-scripts.filter` | `~/.config/rclone/` |
+| `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` — standing rules for every session on the VM |
+
+`~/.config/rclone/rclone.conf` holds the OAuth tokens and is **not** in the repo.
+
+To change one: edit it here, copy it to the VM, then `systemctl --user daemon-reload` and restart the
+unit. Check with `systemctl --user status rclone-gdrive onedrive-scripts.timer`.

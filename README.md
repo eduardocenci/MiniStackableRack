@@ -88,7 +88,8 @@ Credentials are stored locally in `.env` (gitignored). All devices are Tailscale
 |---|---|---|---|
 | Bnu | bnu-proxmox | https://bnu-proxmox:8006/ | |
 | Bnu | bnu-homeassistant | http://bnu-homeassistant:8123/ | VM on bnu-proxmox |
-| Bnu | bnu-win11 | RDP or SSH | VM on bnu-proxmox |
+| Bnu | bnu-win11 | RDP or SSH | VM on bnu-proxmox — **stopped since 2026-12-19** (onboot off) |
+| Bnu | bnu-proxmox-linux | SSH (`claude`, key) · Claude Remote Control | VM 107 on bnu-proxmox — Claude's Ubuntu desktop |
 | Bnu | bnu-glkvm | https://bnu-glkvm/ | |
 | Bnu | bnu-raspberrypi | RealVNC or SSH | |
 | Mia | mia-proxmox | https://mia-proxmox:8006/ | Subnet router for 192.168.0.0/24 |

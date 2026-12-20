@@ -54,9 +54,8 @@ Device facts this tool encodes (do not rediscover these):
                     reload the right domain, e.g.
                     `ha <region> POST /api/services/automation/reload`.
   - proxmox-linux:  ssh claude (bnu only: Claude's Ubuntu desktop VM 107, tailnet
-                    bnu-proxmox-linux) - KEY ONLY and, since 2026-12-17, only
-                    Eduardo's Mac key is authorized: from this machine `run` fails
-                    until ~/.ssh/id_ed25519.pub is added to the VM's authorized_keys.
+                    bnu-proxmox-linux) - KEY ONLY: Eduardo's Mac key and this machine's
+                    ~/.ssh/id_ed25519 are authorized.
                     No password fallback (sshd refuses passwords). Holds the rclone
                     remotes gdrive: / onedrive:. See REMOTE_ACCESS.md section 4.
   - <site>-proxmox-docker (the Docker LXCs) falls back by itself: when the
