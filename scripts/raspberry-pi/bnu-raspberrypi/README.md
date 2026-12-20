@@ -10,7 +10,7 @@ removed on 2026-08-29 (decisão Eduardo: camera on the Pi screen not needed).
 | Hardware | Raspberry Pi 4 Model B Rev 1.5, 4 GB RAM, 29 GB SD (`/dev/mmcblk0p2`) |
 | OS | Raspberry Pi OS (Debian 13 trixie), aarch64, desktop image (labwc/LightDM) |
 | Tailnet | `bnu-raspberrypi` (100.91.64.62) |
-| SSH | `ssh eduardocenci@bnu-raspberrypi` — key auth (see `REMOTE_ACCESS.md`) |
+| SSH | `python scripts/devtool.py run bnu-raspberrypi "<cmd>"` — password from `.env`; the key works only from cenci-surface9 (`REMOTE_ACCESS.md` §3) |
 | USB | rack **nobreak/UPS SMS Premium 1500 VA** (`PRM1500BiBiW`) over a Prolific PL2303 USB-serial adapter → `/dev/ttyUSB0` (since 2026-10-28), owned by the [`ups-monitor`](docker/ups-monitor/) container; also a USB mini keyboard/touchpad (Riitek) |
 
 ## Services
