@@ -29,6 +29,9 @@ services:
       TZ: America/Sao_Paulo
       PYTHONUNBUFFERED: "1"
       STATE_DIR: /var/lib/canteiro-vigia
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ROUTER_GRPC: 127.0.0.1:19000
+      ARA_NTO_URL: http://127.0.0.1:15000
     volumes:
       # state.json (seen events, open episode, send counters — a restart never re-alerts),
       # vigia.jsonl, heartbeat.json; owned by uid 1000 on the host

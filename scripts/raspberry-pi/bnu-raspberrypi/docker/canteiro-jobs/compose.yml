@@ -22,6 +22,8 @@ services:
     env_file: env/canteiro-watchdog.env
     environment:
       STATE_DIRECTORY: /var/lib/canteiro-watchdog
+      # the two canteiro Pis, tested directly (the forwarder accepts even with both down)
+      ARA_HOST: "100.65.218.33,100.66.255.82"
     group_add:
       - "984"   # host 'docker' group — the /live auto-heal restarts
                 # go2rtc + canteiro-hls through the socket below
@@ -30,6 +32,7 @@ services:
       # survive the migration, and rollback to the timer needs no re-seed
       - /var/lib/canteiro-watchdog:/var/lib/canteiro-watchdog
       - /var/run/docker.sock:/var/run/docker.sock
+      - /home/eduardocenci/canteiro-jobs/canteiro-watchdog.py:/app/canteiro-watchdog.py:ro
     # the script stays a oneshot; the 60 s cadence of the old timer lives here
     command: ["/bin/sh", "-c", "while true; do python3 /app/canteiro-watchdog.py; sleep 60; done"]
 
@@ -43,6 +46,8 @@ services:
     env_file: env/canteiro-presenca.env
     environment:
       TZ: America/Sao_Paulo   # supercronic schedules in this zone
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ARA_NTO_URL: http://127.0.0.1:15000
     command: ["supercronic", "-passthrough-logs", "/app/crontab-presenca"]
 
   canteiro-sunset-compare:
@@ -80,6 +85,8 @@ services:
       RCLONE_CONFIG: /config/rclone/rclone.conf
       GSA_KEYFILE: /config/gsa.json
       STATE_DIR: /var/lib/canteiro-diario
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ARA_NTO_URL: http://127.0.0.1:15000
       # uid 1000 has no passwd entry in the image → Docker sets HOME=/ (read-only for it) and
       # Chromium headless dies with "Failed to create headless user data directory container"
       # (1st automatic publish, 09/09/2026). /tmp is writable; the render also passes an
@@ -247,6 +254,12 @@ services:
       RCLONE_CONFIG: /config/rclone/rclone.conf
       GSA_KEYFILE: /config/gsa.json
       STATE_DIR: /var/lib/canteiro-painel
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ARA_NTO_URL: http://127.0.0.1:15000
+      ARA_UPS_URL: http://127.0.0.1:18795
+      ARA_ANT_URL: http://127.0.0.1:18796
+      # the outage record tests the Pis directly (the forwarder accepts even with both down)
+      LINK_HOSTS: "ara-raspberrypi2:8554,ara-raspberrypi2:8795,ara-raspberrypi:8554"
       # supplier-on-the-network notice: off | teste (Casa SmokeTests) | live (obra group).
       # live since 2026-11-15 (Eduardo: "ligar sem a Ariane" - the daily crew does not announce).
       REDE_AVISO: live
