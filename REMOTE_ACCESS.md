@@ -1683,7 +1683,8 @@ rclone on this VM.
 `scripts/proxmox/linux/bnu-proxmox-linux/`.
 - `~/repos/MiniStackableRack` (with its submodules) and `~/repos/Senior`, cloned over SSH with the VM's
   own GitHub key (`bnu-proxmox-linux`, on Eduardo's account). Same Git identity as mia-desktop. Remote
-  Control serves `~/repos` as one folder: a session started there `cd`s into the project.
+  Control serves `~/repos/MiniStackableRack` and `~/repos/Senior` as separate folders with **Worktree on**
+  (each session gets its own worktree; the main clones stay on `main`) — since 2026-12-19.
 - `~/OneDrive/Documents/Scripts`: **download only** — rclone `sync` every 15 min (user timer
   `onedrive-scripts.timer`) of only what Git does not hold: the `.env` files, `gitignore/`, home-ara `inbox/`,
   Senior `inbox/ originais/ site/` (~660 MB). Nothing is uploaded; edits there are overwritten.
