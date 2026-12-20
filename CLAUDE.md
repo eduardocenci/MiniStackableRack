@@ -12,7 +12,9 @@ Root
 ├── globalnet/                  Submodule — github.com/eduardocenci/globalnet (private; multi-site dashboard)
 ├── homes/                      One submodule per home build — construction documentation, not rack sites
 │   └── ara/                    Submodule — github.com/eduardocenci/home-ara (private; House Hangar, Araquari SC)
+├── .github/workflows/ci.yml    CI: runs scripts/ci/check.py on every PR (checks only, deploys nothing)
 └── scripts/
+    ├── ci/                     check.py: syntax, credential and unit-test checks; run it before opening a PR
     ├── devtool.py              THE entry point for reaching any device (see REMOTE_ACCESS.md)
     ├── fleet-image/            fleet-image-update: the 5-min cron on every host that pulls globalnet / netoverview from the two tailnet registries (never an older image)
     ├── proxmox/                MiniPC runs Proxmox (hypervisor)
