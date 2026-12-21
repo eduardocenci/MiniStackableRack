@@ -33,6 +33,14 @@ fast-forward, never over local changes; it never blocks a session). `~/claude-wo
 
 After a rebuild: `sudo apt install python-is-python3`.
 
+## User Python packages and shell environment
+| What | Why |
+|---|---|
+| `gspread` (6.2.1) — `pip install --user --break-system-packages gspread` | home-ara sheet scripts (`pendencias.py`, `finance.sheets_client`) reach the Financeiro Google Sheet; no apt package on 24.04 (2026-12-21) |
+| `~/.bashrc`, top, above the interactive guard: `export ARA_FIN_GSA_KEYFILE=$HOME/OneDrive/Documents/Scripts/20260329_MiniStackableRack/gitignore/finance/gsa-key.json` and `export MSR_PARENT_REPO=$HOME/repos/MiniStackableRack` | the parent `.env` gives the key as a mia-desktop (Windows) path; details in `REMOTE_ACCESS.md` §4 *bnu-proxmox-linux* (2026-12-21) |
+
+After a rebuild: the `pip` line above and the two `export` lines at the top of `~/.bashrc`.
+
 ## Files here (copies of what is installed)
 | File | Installed at |
 |---|---|
