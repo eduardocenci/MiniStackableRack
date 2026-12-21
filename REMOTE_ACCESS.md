@@ -1754,6 +1754,21 @@ rclone on this VM.
   Senior `inbox/ originais/ site/` (~660 MB). Nothing is uploaded; edits there are overwritten.
   `~/repos/MiniStackableRack/.env` and `globalnet/.env` are symlinks into it.
 - `~/GoogleDrive`: `gdrive:` mounted **read-write** (user service `rclone-gdrive.service`, VFS cache 10 GB).
+- **Google Sheets — the ARA Financeiro sheet (planilha Financeiro), since 2026-12-21.** The rclone mount
+  is NOT a way to edit a sheet: a native Google Sheet shows up there only as an exported file, and writing
+  it would replace the live sheet. The home-ara sheet scripts (`scripts/pendencias.py`,
+  `finance.sheets_client` — `set_pagar`, `write_nf`…) go through the Sheets API with the service-account
+  key. The parent `.env` gives `ARA_FIN_GSA_KEYFILE` as a path on mia-desktop (`C:/Users/eduar/…`), so on
+  this VM they said "planilha Financeiro inacessível" until two things were added:
+  - `gspread` 6.2.1 in the user site: `pip install --user --break-system-packages gspread` (Ubuntu 24.04
+    has no `python3-gspread`; the scripts run with the system `python`, so a venv would not be picked up).
+  - at the TOP of `~/.bashrc`, above the "not running interactively" guard so scripts and
+    non-interactive shells get them too: `export ARA_FIN_GSA_KEYFILE=$HOME/OneDrive/Documents/Scripts/20260329_MiniStackableRack/gitignore/finance/gsa-key.json`
+    (the same key, in the download-only copy) and `export MSR_PARENT_REPO=$HOME/repos/MiniStackableRack`
+    (finds the parent `.env` from a home-ara worktree outside `homes/ara`). Backup `~/.bashrc.bak-20261221`.
+  Check: `cd ~/repos/MiniStackableRack/homes/ara && python scripts/pendencias.py` — no "inacessível" line.
+  First write from here: `set_pagar` of CON-092 (Tupi Guarani), 21/12/2026. A write to the sheet changes
+  what Jorge pays from: Claude asks Eduardo first.
 - Snapshots on VM 107: `base-desktop`, `claude-ready`, `repos-ready` (2026-12-19).
 
 ## 5. Credentials
