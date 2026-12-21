@@ -24,7 +24,11 @@ turns amber ("dado de HH:MM") when it is stale, red ("sem dados") if it never lo
 Container `canteiro-painel` on bnu-raspberrypi — image `canteiro-jobs:local`, service in
 [`../docker/canteiro-jobs/compose.yml`](../docker/canteiro-jobs/compose.yml), env
 `env/canteiro-diario.env` (same sources as the Diário), state `/var/lib/canteiro-painel`
-(last PNG).
+(last PNG). The script itself is **mounted read-only** from `~/canteiro-jobs/canteiro-painel.py`
+(since 21/12/2026), not taken from the image: the image dates from 01/12/2026 and the later
+code had been `docker cp`-ed into the container, so the recreate of 20/12 (new forwarder env
+vars) quietly put the 01/12 band back on `/live` until the next day. Never `docker cp` a new
+version in: push the file and recreate.
 
 HTTP `:8557`: `/painel.png` and `/painel.json` only for `PAINEL_ALLOW`
 (`127.0.0.1,10.1.1.160`); `/health` for anyone (no names — it feeds the globalnet LED).
@@ -156,7 +160,7 @@ rotation as soon as they are known.
 
 ```bash
 MSYS_NO_PATHCONV=1 python scripts/devtool.py push bnu-raspberrypi   scripts/raspberry-pi/bnu-raspberrypi/canteiro-painel/canteiro-painel.py canteiro-jobs/canteiro-painel.py
-python scripts/devtool.py run bnu-raspberrypi   "cd ~/canteiro-jobs && docker compose build canteiro-watchdog && docker compose up -d canteiro-painel"
+python scripts/devtool.py run bnu-raspberrypi   "cd ~/canteiro-jobs && docker compose up -d --force-recreate canteiro-painel"
 # one picture without touching the service (prints which sources answered):
 python scripts/devtool.py run bnu-raspberrypi   "docker exec -e STATE_DIR=/tmp/p canteiro-painel python3 /app/canteiro-painel.py --once /tmp/painel.png"
 python scripts/devtool.py run bnu-raspberrypi "curl -s 127.0.0.1:8557/health"
