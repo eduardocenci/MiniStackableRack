@@ -432,12 +432,14 @@ Backup `~/im9-encode/encode-192.168.1.106-antes-20261213-183618.json`; revert:
 No control camera: read each against its own days above.
 
 **Experiment 16, days 2026-12-14 → 12-21 morning (site-network drops excluded).** Gaps ≥ 20 s per
-day 07:00–19:00, weekdays 12-14 → 12-18: camera 1 **0, 1, 0, 1, 1** (whole day 0, 4, 1, 1, 1), the
-weekend 0 and 0, and 0 on 12-21 until 11:12; one reboot (12-17 11:19, after three stalls of 66, 160
-and 129 s from 11:13). Camera 2 **4, 4, 4, 4, 0** (whole day 4, 7, 7, 9, 3), weekend 1 and 0, and 4
+day 07:00–19:00, weekdays 12-14 → 12-18: camera 1 **0, 1, 0, 1, 1** (whole day 0, 4, 1, 1, 1),
+Saturday 0, and 0 on 12-21 until 11:12; one reboot (12-17 11:19, after three stalls of 66, 160
+and 129 s from 11:13). Camera 2 **4, 4, 4, 4, 0** (whole day 4, 7, 7, 9, 3), Saturday 1, and 4
 on 12-21 by 11:12 (09:19–09:57); stalls still also at night (12-16 → 12-18, 21:14–03:32);
-spontaneous reboots 12-14 20:41, 12-19 22:31 and 12-21 03:31, with the 8 fps settings intact after
-each. Camera 1 is practically cured: from 24–45 stalls a day to 0–1. Camera 2 went from 6–7 a day
+spontaneous reboots 12-14 20:41 and 12-19 22:31, with the 8 fps settings intact after each.
+**No data 2026-12-20 03:15 → 12-21 03:32**: the Pi's Wi-Fi link was dead (the 27 h outage that
+`wifi-guard/` now repairs), so the relay saw no camera; Sunday does not count, and the
+`sessao_expirou` at 12-21 03:31 is the reconnection, not a camera reboot. Camera 1 is practically cured: from 24–45 stalls a day to 0–1. Camera 2 went from 6–7 a day
 after its 12-10 reboot to about 4, still with the long night stalls and a reboot every 2–3 days, so
 the same settings do not cure it. It was clean on 12-08/09 with a much heavier load (PT and subs at
 15 fps), which points to a difference in the unit or its state after a boot rather than load alone.
