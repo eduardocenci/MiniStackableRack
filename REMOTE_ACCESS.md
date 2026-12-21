@@ -1883,11 +1883,14 @@ before it is relied upon.
   LAN**. The Pi (DHCP) also lost its IPv4 lease for part of the outage (`Rebind; defIf=""`), so the
   router's DHCP was not answering either. Recovery: the router's UPnP uuid changed at 14:27 and again
   at 14:37 (two router boots). The Pi got 60 s leases at 14:27–14:30 and then a normal one, and
-  `GetStatusInfo` reported WAN uptime from ~14:38. Most likely an on-site or Claro-side router restart
-  ended it. The router's own RF log was not read (behind its login, see the bg router row in §2).
-  **To date a bg outage, read bg-proxmox's journal, not the Pi's**: the Pi keeps only ~14 h, because
-  tailscaled floods 74 MB with `derp-11 does not know about peer` lines. bg-proxmox keeps its
-  journal much longer, but its clock is **US Eastern**, so use `TZ=America/Sao_Paulo journalctl -o short-iso`.
+  `GetStatusInfo` reported WAN uptime from ~14:38. **Both boots were Jorge power-cycling the modem by
+  hand** because the house had no internet (Eduardo, 21/12). The modem did not recover on its own in
+  3 days. This is why a locally controlled plug on the modem is planned, see `scripts/unifi/bg-udr/`. The router's own RF log was not read (behind its login, see the bg router row in §2).
+  The Pi's journal then held only ~14 h, because it lived in RAM and tailscaled filled 75 % of it. **Fixed
+  on bg-raspberrypi 2026-12-21** (`scripts/raspberry-pi/journald/`): tailscaled has its own journal
+  (`journalctl --namespace=tailscale`) and the system journal is persistent (200 MB). bg-proxmox's
+  journal also goes back days, but its clock is **US Eastern**, so use
+  `TZ=America/Sao_Paulo journalctl -o short-iso`.
   Separately, **bg-raspberrypi reports under-voltage ~1,000–1,500 times a day** (`/var/lib/rpi-health/events`,
   since at least 13/12; `get_throttled=0x50000`). That rate did not change during the outage, so it is
   not the cause, but the Pi's power supply needs replacing.

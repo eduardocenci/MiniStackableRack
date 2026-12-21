@@ -19,6 +19,14 @@ filesystem goes read-only. `python scripts/raspberry-pi/rpi-health/deploy.py
 <site>…` installs or updates it; the folder README has the metric list and
 the rollout log.
 
+## journald — tailscaled in its own journal (fleet-wide)
+
+[`journald/`](journald/) moves tailscaled's log into its own 16 MB RAM journal
+(`journalctl --namespace=tailscale`) and makes the system journal persistent
+(200 MB on the SD card), so tailscaled's chatter can no longer push the rest of
+the log out. `python scripts/raspberry-pi/journald/deploy.py <site>…`; bg since
+2026-12-21, rollout table in the folder README.
+
 ## Docker auto-update (and why it prunes)
 
 Every rack Pi self-updates its `netoverview` (and, on bnu, `globalnet`)
