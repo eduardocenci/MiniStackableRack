@@ -114,7 +114,7 @@ services:
     # Truck alerts from the canteiro camera → WhatsApp obra group "Cenci Céu Azul Casa-Hangar"
     # (home-ara decision 0010, phase 2; decisão Eduardo 09/10/2026, obra group since 13/10/2026;
     # unknown-vehicle alerts stay in "Casa Céu Azul"). Polls Frigate, asks the OpenAI Decisions API, runs the
-    # episode engine from homes/ara/canteiro/ (copied into the image). MODE in the env file:
+    # episode engine from homes/ara/canteiro/ (mounted from ~/canteiro-jobs/canteiro, below). MODE in the env file:
     # log (no sends) → shadow (SmokeTests) → live — each step only with Eduardo's OK.
     image: canteiro-jobs:local
     container_name: canteiro-alertas
@@ -140,27 +140,33 @@ services:
       # Trilha × gravação (home-ara decisão 0011, adendo 08/12/2026; OK do Eduardo 08/12/2026): quadros e
       # fotos dos caminhões e recorte dos carros/vans fora da parede/porta BANHEIRO e buscados em
       # ts − atraso medido no evento; carro/van tenta até 3 instantes. Rollback = tirar as duas linhas,
-      # recriar o container e repor /app (o código vive no container por docker cp até o próximo build).
+      # recriar o container (o código é montado de ~/canteiro-jobs desde 21/12/2026).
       QUADRO_ALINHADO: "1"
       RECORTE_TRAVESSIA: v2
       # Ponto de vista e vaga (home-ara decisão 0011, adendo 08/12/2026 (2); OK do Eduardo 08/12/2026):
       # a galeria compara com fotos do mesmo ponto de vista; o carro parado é o mesmo até sair da vaga.
-      # Rollback = tirar as duas linhas, recriar o container e repor /app (código por docker cp).
+      # Rollback = tirar as duas linhas e recriar o container.
       # GALERIA_DUPLA (adendo 0011, 08/12/2026 (3)): a galeria pergunta nas duas ordens e vale a média.
       VISTAS: "1"
       VAGA: "1"
       GALERIA_DUPLA: "1"
       # A vaga na cerca (adendo 0011, 15/12/2026 (7); OK do Eduardo 15/12/2026): o carro parado na cerca pega
-      # o nome da trilha que terminou ali. Ligada por padrão no código junto com VAGA (por docker cp até o
-      # próximo build); desligar = FIO_CERCA: "0" aqui.
-      # A pergunta rigorosa antes de dar um nome (adendo 0011, 15/12/2026 (8)): ligada por padrão no código
-      # (por docker cp até o próximo build); desligar = GALERIA_RIGOR: "0" aqui.
+      # o nome da trilha que terminou ali. Ligada por padrão no código junto com VAGA; desligar =
+      # FIO_CERCA: "0" aqui.
+      # A pergunta rigorosa antes de dar um nome (adendo 0011, 15/12/2026 (8)): ligada por padrão no código;
+      # desligar = GALERIA_RIGOR: "0" aqui.
       # Caminhões no cadastro (adendo 0011, 10/12/2026; pedido Eduardo): cada caminhão alertado é comparado
       # com os já cadastrados e a leitura vai ao veiculos.jsonl - o texto do alerta não muda. Ligado por
-      # padrão no código (por docker cp, com canteiro/caminhoes.py, até o próximo build); desligar =
+      # padrão no código (com canteiro/caminhoes.py); desligar =
       # CAMINHOES_CADASTRO: "0" aqui.
     volumes:
       - /var/lib/canteiro-alertas:/var/lib/canteiro-alertas
+      # Code mounted, not baked (21/12/2026, like canteiro-painel and canteiro-diario): the image dates
+      # from 01/12 and the later code lived only in the container by `docker cp` - a recreate would have
+      # put the 01/12 truck alerts back. Deploy = push the script (and home-ara's canteiro/ into
+      # ~/canteiro-jobs/canteiro) + `up -d --force-recreate --no-deps canteiro-alertas`; no image build.
+      - /home/eduardocenci/canteiro-jobs/canteiro-alertas.py:/app/canteiro-alertas.py:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     command: ["python3", "/app/canteiro-alertas.py"]
 
   canteiro-alertas-sombra2:

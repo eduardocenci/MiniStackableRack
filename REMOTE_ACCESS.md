@@ -1244,6 +1244,16 @@ Keys: `bnu-proxmox-linux` = `SHA256:TE2BOfJN…`; mia-desktop = `SHA256:6XWdkUVx
 (comment `netoverview-deploy`); cenci-surface9 = `SHA256:3K+ZE532…`. The
 `bnu-proxmox-linux` column was also confirmed by a key-only login to each device.
 
+Restricted keys on `ara-raspberrypi2` (2026-12-21), besides the two above:
+`cable-rescue@ara-raspberrypi` = `SHA256:JFgbtfrL…`, the spare Pi's rescue key (private half only
+on the spare, `/etc/ara-cable-rescue/id_ed25519`). It is limited to `from="10.42.77.1"`, the spare's
+side of a cable plugged straight between the two Pis, with no forwarding. It is a full login of
+`eduardocenci` (passwordless sudo), approved by Eduardo on 2026-12-20, so the cable rescue can
+install wifi-guard and the Wi-Fi settings ([`cable-rescue/`](scripts/raspberry-pi/ara-raspberrypi/cable-rescue/)).
+And `canteiro-enquadra@bnu` = `SHA256:aYENr6+p…`: `restrict`, only from bnu-raspberrypi, forced
+command `canteiro-ptz2-guard`. Backup before the 2026-12-21 change:
+`~/.ssh/authorized_keys.bak-20261221`.
+
 | Device | Host name | LLM interface (in priority order) | User | Auth | Notes |
 |---|---|---|---|---|---|
 | Proxmox | `<region>-proxmox` | SSH → web `https://<host>:8006` | `root` | `PROXMOX_PW` (key only from cenci-surface9 at bnu/mia) | SFTP OK. Gateway to all guests (§4). `prometheus-node-exporter` on `:9100` (bnu, bg, mia since 2026-11-28; fln not yet — offline that day) — `curl http://<host>:9100/metrics`, `node_hwmon_temp_celsius` = cpu/nvme/gpu/nic temperatura do MiniPC; consumer: globalnet `/api/node-stats` `temps` |

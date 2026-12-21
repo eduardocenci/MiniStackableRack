@@ -347,6 +347,25 @@ off during the two-week learning window (decisão Eduardo 09/10/2026). When on, 
 goes to `INTERNO_JID` ("Casa Céu Azul"), **never** to the obra group: the registry
 is internal (an empty `INTERNO_JID` fails that send, it does not fall back).
 
+## Deploy — the code is mounted, never `docker cp` (since 21/12/2026)
+
+`canteiro-alertas.py` and the home-ara `canteiro/` package are bind-mounted read-only from
+`~/canteiro-jobs/` (`canteiro-alertas.py`, `canteiro/`; the same folder `canteiro-diario` mounts).
+The `canteiro-jobs:local` image dates from 01/12/2026. Until 21/12 every later change was
+`docker cp`-ed into the container, which a recreate throws away. On 20/12 that is how
+`canteiro-painel` lost three weeks of code; the `docker cp` notes above describe that old
+practice. To deploy:
+
+```bash
+MSYS_NO_PATHCONV=1 python scripts/devtool.py push bnu-raspberrypi scripts/raspberry-pi/bnu-raspberrypi/canteiro-alertas/canteiro-alertas.py canteiro-jobs/canteiro-alertas.py
+# a changed engine file: push it from home-ara main, e.g. homes/ara/canteiro/veiculos.py → canteiro-jobs/canteiro/veiculos.py
+python scripts/devtool.py run bnu-raspberrypi "cd ~/canteiro-jobs && docker compose up -d --force-recreate --no-deps canteiro-alertas"
+```
+
+Not yet moved: `canteiro-alertas-sombra2` still runs the image's code (plus `docker cp`).
+`canteiro-betoneiras` (paused, compose profile) mounts only `betoneiras.py` and
+`concretagens.yaml`; the rest of its package is the image's. A recreate rolls both back to 01/12.
+
 ## Modes — each step only with Eduardo's OK
 
 | `MODE` | sends to |
