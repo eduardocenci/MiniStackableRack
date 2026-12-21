@@ -395,7 +395,7 @@ automation:
         data:
           mensagem: >-
             🔌 Boiler: desliguei a tomada do controlador para religá-lo e o ciclo foi interrompido
-            no meio (internet ou Home Assistant). A tomada já está ligada de novo.
+            no meio. A tomada já está ligada de novo.
 
   # A volta: zera as tentativas e, se a última não tinha resolvido, avisa que voltou.
   - id: boiler_religamento_volta
