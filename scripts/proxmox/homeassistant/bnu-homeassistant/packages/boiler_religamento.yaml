@@ -19,7 +19,7 @@
 #   4. sem leitura há menos de 10 min              -> Confirmando queda
 #   5. ciclo feito há menos de 6 min               -> Verificando retorno
 #   6. 3 tentativas nesta queda                    -> Desistiu
-#   7. sem internet, ou a tomada não responde      -> Sem rede          (a culpa não é do controlador)
+#   7. a tomada não responde na rede local         -> Sem rede          (a culpa não é do controlador)
 #   8. a tomada foi desligada por alguém           -> Tomada desligada  (não religa por conta própria)
 #   9. 1ª tentativa, ou já passou a espera         -> Religar agora     (única linha que age)
 #  10. senão                                       -> Aguardando nova tentativa
@@ -33,14 +33,16 @@
 # levanta erro no update e o water_heater CONGELA no último valor em vez de ficar
 # indisponível.
 #
-# SEGURANÇA: a tomada é comandada pela nuvem da Tuya. input_boolean.boiler_ciclo_em_andamento
-# é ligado antes de cortar e só apagado com a tomada confirmada ligada; se o HA reiniciar ou a
-# internet cair no meio, a automação "garantir tomada ligada" religa assim que der. O estado "on"
-# sozinho NÃO confirma nada: sem internet o HA continua mostrando o último estado que a nuvem
-# mandou (16/12/2026: tomada desligada, HA dizendo "on"). Por isso script.boiler_devolver_energia
-# só aceita a confirmação com internet de pé antes E depois do comando. Depois de
-# falta de energia a própria tomada volta ligada (select.tomada_boiler_comportamento_ao_ligar
-# = power_on).
+# SEGURANÇA: desde 21/12/2026 a tomada é comandada PELA REDE LOCAL (integração Tuya Local,
+# make-all/tuya-local, protocolo Tuya na porta 6668; a integração "tuya" da nuvem ficou
+# desativada). Até então ela só obedecia pela nuvem: sem internet o HA não comandava e mostrava
+# o último estado que a nuvem mandou (16/12/2026: tomada desligada, HA dizendo "on").
+# input_boolean.boiler_ciclo_em_andamento é ligado antes de cortar e só apagado com a tomada
+# confirmada ligada; se o HA reiniciar ou a tomada sumir da rede no meio, a automação "garantir
+# tomada ligada" religa assim que der. A confirmação lê a tomada de novo depois de 10 s: a Tuya
+# Local mostra o estado PEDIDO por até 5 s antes de a tomada responder, então o primeiro "on"/"off"
+# logo após o comando não prova nada. Depois de falta de energia a própria tomada volta ligada
+# (select.tomada_boiler_comportamento_ao_ligar = on; na nuvem a opção se chamava power_on).
 #
 # TESTE: input_boolean.boiler_avisos_em_teste manda os avisos para o Casa SmokeTests.
 #
@@ -58,6 +60,7 @@ recorder:
       - sensor.boiler_religamento
       - switch.tomada_boiler
       - sensor.tomada_boiler_potencia
+      - binary_sensor.tomada_boiler_na_rede
 
 input_boolean:
   boiler_religamento_ativo:
@@ -105,7 +108,8 @@ input_text:
     max: 255
 
 command_line:
-  # A tomada na rede local: prova que o Wi-Fi do sotão e o caminho até o HA estão de pé.
+  # A tomada na rede local: prova que o Wi-Fi do sotão e o caminho até o HA estão de pé — e,
+  # com a Tuya Local, que dá para comandá-la (não depende mais de internet).
   - binary_sensor:
       name: "Tomada Boiler na rede"
       unique_id: boiler_tomada_na_rede
@@ -121,17 +125,6 @@ command_line:
       unique_id: boiler_controlador_na_rede
       device_class: connectivity
       command: "ping -c 3 -W 2 10.1.1.43 >/dev/null 2>&1 && echo ON || echo OFF"
-      payload_on: "ON"
-      payload_off: "OFF"
-      scan_interval: 60
-      command_timeout: 15
-
-  # A tomada só obedece pela nuvem: sem internet, não cortar e não acreditar no estado dela.
-  - binary_sensor:
-      name: "Internet para a Tomada Boiler"
-      unique_id: boiler_internet_para_a_tomada
-      device_class: connectivity
-      command: "(ping -c 2 -W 2 1.1.1.1 || ping -c 2 -W 2 8.8.8.8) >/dev/null 2>&1 && echo ON || echo OFF"
       payload_on: "ON"
       payload_off: "OFF"
       scan_interval: 60
@@ -164,8 +157,7 @@ template:
           {% elif n > 0 and desde < 360 %}Verificando retorno
           {% elif n >= 3 %}Desistiu
           {% elif states('switch.tomada_boiler') not in ['on', 'off']
-                  or not is_state('binary_sensor.tomada_boiler_na_rede', 'on')
-                  or not is_state('binary_sensor.internet_para_a_tomada_boiler', 'on') %}Sem rede
+                  or not is_state('binary_sensor.tomada_boiler_na_rede', 'on') %}Sem rede
           {% elif is_state('switch.tomada_boiler', 'off') %}Tomada desligada
           {% elif n == 0 or desde >= espera[n] %}Religar agora
           {% else %}Aguardando nova tentativa
@@ -189,7 +181,7 @@ template:
             'Confirmando queda': 'Sem leitura; espero 10 min antes de agir. O controlador ' ~ rede ~ '.',
             'Verificando retorno': 'Energia religada; esperando o controlador voltar.',
             'Desistiu': 'Três tentativas sem retorno. Precisa de alguém no sotão.',
-            'Sem rede': 'A internet ou a tomada também está fora do ar: não dá para religar com segurança agora.',
+            'Sem rede': 'A tomada também não responde na rede local: não dá para religar com segurança agora.',
             'Tomada desligada': 'Alguém desligou a tomada; não religo por conta própria.',
             'Religar agora': 'Queda confirmada: o controlador ' ~ rede ~ '.',
             'Aguardando nova tentativa': 'Tentativa ' ~ n ~ ' de 3 não resolveu. Próxima às '
@@ -219,7 +211,8 @@ script:
           message: "{{ ('[TESTE] ' if em_teste else '') ~ mensagem }}"
 
   # Uma tentativa CONFIRMADA de ligar a tomada. Só apaga a marca de "ciclo em andamento" se a
-  # internet estava de pé antes e depois do comando e a tomada diz "on".
+  # tomada responde na rede local e, lida de novo 10 s depois do comando (passado o estado
+  # "pedido" que a Tuya Local mostra por 5 s), diz "on".
   boiler_devolver_energia:
     alias: "Boiler · devolver a energia ao controlador"
     icon: mdi:power-plug
@@ -228,24 +221,18 @@ script:
       - action: homeassistant.update_entity
         continue_on_error: true
         data:
-          entity_id: [binary_sensor.internet_para_a_tomada_boiler]
-      - if: "{{ is_state('binary_sensor.internet_para_a_tomada_boiler', 'on') }}"
+          entity_id: [binary_sensor.tomada_boiler_na_rede]
+      - if: "{{ is_state('binary_sensor.tomada_boiler_na_rede', 'on') }}"
         then:
           - action: switch.turn_on
             continue_on_error: true
             target:
               entity_id: switch.tomada_boiler
-          - delay: "00:00:05"
+          - delay: "00:00:10"
           - wait_template: "{{ is_state('switch.tomada_boiler', 'on') }}"
             timeout: "00:00:20"
             continue_on_timeout: true
-          - action: homeassistant.update_entity
-            continue_on_error: true
-            data:
-              entity_id: [binary_sensor.internet_para_a_tomada_boiler]
-          - if: >
-              {{ is_state('switch.tomada_boiler', 'on')
-                 and is_state('binary_sensor.internet_para_a_tomada_boiler', 'on') }}
+          - if: "{{ is_state('switch.tomada_boiler', 'on') }}"
             then:
               - action: input_boolean.turn_off
                 target:
@@ -297,8 +284,10 @@ script:
         continue_on_error: true
         target:
           entity_id: switch.tomada_boiler
+      # Lê de novo depois de 10 s: nos primeiros 5 s a Tuya Local mostra o estado pedido.
+      - delay: "00:00:10"
       - wait_template: "{{ is_state('switch.tomada_boiler', 'off') }}"
-        timeout: "00:00:30"
+        timeout: "00:00:20"
         continue_on_timeout: true
       - variables:
           cortou: "{{ wait.completed }}"
@@ -373,7 +362,7 @@ automation:
     action:
       - action: script.boiler_religar
 
-  # Ciclo interrompido (HA reiniciou, internet caiu): a tomada nunca pode ficar desligada.
+  # Ciclo interrompido (HA reiniciou, tomada sumiu da rede): a tomada nunca pode ficar desligada.
   - id: boiler_religamento_garantir_tomada
     alias: "Boiler: garantir tomada ligada depois de ciclo interrompido"
     mode: single
