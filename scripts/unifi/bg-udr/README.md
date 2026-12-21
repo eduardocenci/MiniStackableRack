@@ -250,14 +250,17 @@ because turning it off first would cut the Wi-Fi you are using.
 
 Only cutting power fixes a hung modem.
 
-**About bnu's "Tomada Boiler"** (checked 21/12/2026): the plug itself *can* be
-controlled on the LAN. It answers on TCP **6668**, Tuya's local protocol.
-But bnu's HA uses the **official `tuya` integration, which sends every command
-through the Tuya cloud**, so with the internet down HA can neither switch it nor
-read its real state. On 16/12 HA showed "on" while it was off
-(`bnu-homeassistant/packages/boiler_religamento.yaml`). To make it really local,
-add **Tuya Local** (`make-all/tuya-local`) in HA's Marketplace with the plug's
-`local_key` (read once from the Tuya cloud).
+**About bnu's "Tomada Boiler"**: until 21/12/2026 bnu's HA drove it through
+the **official `tuya` integration, which sends every command through the Tuya
+cloud**, so with the internet down HA could neither switch it nor read its real
+state. On 16/12 HA showed "on" while it was off. Since 21/12/2026 it is
+**local**: Tuya Local (`make-all/tuya-local`) on TCP 6668, with the `local_key`
+read once from the cloud. The off → on test passed with the cloud entry
+disabled. The method, if bg ever uses a Tuya plug, is in
+`scripts/proxmox/homeassistant/TUYA_LOCAL.md`. Caveat for a **modem** plug: the
+Tuya Local README warns that many Tuya devices stop answering locally after a
+long time without reaching the Tuya servers, which is exactly the state a hung
+modem causes. This was not tested at bnu.
 
 **For bg, recommended: a Zigbee plug on bg's ZHA (SLZB-06), driven by HA.**
 - It needs no cloud and no `local_key`, and no Wi-Fi.

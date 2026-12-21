@@ -1,7 +1,8 @@
 # Seção "Boiler · religamento automático" do painel "Painel" (dashboard-gwm, view Blumenau) de
 # bnu-homeassistant. O painel é do tipo storage: esta é a cópia da seção, que foi inserida pela
 # API (websocket lovelace/config/save). Editou na UI? Copie de volta para cá.
-# Lógica: packages/boiler_religamento.yaml
+# Lógica: packages/boiler_religamento.yaml. A tomada é comandada pela rede local (Tuya Local, desde
+# 21/12/2026, ver ../../TUYA_LOCAL.md): "Tomada na rede" é o que libera o religamento, não a internet.
 type: grid
 cards:
   - type: heading
