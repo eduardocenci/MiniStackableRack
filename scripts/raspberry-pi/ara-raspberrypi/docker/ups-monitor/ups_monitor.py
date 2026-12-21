@@ -18,6 +18,13 @@ THE RULE (pedido Eduardo 24/11/2026: "integrar de maneira similar ao UPS de Blum
   🟠 < 20 %  once per episode, when battery < LOW_BATTERY_PCT or the station raises
              its low-battery flag. The queda goes out first if it has not yet.
   ✅ volta   when an episode whose queda was sent closes.
+  ⚫ dark    the host booted while an episode was open = the nobreak's output went
+             off (battery exhausted) and everything on it went dark. The episode keeps
+             dark_from (last sample before the gap) and dark_to (host boot); the volta
+             then says the battery ran out, for how long the site was off and what
+             that took down (DARK_OFF, DARK_IMPACT), and the power is back at the
+             boot time. Decisão Eduardo 05/12/2026, after the bnu queda: the volta only
+             said "horário aproximado" and nobody learned the rack had been off 12 min.
 
 The station reports battery %, its own runtime estimate and the pack voltage. It
 does NOT report input voltage, load or temperature: those reading fields are None.
@@ -75,6 +82,8 @@ class Config:
         self.site = env.get("SITE_LABEL", "ARA")
         self.dashboard_url = env.get("DASHBOARD_URL", "").strip()
         self.tz = _tz(env.get("TZ", "America/Sao_Paulo"))
+        self.dark_off = env.get("DARK_OFF", "o rack ficou desligado").strip()   # pt-BR, subject + verb
+        self.dark_impact = env.get("DARK_IMPACT", "").strip()
 
 
 def _tz(name):
@@ -99,6 +108,15 @@ def dur(s):
         return f"{s} s"
     m = s // 60
     return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
+def host_boot_ts():
+    """Epoch of the host's last boot (/proc/uptime is the host's, even in a container)."""
+    try:
+        with open("/proc/uptime") as f:
+            return time.time() - float(f.read().split()[0])
+    except Exception:
+        return None
 
 
 def log(msg):
@@ -126,7 +144,7 @@ CREATE TABLE IF NOT EXISTS samples(
 """
 EP_FIELDS = ("start_ts", "end_ts", "clear_since", "start_batt", "min_batt", "end_batt",
              "max_load", "min_input_v", "fall_alert_ts", "low_alert_ts", "restore_alert_ts",
-             "end_note")
+             "end_note", "dark_from", "dark_to")
 
 
 class Store:
@@ -137,6 +155,11 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        for col in ("dark_from", "dark_to"):   # added 2026-12-05
+            try:
+                self.db.execute(f"ALTER TABLE episodes ADD COLUMN {col} REAL")
+            except sqlite3.OperationalError:
+                pass
 
     def q(self, sql, args=()):
         with self.lock:
@@ -198,6 +221,10 @@ class Store:
         self.x("INSERT OR REPLACE INTO samples VALUES (?, ?, ?, ?, ?, ?)",
                (ts, r["battery_pct"], r["runtime_s"], r["battery_v"], r["status_byte"], int(on_batt)))
 
+    def last_sample(self):
+        rows = self.q("SELECT ts, battery_pct FROM samples ORDER BY ts DESC LIMIT 1")
+        return rows[0] if rows else None
+
     def prune_samples(self, before):
         self.x("DELETE FROM samples WHERE ts < ?", (before,))
 
@@ -212,13 +239,15 @@ def episode_view(ep, now):
         "max_load": ep["max_load"], "min_input_v": ep["min_input_v"],
         "alerted": ep["fall_alert_ts"] is not None, "low_battery": ep["low_alert_ts"] is not None,
         "end_note": ep["end_note"],
+        "dark_from": ep.get("dark_from"), "dark_to": ep.get("dark_to"),
+        "dark_s": round(ep["dark_to"] - ep["dark_from"], 1) if ep.get("dark_from") and ep.get("dark_to") else None,
     }
 
 
 # ── the rule ───────────────────────────────────────────────────────────────────
 
 class Engine:
-    def __init__(self, cfg, store):
+    def __init__(self, cfg, store, boot_ts=None):
         self.cfg, self.store = cfg, store
         self.lock = threading.RLock()
         self.ep = store.open_episode()          # an outage survives a container restart
@@ -234,6 +263,13 @@ class Engine:
             store.set_meta("monitoring_since", time.time())
         if self.resumed:
             log(f"resumed open episode #{self.ep['id']} (started {clock(self.ep['start_ts'], time.time(), cfg.tz)})")
+            last = store.last_sample()
+            if boot_ts and last and boot_ts > last["ts"] + 5:
+                # The host booted after our last sample: the nobreak's output went off.
+                dark_from = max(last["ts"], self.ep["start_ts"])
+                store.update_episode(self.ep, dark_from=dark_from, dark_to=boot_ts)
+                log(f"episode #{self.ep['id']}: host was off from {clock(dark_from, boot_ts, cfg.tz)} "
+                    f"to {clock(boot_ts, boot_ts, cfg.tz)} ({dur(boot_ts - dark_from)}) — dark")
 
     def is_outage(self, r):
         return not r["flags"]["ac_present"]
@@ -273,8 +309,12 @@ class Engine:
                     self._alert("low", ep, r, now)
             elif ep is not None:
                 if ep["clear_since"] is None:
-                    note = "fim aproximado: o monitor reiniciou durante a falta" if self.resumed else None
-                    self.store.update_episode(ep, clear_since=now, end_batt=batt, end_note=note)
+                    clear, note = now, None
+                    if self.resumed and ep.get("dark_to"):
+                        clear = ep["dark_to"]       # the host came up on grid power
+                    elif self.resumed:
+                        note = "fim aproximado: o monitor reiniciou durante a falta"
+                    self.store.update_episode(ep, clear_since=clear, end_batt=batt, end_note=note)
                     log(f"episode #{ep['id']}: grid back (battery {batt:.0f} %) — confirming")
                 elif now - ep["clear_since"] >= self.cfg.restore_confirm_s:
                     self.store.update_episode(ep, end_ts=ep["clear_since"])
@@ -310,6 +350,19 @@ class Engine:
             return (f"🟠 *{S} — Bateria do nobreak abaixo de {c.low_pct:.0f} %* — {batt:.0f} % após "
                     f"{dur(elapsed)} sem energia (desde {since}){left}. "
                     f"Se a energia não voltar, o nobreak desliga quando a bateria acabar.")
+        if kind == "restore" and ep.get("dark_from") and ep.get("dark_to"):
+            df, dt = ep["dark_from"], ep["dark_to"]
+            when = (f"por volta de {clock(dt, now, c.tz)}" if abs(ep["end_ts"] - dt) < 1
+                    else f"às {clock(ep['end_ts'], now, c.tz)}")
+            impact = f" ({c.dark_impact})" if c.dark_impact else ""
+            if ep["min_batt"] is not None and ep["min_batt"] < c.low_pct:
+                off = (f"A bateria do nobreak acabou às {clock(df, now, c.tz)} e {c.dark_off} "
+                       f"por ~{dur(dt - df)}{impact}.")
+            else:
+                off = (f"{c.dark_off[:1].upper()}{c.dark_off[1:]} das "
+                       f"{clock(df, now, c.tz)} às {clock(dt, now, c.tz)} (~{dur(dt - df)}){impact}.")
+            return (f"✅ *{S} — Energia voltou* {when}. {off} Antes disso o nobreak segurou "
+                    f"{dur(df - ep['start_ts'])} na bateria (desde {since}). Recarregando.")
         if kind == "restore":
             back = clock(ep["end_ts"], now, c.tz)
             note = " (horário aproximado: o monitor reiniciou durante a falta)" if ep.get("end_note") else ""
@@ -532,7 +585,7 @@ def main():
     cfg = Config()
     os.makedirs(cfg.state_dir, exist_ok=True)
     store = Store(os.path.join(cfg.state_dir, "ups.db"))
-    engine = Engine(cfg, store)
+    engine = Engine(cfg, store, boot_ts=host_boot_ts())
     outbox = Outbox(cfg, store)
     port = ecoflow_hid.EcoflowPort()
     stop = threading.Event()

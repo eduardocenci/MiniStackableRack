@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """canteiro-diario — Diário de Obra ARA: evidence pack, publish (WhatsApp + print), print-only.
 
-Three sub-commands, one script (decisão Eduardo 09/09/2026, "execute, deploy"):
+Sub-commands of one script (decisão Eduardo 09/09/2026, "execute, deploy"):
 
   collect [--date D] [--force]   Stage 1 (bnu-raspberrypi, Mon–Fri 20:15 BRT). Builds the
                                  evidence pack of day D and uploads it to Drive
@@ -14,6 +14,12 @@ Three sub-commands, one script (decisão Eduardo 09/09/2026, "execute, deploy"):
                                  (`mensagem_texto`, decisão Eduardo 30/11/2026 — the resumo JPG
                                  when the JSON has none) to the WhatsApp group and prints the
                                  PDF. Idempotent via sent.json.
+  veiculos [--date D] [--force]  Every day 00:40 BRT, weekends too: full-resolution photos of every
+                                 vehicle of yesterday, the four lenses of the site, to the PRIVATE
+                                 Drive folder CeuAzulInterno/Veiculos/<YYYY-MM>/<D>/ (outside CeuAzul/,
+                                 which is shared) + a copy of the vehicle register's photos in
+                                 cadastro/ (one tar a month). Without --date it makes up for the last ARQ_DIAS days
+                                 (a day is done when its indice.json is there).
   print [--date D]               Print-only role (mia-raspberrypi): prints Diario/<D>/resumo.pdf
                                  once (marker printed-<host>.json; per-day flock like publish).
 
@@ -28,18 +34,25 @@ Pack layout (Drive CeuAzul/Diario/<D>/pack/, all files public "anyone with the l
   sheets/hour_HH.jpg contact sheets (6 cols) of every Frigate snapshot, per hour
   snaps.zip          every event snapshot (snaps/<id>.jpg, 640×480) in one object — Drive
                      creates files one API call at a time, ~500 loose files took 20 min
-  vehicles_sheet.jpg / people_sheet.jpg   quick-scan sheets (car events ≥20 s / person close-ups)
+  vehicles_sheet.jpg (+ _p2, _p3… when long) / vehicles.json   EVERY car/truck the lens identified,
+                     one row per vehicle: a frame at the first identification, +5 s, then every 20 s
+                     while it moves; while Frigate has it stationary, one frame when it stops and one
+                     every 15 min; a ring on the tracked vehicle (pedido Eduardo 04/12/2026; until
+                     then: car events ≥ 20 s, one snapshot each)
+  people_sheet.jpg   person close-ups
   frames/<D>_HHMM.jpg (1152×648) + frames_sheet.jpg   timelapse frames of the day (PT lens)
   frames_fixa/<D>_HHMM.jpg + frames_fixa_sheet.jpg    same instants, fixed lens (street/entrance)
   frames_fixa2/<D>_HHMM.jpg + frames_fixa2_sheet.jpg  same instants, fixed lens of the 2nd iM9 (looks at
                      the building — the best view of progress; Timelapse/trabalho-fixa2/ since 28/11/2026)
   montage.jpg        Timelapse/DiaDeTrabalho/<D>.jpg (ontem × hoje; 2×3 [fixa | PT | fixa 2] since 28/11/2026) when present
   sunset_fixa.jpg / sunset_pt.jpg / sunset_fixa2.jpg  the sunset frames of the three lenses
-  events_pt2.json, hist15_pt2.json, sheets_pt2/hour_HH.jpg, vehicles_sheet_pt2.jpg, people_sheet_pt2.jpg
+  events_pt2.json, hist15_pt2.json, sheets_pt2/hour_HH.jpg, vehicles_sheet_pt2.jpg, vehicles_pt2.json,
+  people_sheet_pt2.jpg (and the same with _fixa)
                      the same Frigate evidence for each FRIGATE_EXTRA lens — by default the PT lens of the
                      2nd iM9 (`canteiro2_pt`, parked on the gravel access behind the shed; pedido Eduardo
-                     30/11/2026). Its snapshots go into the same snaps.zip (event ids are unique).
-                     vehicles_sheet_pt2.jpg keeps EVERY car event (the access sees few, often short).
+                     30/11/2026) and the fixed lens of the 1st iM9 (`canteiro_fixa`, the entrance — the
+                     only lens of the vehicle alerts since 04/12/2026). Their snapshots go into the same
+                     snaps.zip (event ids are unique).
 
 Env (env/canteiro-diario.env — see canteiro-diario.env.example). Failures (rc≠0) are
 posted to ALERT_JID (Casa SmokeTests) — regra Eduardo 04/09/2026.
@@ -59,6 +72,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import traceback
 import urllib.error
@@ -81,8 +95,9 @@ ALERT_JID = E("ALERT_JID", TEST_JID)
 FRIGATE_URL = E("FRIGATE_URL", "http://bnu-frigate:5000")
 FRIGATE_CAMERA = E("FRIGATE_CAMERA", "canteiro")
 # extra lenses in the pack, "camera:suffix,…" — files get the suffix (events_pt2.json, sheets_pt2/…);
-# empty = only FRIGATE_CAMERA (pedido Eduardo 30/11/2026: detections of the 2nd iM9's PT lens)
-FRIGATE_EXTRA = [tuple(x.split(":", 1)) for x in E("FRIGATE_EXTRA", "canteiro2_pt:pt2").replace(" ", "").split(",")
+# empty = only FRIGATE_CAMERA (pedido Eduardo 30/11/2026: detections of the 2nd iM9's PT lens;
+# 04/12/2026: + the fixed lens of the 1st iM9, the one the vehicle alerts use)
+FRIGATE_EXTRA = [tuple(x.split(":", 1)) for x in E("FRIGATE_EXTRA", "canteiro2_pt:pt2,canteiro_fixa:fixa").replace(" ", "").split(",")
                  if ":" in x]
 ARA_NTO_URL = E("ARA_NTO_URL", "http://ara-raspberrypi2:5000")
 LISTENER_URL = E("LISTENER_URL", "")
@@ -205,6 +220,197 @@ def contact_sheet(items: list[tuple[str, Path | bytes, bool]], out: Path, cols: 
     sheet.save(out, quality=quality)
 
 
+# ---------------------------------------------------------------- vehicle tracks (04/12/2026)
+# Every car/truck the lens identifies, followed for as long as Frigate keeps tracking it (one Frigate
+# event = one tracked vehicle): a frame at the first identification, one 5 s later, then one every
+# 20 s until the track ends (pedido Eduardo 04/12/2026 — the sheet used to keep only events ≥ 20 s,
+# with one snapshot each). Frames come from the recording at that instant: the lens's own recording
+# (main stream), else its continuous sub-stream twin `<lens>_reserva` (640×480, 1 day); the first
+# frame falls back to the event snapshot. A ring marks the tracked vehicle (Frigate path_data).
+VEH_LABELS = {x for x in E("VEH_LABELS", "car,bus,truck").replace(" ", "").split(",") if x}
+VEH_PRIMEIRO_S = float(E("VEH_PRIMEIRO_S", "5"))
+VEH_CICLO_S = float(E("VEH_CICLO_S", "20"))
+VEH_MAX_FRAMES = int(E("VEH_MAX_FRAMES", "400"))      # safety cap per vehicle (≈ 2 h 13 min)
+# a vehicle Frigate marks STATIONARY (its own lifecycle: `stationary` / `active` in /api/timeline) gets
+# one frame when it stops and then one every 15 min until it moves again (pedido Eduardo 04/12/2026);
+# a stop shorter than VEH_PARADO_MIN_S counts as moving (Frigate flaps on a truck manoeuvring)
+VEH_PARADO_S = float(E("VEH_PARADO_S", "900"))
+VEH_PARADO_MIN_S = float(E("VEH_PARADO_MIN_S", "60"))
+VEH_COLS, VEH_TW, VEH_TH, VEH_ROWS_PAGE = 6, 320, 180, 10
+RESERVA_SFX = E("FRIGATE_RESERVA_SFX", "_reserva")
+
+
+def stationary_spans(event_id: str, st: float, en: float) -> list[tuple[float, float]]:
+    """[(from, to)] the vehicle stood still, from Frigate's lifecycle of the event (`stationary` →
+    `active`/`gone`); stops shorter than VEH_PARADO_MIN_S are dropped. [] when the timeline is missing."""
+    try:
+        tl = http_json(f"{FRIGATE_URL}/api/timeline?source_id={urllib.parse.quote(event_id)}&limit=1000", 30)
+    except Exception:  # noqa: BLE001
+        return []
+    spans, since = [], None
+    for x in sorted(tl, key=lambda x: x.get("timestamp") or 0):
+        ct, ts = x.get("class_type"), x.get("timestamp") or 0
+        if ct == "stationary" and since is None:
+            since = ts
+        elif ct in ("active", "gone") and since is not None:
+            spans.append((since, ts)); since = None
+    if since is not None:
+        spans.append((since, en))
+    return [(a, min(b, en)) for a, b in spans if min(b, en) - a >= VEH_PARADO_MIN_S]
+
+
+def track_times(st: float, en: float, parado: list[tuple[float, float]] | None = None) -> list[tuple[float, bool]]:
+    """(t, stationary): first identification, +5 s, then every 20 s while the vehicle moves; while
+    Frigate has it stationary, one frame when it stops and one every 15 min; when it moves again, a
+    frame at that instant and the 20 s cycle restarts from there."""
+    out: list[tuple[float, bool]] = []
+    segs, t = [], st                      # (from, to, stationary)
+    for a, b in sorted(parado or []):
+        if a > t:
+            segs.append((t, a, False))
+        segs.append((max(a, t), b, True)); t = b
+    if t < en or not segs:
+        segs.append((t, en, False))
+    for i, (a, b, still) in enumerate(segs):
+        if still:
+            k = a
+            while k < b:
+                out.append((k, True)); k += VEH_PARADO_S
+            continue
+        cand = [a, a + VEH_PRIMEIRO_S] if i == 0 else [a]
+        k = cand[-1] + VEH_CICLO_S
+        while k <= b:
+            cand.append(k); k += VEH_CICLO_S
+        out += [(c, False) for c in cand if c <= b or c == a]
+    ded: list[tuple[float, bool]] = []
+    for t, still in sorted(out):
+        if ded and t - ded[-1][0] < 3:      # a stop/move right on a cycle frame: keep one
+            continue
+        ded.append((t, still))
+    return ded[:VEH_MAX_FRAMES]
+
+
+def rec_frame(camera: str, t: float) -> tuple[bytes | None, str]:
+    for cam, src in ((camera, "rec"), (camera + RESERVA_SFX, "sub")):
+        try:
+            return http_bytes(f"{FRIGATE_URL}/api/{cam}/recordings/{t:.3f}/snapshot.jpg?height={VEH_TH * 2}", 30), src
+        except Exception:  # noqa: BLE001
+            continue
+    return None, ""
+
+
+def path_point(e: dict, t: float) -> tuple[float, float] | None:
+    """Last centroid Frigate recorded for the vehicle up to t (path_data: [[x, y], ts], normalized)."""
+    pts = [p for p in (e.get("data", {}).get("path_data") or []) if isinstance(p, list) and len(p) == 2]
+    best = None
+    for (xy, ts) in pts:
+        if ts <= t + 0.5:
+            best = xy
+    if best is None and pts:
+        best = pts[0][0]
+    return tuple(best) if best else None
+
+
+def vehicle_tracks(ev: list[dict], camera: str, tag: str, pack: Path, snaps: Path) -> dict:
+    Image, ImageDraw, font = pil()
+    try:                                   # smaller than the hour sheets: "V12 08:47:32 parado ·sub" fits a tile
+        from PIL import ImageFont  # noqa: WPS433
+        font = ImageFont.truetype(FONT, 17)
+    except Exception:  # noqa: BLE001
+        pass
+    veh = [e for e in ev if e["label"] in VEH_LABELS]
+    if not veh:
+        return {"vehicles": 0, "frames": 0, "pages": 0}
+    jobs = []
+    for n, e in enumerate(veh, 1):
+        en = e["end_time"] or dt.datetime.now(TZ).timestamp()
+        parado = stationary_spans(e["id"], e["start_time"], en)
+        for t, still in track_times(e["start_time"], en, parado):
+            jobs.append((n, e, t, still))
+    with cf.ThreadPoolExecutor(4) as ex:
+        got = list(ex.map(lambda j: rec_frame(camera, j[2]), jobs))
+    tiles, index = [], []      # tiles: (vehicle n, PIL image, label, highlight)
+    cur = None
+    for (n, e, t, still), (raw, src) in zip(jobs, got):
+        off = t - e["start_time"]
+        im = None
+        if raw:
+            try:
+                im = Image.open(io.BytesIO(raw)).convert("RGB")
+            except Exception:  # noqa: BLE001
+                im = None
+        if im is None and off == 0 and (snaps / f"{e['id']}.jpg").exists():
+            im, src = Image.open(snaps / f"{e['id']}.jpg").convert("RGB"), "snap"
+        if im is None:
+            im, src = Image.new("RGB", (VEH_TW, VEH_TH), (70, 70, 70)), ""
+        im = im.resize((VEH_TW, VEH_TH))       # the 640×480 sub-stream is the same 16:9 view, squeezed
+        p = path_point(e, t) if src in ("rec", "sub") else None
+        if p:
+            dr = ImageDraw.Draw(im)
+            cx, cy = p[0] * VEH_TW, p[1] * VEH_TH
+            for r_, w_, c_ in ((15, 5, (0, 0, 0)), (14, 3, (255, 220, 0))):
+                dr.ellipse([cx - r_, cy - r_, cx + r_, cy + r_], outline=c_, width=w_)
+        hhmmss = dt.datetime.fromtimestamp(t, TZ).strftime("%H:%M:%S")
+        if off == 0:
+            label = f"V{n} {hhmmss} {e['label']}"
+        elif still:
+            label = f"V{n} {hhmmss} parado"
+        else:
+            label = f"V{n} +{off:.0f}s {hhmmss[:8]}"
+        if src == "sub":
+            label += " ·sub"
+        elif not src:
+            label += " ·sem gravação"
+        tiles.append((n, im, label, off == 0))
+        if cur is None or cur["v"] != n:
+            en = e["end_time"]
+            cur = {"v": n, "event_id": e["id"], "label": e["label"],
+                   "start": dt.datetime.fromtimestamp(e["start_time"], TZ).strftime("%H:%M:%S"),
+                   "end": dt.datetime.fromtimestamp(en, TZ).strftime("%H:%M:%S") if en else None,
+                   "dur_s": round((en or e["start_time"]) - e["start_time"]), "frames": []}
+            index.append(cur)
+        cur["frames"].append({"t": hhmmss, "off_s": round(off), "src": src or None, "parado": still})
+    # lay out: each vehicle starts on a new row; pages of VEH_ROWS_PAGE rows
+    rows, row, last = [], [], None
+    for n, im, label, hl in tiles:
+        if row and (n != last or len(row) == VEH_COLS):
+            rows.append(row); row = []
+        row.append((n, im, label, hl)); last = n
+    if row:
+        rows.append(row)
+    names = []
+    for pg in range(0, len(rows), VEH_ROWS_PAGE):
+        chunk = rows[pg:pg + VEH_ROWS_PAGE]
+        sheet = Image.new("RGB", (VEH_COLS * VEH_TW, len(chunk) * VEH_TH), "black")
+        dr = ImageDraw.Draw(sheet)
+        for ri, r in enumerate(chunk):
+            for ci, (n, im, label, hl) in enumerate(r):
+                x, y = ci * VEH_TW, ri * VEH_TH
+                sheet.paste(im, (x, y))
+                dr.rectangle([x, y, x + min(VEH_TW, int(dr.textlength(label, font=font)) + 6), y + 22], fill=(0, 0, 0))
+                dr.text((x + 3, y + 1), label, fill=(255, 255, 0) if hl else (255, 255, 255), font=font)
+                if ci == 0 and not hl:      # continuation row of a long track
+                    dr.line([x + 1, y, x + 1, y + VEH_TH], fill=(255, 220, 0), width=3)
+        name = f"vehicles_sheet{tag}.jpg" if pg == 0 else f"vehicles_sheet{tag}_p{pg // VEH_ROWS_PAGE + 1}.jpg"
+        sheet.save(pack / name, quality=80)
+        names.append(name)
+        page_no = len(names)
+        for r in chunk:
+            for n, *_ in r:
+                index[n - 1].setdefault("pages", [])
+                if page_no not in index[n - 1]["pages"]:
+                    index[n - 1]["pages"].append(page_no)
+    (pack / f"vehicles{tag}.json").write_text(json.dumps(
+        {"camera": camera, "rule": f"first identification, +{VEH_PRIMEIRO_S:.0f} s, then every {VEH_CICLO_S:.0f} s while it moves; "
+                                   f"stationary (Frigate) ≥ {VEH_PARADO_MIN_S:.0f} s: one frame when it stops, then every {VEH_PARADO_S / 60:.0f} min",
+         "sheets": names, "vehicles": index}, ensure_ascii=False, indent=0), encoding="utf-8")
+    nframes = len(tiles)
+    log(f"vehicles {camera}: {len(veh)} vehicles, {nframes} frames, {len(names)} pages, "
+        f"{sum(1 for _, s in got if s == 'sub')} from the sub-stream, {sum(1 for _, s in got if not s)} missing")
+    return {"vehicles": len(veh), "frames": nframes, "pages": len(names),
+            "frames_sub": sum(1 for _, s in got if s == "sub"), "frames_missing": sum(1 for _, s in got if not s)}
+
+
 # ---------------------------------------------------------------- stage 1: collect
 def collect_frigate(d: dt.date, pack: Path, camera: str = "", sfx: str = "") -> dict:
     """Frigate evidence of one lens. The main lens (FRIGATE_CAMERA) writes events.json, hist15.json,
@@ -259,13 +465,8 @@ def collect_frigate(d: dt.date, pack: Path, camera: str = "", sfx: str = "") -> 
             dur = (e["end_time"] or e["start_time"]) - e["start_time"]
             items.append((f"{st:%H:%M:%S} {e['label'][:3]} {dur:.0f}s", snaps / f"{e['id']}.jpg", e["label"] == "car"))
         contact_sheet(items, pack / f"sheets{tag}" / f"hour_{hr:02d}.jpg")
-    # vehicles (car events >= 20 s on the main lens; every car event on an extra lens — the access
-    # behind the shed sees few vehicles, often passing in less than 20 s) and people close-ups (tall boxes)
-    veh_min = 0 if sfx else 20
-    veh = [e for e in ev if e["label"] == "car" and ((e["end_time"] or e["start_time"]) - e["start_time"]) >= veh_min]
-    if veh:
-        contact_sheet([(f"{dt.datetime.fromtimestamp(e['start_time'], TZ):%H:%M:%S} car {(e['end_time'] or e['start_time']) - e['start_time']:.0f}s",
-                        snaps / f"{e['id']}.jpg", True) for e in veh], pack / f"vehicles_sheet{tag}.jpg", cols=4, tw=400, th=300)
+    # vehicles: every car/truck, followed while tracked (vehicle_tracks) — and people close-ups (tall boxes)
+    vt = vehicle_tracks(ev, camera, tag, pack, snaps)
     ppl = [e for e in ev if e["label"] == "person" and (e.get("data", {}).get("box") or [0, 0, 0, 0])[3] >= 0.45]
     if ppl:
         contact_sheet([(f"{dt.datetime.fromtimestamp(e['start_time'], TZ):%H:%M:%S} per", snaps / f"{e['id']}.jpg", False)
@@ -274,7 +475,9 @@ def collect_frigate(d: dt.date, pack: Path, camera: str = "", sfx: str = "") -> 
     return {"events": len(ev), "person_events": len(persons), "car_events": sum(e["label"] == "car" for e in ev),
             "first_person": dt.datetime.fromtimestamp(persons[0]["start_time"], TZ).strftime("%H:%M") if persons else None,
             "last_person": dt.datetime.fromtimestamp(persons[-1]["start_time"], TZ).strftime("%H:%M") if persons else None,
-            "snapshots": ok, ("vehicle_events" if sfx else "vehicle_events_20s"): len(veh)}
+            "snapshots": ok, "vehicle_events": vt["vehicles"], "vehicle_frames": vt["frames"],
+            "vehicle_sheets": vt["pages"], "vehicle_frames_sub": vt.get("frames_sub", 0),
+            "vehicle_frames_missing": vt.get("frames_missing", 0)}
 
 
 def zip_snaps(pack: Path) -> dict:
@@ -756,10 +959,169 @@ def cmd_print(d: dt.date, force: bool) -> int:
     return 1 if FAILURES else 0
 
 
+# ---------------------------------------------------------------- vehicle photo archive (10/12/2026)
+# Full-resolution photos of every vehicle of the day, all four lenses, every day of the week — Frigate
+# forgets them after ~10 days and the pack only keeps thumbnails (pedido Eduardo 10/12/2026). They go to a
+# PRIVATE Drive folder: CeuAzul/ is shared with the family and the architect's office, and these frames
+# show plates and faces. Nothing here is ever linked, sent or posted.
+ARQ_REMOTE = E("ARQ_REMOTE", "ceuazul,root_folder_id=root:CeuAzulInterno/Veiculos").rstrip("/")
+ARQ_CAMERAS = [tuple(x.split(":", 1)) for x in
+               E("ARQ_CAMERAS", "canteiro_fixa:fixa1,canteiro:pt1,canteiro2_pt:pt2,canteiro2_fixa:fixa2").split(",") if ":" in x]
+ARQ_DIAS = int(E("ARQ_DIAS", "8"))              # a missed night is made up for while Frigate still has the video
+ARQ_MAX = int(E("ARQ_MAX", "12"))               # photos per vehicle, at most
+ARQ_CADASTRO = Path(E("ARQ_CADASTRO", "/alertas/veiculos"))
+
+
+def espalhar(ts: list[float], n: int) -> list[float]:
+    """At most n of the instants, the first and the last included, evenly spread."""
+    if len(ts) <= n:
+        return ts
+    if n <= 1:
+        return ts[:n]
+    return [ts[round(i * (len(ts) - 1) / (n - 1))] for i in range(n)]
+
+
+def instantes_foto(melhores: list[float], trilha: list[float], n: int = ARQ_MAX) -> list[float]:
+    """The instants to keep of one vehicle: where it is whole in the frame first, then the instants of
+    the vehicles sheet, ≥ 1.5 s apart, n at most — in time order."""
+    out = sorted(melhores)[:n]
+    resto = [t for t in trilha if all(abs(t - m) >= 1.5 for m in out)]
+    return sorted(out + espalhar(resto, n - len(out)))
+
+
+def melhores_instantes(e: dict, camera: str, en: float) -> list[float]:
+    """Up to 2 instants in which the vehicle shows whole, from home-ara's canteiro.quadros (the recording
+    runs up to ~2 s off the track: the offset is measured). [] when the package or the track is missing."""
+    data = e.get("data") or {}
+    path, box = data.get("path_data"), data.get("box")
+    if not path or not box:
+        return []
+    try:
+        from canteiro import quadros as Q  # noqa: WPS433
+        from canteiro.veiculos import atraso_gravacao  # noqa: WPS433
+        c = [t for _, t in Q.candidatos_livres(path, box, e["start_time"], en, Q.ZONAS_OCLUSAO.get(camera), n=2)]
+        if not c:
+            return []
+        dl = atraso_gravacao(FRIGATE_URL, camera, path, box, c[0], [e["start_time"] - 6, en + 6])
+        return [t - dl for t in c]
+    except Exception as ex:  # noqa: BLE001
+        log(f"{e['id']}: best instants unavailable — {ex.__class__.__name__}: {ex}")
+        return []
+
+
+def quadro_cheio(camera: str, t: float) -> tuple[bytes | None, str]:
+    for cam, src in ((camera, "rec"), (camera + RESERVA_SFX, "sub")):
+        try:
+            return http_bytes(f"{FRIGATE_URL}/api/{cam}/recordings/{t:.3f}/snapshot.jpg", 60), src
+        except Exception:  # noqa: BLE001
+            continue
+    return None, ""
+
+
+def ids_cadastro(arq: Path) -> dict[str, str]:
+    """Frigate event id → V-NNN, from the vehicle register's log (the last line of each visit wins)."""
+    ids: dict[str, str] = {}
+    if arq.exists():
+        for ln in arq.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            for k in (r.get("visita"), r.get("saida")):
+                if k and r.get("veiculo"):
+                    ids[k] = r["veiculo"]
+    return ids
+
+
+def nome_foto(t: float, lente: str, evento: str, vid: str | None) -> str:
+    h = dt.datetime.fromtimestamp(t, TZ).strftime("%H%M%S")
+    return "_".join(x for x in (h, lente, vid, evento.rsplit("-", 1)[-1]) if x) + ".jpg"
+
+
+def arquivar_dia(d: dt.date, dest: Path, ids: dict[str, str]) -> dict:
+    """Every vehicle of the day into dest/*.jpg. Returns the index."""
+    a, b = day_bounds(d)
+    vistos = []
+    for camera, lente in ARQ_CAMERAS:
+        ev = http_json(f"{FRIGATE_URL}/api/events?camera={camera}&after={a}&before={b}&limit=5000", 120)
+        for e in sorted((e for e in ev if e["label"] in VEH_LABELS), key=lambda e: e["start_time"]):
+            st = e["start_time"]
+            en = e.get("end_time") or st
+            vid, fotos = ids.get(e["id"]), []
+            trilha = [t for t, _ in track_times(st, en, stationary_spans(e["id"], st, en))]
+            for t in instantes_foto(melhores_instantes(e, camera, en), trilha):
+                raw, src = quadro_cheio(camera, t)
+                if raw:
+                    nome = nome_foto(t, lente, e["id"], vid)
+                    (dest / nome).write_bytes(raw)
+                    fotos.append({"arquivo": nome, "fonte": src})
+            if not fotos:                        # no recording left: the event's own picture (640×480)
+                try:
+                    raw = http_bytes(f"{FRIGATE_URL}/api/events/{e['id']}/snapshot.jpg?quality=95", 60)
+                    nome = nome_foto(st, lente, e["id"], vid)
+                    (dest / nome).write_bytes(raw)
+                    fotos.append({"arquivo": nome, "fonte": "snap"})
+                except Exception:  # noqa: BLE001
+                    pass
+            vistos.append({"evento": e["id"], "lente": lente, "camera": camera, "label": e["label"], "veiculo": vid,
+                           "inicio": dt.datetime.fromtimestamp(st, TZ).strftime("%H:%M:%S"),
+                           "dur_s": round(en - st), "fotos": fotos})
+    vistos.sort(key=lambda v: v["inicio"])
+    fontes = collections.Counter(f["fonte"] for v in vistos for f in v["fotos"])
+    return {"dia": d.isoformat(), "gerado": dt.datetime.now(TZ).isoformat(timespec="seconds"),
+            "veiculos": len(vistos), "fotos": sum(fontes.values()), "fontes": dict(fontes),
+            "sem_foto": sum(not v["fotos"] for v in vistos), "eventos": vistos}
+
+
+def cmd_veiculos(d: dt.date | None, force: bool) -> int:
+    """Archive the vehicle photos of one day (--date), or of every complete day of the last ARQ_DIAS that
+    is not in Drive yet, plus a copy of the vehicle register's photos."""
+    hoje = dt.datetime.now(TZ).date()
+    lock = day_lock("veiculos", hoje)
+    if lock is None:
+        log("outro arquivo de veículos em andamento — nada a fazer."); return 0
+    dias = [d] if d else [hoje - dt.timedelta(days=n) for n in range(ARQ_DIAS, 0, -1)]
+    ids = ids_cadastro(ARQ_CADASTRO / "veiculos.jsonl")
+    for dia in dias:
+        remoto = f"{ARQ_REMOTE}/{dia:%Y-%m}/{dia.isoformat()}"
+        if not force and drive_exists(f"{remoto}/indice.json"):
+            continue
+        tmp = Path(tempfile.mkdtemp(prefix="veiculos-"))
+        try:
+            idx = arquivar_dia(dia, tmp, ids)
+            if idx["fotos"]:
+                run(["rclone", "copy", str(tmp), remoto, "--transfers", "8"], timeout=5400, check=True)
+            (tmp / "indice.json").write_text(json.dumps(idx, ensure_ascii=False, indent=1), encoding="utf-8")
+            run(["rclone", "copyto", str(tmp / "indice.json"), f"{remoto}/indice.json"], timeout=300, check=True)
+            log(f"veículos {dia}: {idx['veiculos']} veículo(s), {idx['fotos']} foto(s) {idx['fontes']}, "
+                f"{idx['sem_foto']} sem foto")
+        except Exception as ex:  # noqa: BLE001
+            fail(f"arquivo de veículos {dia}: {ex}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    # the register's own photos live only on the Pi's SD card (and crops/ is pruned after 60 days): one tar
+    # a month, rewritten every night — Drive takes ~0.2 file/s, the register has more than a thousand
+    if ARQ_CADASTRO.exists():
+        try:
+            tmp = Path(tempfile.mkdtemp(prefix="cadastro-"))
+            tar = tmp / f"cadastro-{hoje:%Y-%m}.tar"
+            with tarfile.open(tar, "w") as tf:
+                for nome in ("veiculos.json", "veiculos.jsonl", "refs", "crops", "painel"):
+                    if (ARQ_CADASTRO / nome).exists():
+                        tf.add(ARQ_CADASTRO / nome, arcname=nome)
+            run(["rclone", "copyto", str(tar), f"{ARQ_REMOTE}/cadastro/{tar.name}"], timeout=3600, check=True)
+            log(f"cadastro de veículos copiado para o Drive ({tar.stat().st_size / 1e6:.0f} MB)")
+        except Exception as ex:  # noqa: BLE001
+            fail(f"cópia do cadastro de veículos: {ex}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return 1 if FAILURES else 0
+
+
 # ---------------------------------------------------------------- main
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["collect", "publish", "print", "alerttest"])
+    ap.add_argument("cmd", choices=["collect", "publish", "print", "veiculos", "alerttest"])
     ap.add_argument("--date", help="YYYY-MM-DD (default: today, America/Sao_Paulo)")
     ap.add_argument("--test", action="store_true", help="publish: send the message/image to TEST_JID instead of GROUP_JID")
     ap.add_argument("--force", action="store_true", help="ignore weekday and marker checks")
@@ -767,6 +1129,8 @@ def main() -> int:
     d = dt.date.fromisoformat(a.date) if a.date else dt.datetime.now(TZ).date()
     if a.cmd == "alerttest":
         fail("teste de alerta (alerttest)"); return 1
+    if a.cmd == "veiculos":
+        return cmd_veiculos(d if a.date else None, a.force)
     if a.cmd == "collect":
         return cmd_collect(d, a.force)
     if a.cmd == "publish":

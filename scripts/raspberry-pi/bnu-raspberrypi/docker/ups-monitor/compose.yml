@@ -36,6 +36,10 @@ services:
       RESTORE_CONFIRM_S: "10"
       LOW_BATTERY_PCT: "20"
       DASHBOARD_URL: http://bnu-raspberrypi:5001
+      # When the battery runs out the volta says so (bnu-proxmox and the router are on this
+      # nobreak too: on 05/12/2026 they rebooted with the Pi at 15:20).
+      DARK_OFF: "o rack ficou desligado"
+      DARK_IMPACT: "internet, Home Assistant e câmeras fora do ar"
     volumes:
       - /var/lib/ups-monitor:/var/lib/ups-monitor          # ups.db (episodes, outbox, samples)
       - /usr/share/zoneinfo:/usr/share/zoneinfo:ro

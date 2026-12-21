@@ -91,12 +91,19 @@ Dia/Semana/Mês de Trabalho tremiam de brilho entre dias. Pedido Eduardo
 09–11/09/2026: fixar a **luz** em vez da hora.
 
 - No fim de `sunset`, `luminancia` mede a luminância média Rec.601 (quadro
-  inteiro menos 100 px de borda) da **posicao1** de cada janela do pôr do
-  sol e escolhe a de L mais perto de **125**; copia a foto dessa janela das
+  inteiro menos 100 px de borda) da **posicao1** de cada janela candidata
+  do pôr do sol — **T−20, T−10 e T** — e escolhe a de L mais perto de
+  **125**; copia a foto dessa janela das
   três lentes (`lentefixa` + `posicao1` + `lentefixa2`) para `<pos>/Luminancia125/`, mesmo
-  nome de arquivo, ainda no outbox — o upload das 20:00 leva junto. As
+  nome de arquivo, ainda no outbox — o upload que roda logo depois da sequência leva junto. As
   janelas originais ficam intactas. (Até 13/11/2026 copiava também
   posicao2/posicao3.)
+- **Só até o pôr do sol** (pedido Eduardo 04/12/2026): T+10 e T+20 saíram
+  das candidatas (`LUM_WINDOWS`). Continuam fotografadas e vão ao Drive nas
+  pastas próprias; só não entram mais nas grades. Até ali, 27 dos 83 dias da
+  `Luminancia125` (26/08–04/12) tinham caído em T+10 (21) ou T+20 (6). Em
+  produção desde 04/12/2026 ~21:50 BRT (backup:
+  `~/canteiro-timelapse/timelapse-capture.bak-20261204`).
 - **Quadro inteiro** (decisão Eduardo 11/09/2026). Consequência conhecida:
   a média depende da própria obra (materiais claros/escuros em cena), então
   a janela escolhida caminha com o canteiro — no fim de agosto, com a cena
@@ -109,8 +116,12 @@ Dia/Semana/Mês de Trabalho tremiam de brilho entre dias. Pedido Eduardo
 - Retroativo: `timelapse-capture luminancia --backfill AAAA-MM-DD AAAA-MM-DD`
   (roda no container; baixa as posicao1 para medir e copia server-side no
   Drive; idempotente — pula dias já presentes em `posicao1/Luminancia125`).
+  Com `--refazer` reavalia também esses dias e, quando a escolha muda (dia
+  que tinha caído em T+10/T+20), apaga a foto antiga do dia em
+  `<pos>/Luminancia125/` e copia a nova; o original segue na pasta da janela.
 - Consumidor: `canteiro-sunset-compare` (bnu) lê `<pos>/Luminancia125/` e,
-  se um dia não tiver a pasta, cai para `por-do-sol` avisando no SmokeTests.
+  se um dia não tiver a pasta, cai para T, T−10, T−20 (nunca depois do pôr
+  do sol, desde 04/12/2026) avisando no SmokeTests.
 - Manual: `docker exec canteiro-timelapse timelapse-capture luminancia
   [--day YYYY-MM-DD] [--root DIR]`.
 
@@ -124,8 +135,13 @@ com `TZ=America/Sao_Paulo`; até 2026-08-29 eram 4 systemd timers):
 |---|---|---|
 | `timelapse-capture sunrise` | 05:00 (cobre o nascer mais cedo do ano, ~05:15 dez) | dorme até cada janela; lentefixa + posicao1 + lentefixa2 ×3 |
 | `timelapse-capture trabalho` | 07:00–18:00, a cada 15 min (45×/dia) | 1 frame de cada lente → `outbox/trabalho-fixa/` (fixa), `outbox/trabalho/` (PT) e `outbox/trabalho-fixa2/` (fixa da 2ª câmera) |
-| `timelapse-capture sunset` | 16:40 (cobre o T−20 mais cedo do ano, 17:09 jun) | dorme até cada janela; lentefixa + posicao1 + lentefixa2 ×5; termina com `luminancia` |
-| `rclone move …` | 20:00 diário **+ na partida do container** | `rclone move outbox → ceuazul:Timelapse` |
+| `timelapse-capture sunset; rclone move …` | 16:40 (cobre o T−20 mais cedo do ano, 17:09 jun) | dorme até cada janela; lentefixa + posicao1 + lentefixa2 ×5; termina com `luminancia` e sobe o outbox na hora |
+| `rclone move … --include "/trabalho*/**"` | 07:00–18:45, a cada 15 min | sobe só os quadros de trabalho (o pôr do sol fica no outbox até a `luminancia`) |
+| `rclone move …` | 20:00 diário **+ na partida do container** | `rclone move outbox → ceuazul:Timelapse` (rede de segurança: nascer do sol, falha de rede) |
+
+Até 03/12/2026 tudo subia num envio só às 20:00. Com a 3ª lente (28/11) ele passou a levar 28–44 min e os quadros chegavam
+ao Drive depois da montagem do Dia de Trabalho (20:10, bnu) e do pacote do diário (20:15) — diários de 02 e 03/12 sem
+quadros da PT e da fixa e sem montagem. O crontab é montado pelo compose: mudar a agenda não pede build.
 
 O upload na partida do container (entrypoint) substitui o `Persistent=true`
 do timer antigo: queda de energia no barracão → o Pi volta → o Docker sobe o

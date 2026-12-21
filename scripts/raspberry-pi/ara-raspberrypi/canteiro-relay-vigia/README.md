@@ -166,7 +166,7 @@ uptime, obstruction, alerts and the outages it still remembers (`DISH_OUT_MIN_S`
 ones are satellite hand-overs). Events: `antena_queda`, `antena_reiniciou`.
 
 `HTTP_PORT` (8796; 0 = off) serves read-only JSON to the canteiro panel on bnu-raspberrypi:
-`/antena?hours=N` (per minute + events + the reading now) and `/estado` (the state file).
+`/antena?hours=N` (per minute: loss, latency, measured throughput up/down — since 06/12/2026, for the cockpit graphs; + events + the reading now) and `/estado` (the state file).
 
 The watchdog still follows only the first camera's four paths (`FLOORS`); the second camera's
 paths (`canteiro2*`, since 2026-11-28) are not watched yet.

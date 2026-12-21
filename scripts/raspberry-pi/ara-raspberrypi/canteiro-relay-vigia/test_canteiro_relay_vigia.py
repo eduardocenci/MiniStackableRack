@@ -100,3 +100,21 @@ def test_parse_wifi_keeps_the_camera_line():
     assert w == {"sinal_dBm": -41, "snr": 53, "banda": "2GHZ", "tx_Mbps": 72, "tx_mcs": 7,
                  "rx_Mbps": 86, "rx_mcs": 8, "vazao_Mbps": 4.1, "associado_s": 49428}
     assert vigia.parse_wifi(raw, "192.168.1.200") is None
+
+
+def test_antena_json_carries_the_measured_throughput(tmp_path, monkeypatch):
+    """/antena per minute: loss, latency AND up/down throughput (cockpit graphs, 06/12/2026);
+    a minute without a reading of the antenna stays a minute with no values (a gap, never 0)."""
+    import json
+    import time
+    monkeypatch.setattr(vigia, "VAR", str(tmp_path))
+    now = time.time()
+    rows = []
+    for i, ant in ((3, {"perda": 0.0, "lat_ms": 30.0, "up_Mbps": 8.3, "down_Mbps": 2.9, "s_sem_link": 0}), (2, None)):
+        ts = time.strftime("%Y-%m-%dT%H:%M", time.localtime(now - i * 60))
+        rows.append(json.dumps({"ts": ts, "antena": ant}))
+    (tmp_path / time.strftime("amostras-%Y-%m.jsonl", time.localtime(now))).write_text("\n".join(rows) + "\n")
+    mins = vigia.antena_json(1)["minutos"]
+    assert [m["up_Mbps"] for m in mins] == [8.3, None]
+    assert [m["down_Mbps"] for m in mins] == [2.9, None]
+    assert [m["ok"] for m in mins] == [True, False]

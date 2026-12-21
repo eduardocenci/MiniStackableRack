@@ -78,7 +78,7 @@ authInternalUsers:
 
 paths:
   canteiro:
-    source: rtsp://ara-raspberrypi2:8554/canteiro
+    source: rtsp://127.0.0.1:18554/canteiro
     rtspTransport: tcp
     # The card carries the camera's exact tracks (H265 2304x1296 + AAC 16 kHz
     # mono): mediamtx refuses a source whose tracks differ from the offline
@@ -95,7 +95,7 @@ paths:
   # fixed main ran H.264 (codec experiment, canteiro-quadros README) with /offline-h264.mp4
   # here; back to H.265 and /offline.mp4 since 2026-12-04.
   canteiro-fixa:
-    source: rtsp://ara-raspberrypi2:8554/canteiro-alt
+    source: rtsp://127.0.0.1:18554/canteiro-alt
     rtspTransport: tcp
     alwaysAvailable: yes
     alwaysAvailableFile: /offline.mp4
@@ -109,7 +109,7 @@ paths:
   # 2nd iM9 of the canteiro (since 2026-11-28) - its FIXED lens, the third tile of the mosaic
   # (right of the PT lens) and the record feed of bnu Frigate `canteiro2_fixa`.
   canteiro2-fixa:
-    source: rtsp://ara-raspberrypi2:8554/canteiro2-alt
+    source: rtsp://127.0.0.1:18554/canteiro2-alt
     rtspTransport: tcp
     alwaysAvailable: yes
     alwaysAvailableFile: /offline.mp4

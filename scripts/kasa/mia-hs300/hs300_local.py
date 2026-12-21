@@ -35,8 +35,12 @@ from pathlib import Path
 
 from kasa import Credentials, Device, DeviceConfig, Discover, Module
 
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "scripts"))
+from repo_env import env_file  # noqa: E402
+
 HOST = os.environ.get("HS300_HOST", "192.168.2.50")
-ENV = Path(__file__).resolve().parents[3] / ".env"
+ENV = env_file(REPO)
 DISCOVERY_V2 = binascii.unhexlify("020000010000000000000000463cb5d3")
 CANDIDATES = {
     "blank": ("", ""),

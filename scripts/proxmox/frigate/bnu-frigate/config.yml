@@ -576,7 +576,10 @@ cameras:
           min_area: 800      # far-road traffic is tiny at 640x480; a truck on the path is > 20k px
     live:
       streams:
-        Lente fixa: canteiro_fixa_sub
+        # Main first (2026-12-03, Eduardo: fixa1 looked lower-res than pt1 in the live view): the live
+        # view showed only the 640x480 sub; the main is already pulled for record = no extra upload.
+        Lente fixa: canteiro_fixa
+        Lente fixa (sub): canteiro_fixa_sub
     review:
       genai:
         enabled: false       # per-event Ollama descriptions stay on the PT lens (same scene)
@@ -623,7 +626,10 @@ cameras:
           min_area: 800
     live:
       streams:
-        PT 2: canteiro2_pt_sub
+        # Main first (2026-12-03, Eduardo: fixa1 looked lower-res than pt1 in the live view): the live
+        # view showed only the 640x480 sub; the main is already pulled for record = no extra upload.
+        PT 2: canteiro2_pt
+        PT 2 (sub): canteiro2_pt_sub
     review:
       genai:
         enabled: false
@@ -680,7 +686,10 @@ cameras:
           days: 5
     live:
       streams:
-        Fixa 2: canteiro2_fixa_sub
+        # Main first (2026-12-03, Eduardo: fixa1 looked lower-res than pt1 in the live view): the live
+        # view showed only the 640x480 sub; the main is already pulled for record = no extra upload.
+        Fixa 2: canteiro2_fixa
+        Fixa 2 (sub): canteiro2_fixa_sub
     review:
       genai:
         enabled: false

@@ -9,6 +9,14 @@ Azul"** (the ara group) in each case:
 - 🔴 **falta de energia**: the station has been on battery for 10 s.
 - 🟠 **bateria abaixo de 20 %** during the outage.
 - ✅ **energia voltou**: the grid has been back for 10 s.
+- ⚫ **quando a bateria acaba** (since 05/12/2026): the nobreak switches off and
+  everything on it goes dark, the Pi included, so nothing can report it live.
+  When the Pi boots again inside the open outage, the monitor records the gap
+  (`dark_from` = last reading, `dark_to` = host boot) and the ✅ says the battery
+  ran out, when, for how long the canteiro stack was off and what that took down; the power
+  is back at the boot time, not when the monitor restarted. Decisão Eduardo
+  05/12/2026, after the first real queda left the rack dark ~12 min with a ✅
+  that only said *horário aproximado*.
 
 Every transfer to battery (*ativação*) is counted. The **Nobreak (UPS)** card of
 the ARA site on globalnet shows the counters for 24 h / 7 d / 30 d, the live
@@ -51,7 +59,7 @@ warning limit 10 %.
 |---|---|
 | [`ecoflow_hid.py`](ecoflow_hid.py) | Read-only reader: finds `3746:ffff` in sysfs, claims HID interface 0 and sends **only** `GET_REPORT`. Also a one-shot CLI |
 | [`ups_monitor.py`](ups_monitor.py) | The rule (written out in its header), SQLite store, WhatsApp outbox and HTTP API. Derived from the bnu file; outage = *AC not present* |
-| [`test_ups_monitor.py`](test_ups_monitor.py) | Offline tests: the real captured reports plus simulated outages (blip, long outage, flapping grid, low battery, comm loss, restart mid-outage, outbox retry/order). Run with `python -m pytest -q test_ups_monitor.py` |
+| [`test_ups_monitor.py`](test_ups_monitor.py) | Offline tests: the real captured reports plus simulated outages (blip, long outage, flapping grid, low battery, comm loss, restart mid-outage, battery ran dry + host reboot (dark), old-database migration, outbox retry/order). Run with `python -m pytest -q test_ups_monitor.py` |
 | [`Dockerfile`](Dockerfile), [`compose.yml`](compose.yml) | `python:3.13-slim`, stdlib only. Host network, user 1000 + group `dialout`, `/dev/bus/usb` bind-mounted with cgroup rule `c 189:*` (survives a re-plug), host zoneinfo |
 | [`99-ecoflow-ups.rules`](99-ecoflow-ups.rules) | udev rule, live at `/etc/udev/rules.d/` |
 
@@ -70,6 +78,7 @@ re-staged Pi starts it only on the ara LAN.
 | `WAHA_URL/KEY/SESSION` | `env_file` = `~/ups-monitor/ups-monitor.env` (chmod 600, not in git). The bnu WAHA through the tailnet relay `http://bnu-proxmox:3001`, the same values as `ALERT_WAHA_*` in `~/canteiro-timelapse/env/alerts.env` (live copy of root `.env` `BNU_WAHA_API_KEY`) |
 | `POLL_S` · `ALERT_AFTER_S` · `RESTORE_CONFIRM_S` · `LOW_BATTERY_PCT` | 0.5 (2 until 2026-11-24; the four reads fit, measured interval 0.5 s) · 10 · 10 · 20 |
 | `DASHBOARD_URL` | unset: the 🔴 message carries no link (a tailnet URL is useless to the group) |
+| `DARK_OFF` | `câmeras, Starlink e Pi do canteiro ficaram desligados` — the words of the ✅ after a dark period (what the station powers). `DARK_IMPACT` unset |
 | `TZ` | `America/Sao_Paulo` |
 
 ## Deploy / update

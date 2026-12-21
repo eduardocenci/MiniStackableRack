@@ -16,7 +16,7 @@ listens on the LXC).
 | Media | `/media/frigate` on the LXC root disk — **104 GB since 2026-11-28** (`pct resize 105 rootfs +40G`, online — recordings of the second canteiro camera). Before: **64 GB since 2026-10-23** (`pct resize 105 rootfs +40G` on bnu-proxmox, online, no restart; was 24 GB and 80 % full). Recordings are event-gated (alerts/detections, 10 days, `mode: all`), no continuous retention — see *Recording & retention* below for what that really keeps |
 | ffmpeg | bundled at `/usr/lib/ffmpeg/7.0/bin` (not in `PATH`) |
 | Detector | CPU tflite `/models/cpu_model.tflite` — its labelmap has **no `truck`** (config warning if tracked; trucks come through as `car`); the OpenVINO CPU plugin fails to load in this LXC. **The truck TYPE on the canteiro (caçamba · munck · poliguindaste com caçamba (para retirar entulho) · carroceria · prancha · betoneira · bomba — V3 on recording frames since 29/10/2026 18:56) is not decided here** — see *Consumers* |
-| Consumers of the `canteiro` events | **`canteiro-alertas`** on bnu-raspberrypi — asks the OpenAI Decisions API about every vehicle event ≥ 10 s and posts one WhatsApp alert per truck to the obra group (runbook globalnet `docs/runbooks/canteiro-alertas.md` — globalnet#57, open; verdicts in `/var/lib/canteiro-alertas/alertas.jsonl`; code `scripts/raspberry-pi/bnu-raspberrypi/canteiro-alertas/` (PR #45 merged 29/10/2026; engine home-ara#210, gallery/V3 PR #52)); `canteiro-diario` (20:15 evidence pack for the Diário de Obra); `canteiro-vigia` (empty-site watch); HA `frigate_whatsapp.py` (raw alerts only while the canteiro LAN is empty). Before answering "what did the camera see / which truck", read these, not only this file |
+| Consumers of the `canteiro` events | **`canteiro-alertas`** on bnu-raspberrypi — asks the OpenAI Decisions API about every vehicle event ≥ 10 s and posts one WhatsApp alert per truck to the obra group (runbook globalnet `docs/runbooks/canteiro-alertas.md` — globalnet#57, open; verdicts in `/var/lib/canteiro-alertas/alertas.jsonl`; code `scripts/raspberry-pi/bnu-raspberrypi/canteiro-alertas/` (PR #45 merged 29/10/2026; engine home-ara#210, gallery/V3 PR #52)); `canteiro-diario` (20:15 evidence pack for the Diário de Obra; 00:40 full-resolution vehicle photos of the four lenses → private Drive folder `CeuAzulInterno/Veiculos`, the long-term copy of what Frigate forgets in ~10 days); `canteiro-vigia` (empty-site watch); HA `frigate_whatsapp.py` (raw alerts only while the canteiro LAN is empty). Before answering "what did the camera see / which truck", read these, not only this file. **The recording clock**: `canteiro-alertas` and `canteiro-watchdog` read the `DD-MM-AAAA HH:MM:SS` the iM9 burns into each recorded frame (home-ara `canteiro.relogio`) — a record ffmpeg that kept running through a source switch stamped segments ~9 s late on 21/12/2026 (truck alert missed); the watchdog warns SmokeTests (⏱️) and the remedy is to kill that lens's record ffmpeg here (Frigate respawns it) — `scripts/raspberry-pi/bnu-raspberrypi/canteiro-watchdog/README.md` |
 | Consumers of the `canteiro` / `canteiro_fixa` review items | **`canteiro-painel`** on bnu-raspberrypi (since 2026-11-23) — every 15 s reads `/api/review?cameras=<lens>` and the preview GIF of the last 3 ended items of each lens (`/api/review/<id>/preview`), and on a click the recording of the stretch (`/api/<camera>/start/<ts>/end/<ts>/clip.mp4`); the `/live` page shows them over the mosaic video. Read-only. Changing the review config of these two cameras (alerts/detections labels, previews) changes what `/live` shows — `scripts/raspberry-pi/bnu-raspberrypi/canteiro-painel/README.md` |
 | GenAI review | Ollama at `mia-desktop:11434` (`qwen3-vl:8b`), Portuguese descriptions per event |
 | MQTT | `10.1.1.124` (bnu HA VM) — events feed Home Assistant |
@@ -452,16 +452,18 @@ canteiro-vigia videos, `canteiro-clipe` and the watchdog frame, which stay clean
 
 Pedido Eduardo 30/11/2026: the panel's VEÍCULOS NA OBRA card changes every 5 s (the PT2 live
 view every second), faster than the 30 s the PNG is fetched. `canteiro-painel` draws the card and
-serves it as one raw I420 picture 440×376 (`/veic/tv.json` = `{x, y, w, h, key}`,
+serves it as one raw I420 picture 478×388 (440×376 until 09/12/2026; `/veic/tv.json` = `{x, y, w, h, key}`,
 `/veic/tv/<key>.yuv`).
 
 - `canteiro-mosaico.py`, class `Card`: a poll thread (1 s) fetches each new key into a fifth
-  block of the raw frame, 376 rows (the picture at its left); the encoder crops it and
-  `overlay`s it on the panel at (376, 334) before the panel is stacked — **`mosaico-tv` only**.
+  block of the raw frame, 388 rows (the picture at its left); the encoder crops it and
+  `overlay`s it on the panel at (1428, 322) — (376, 334) until 09/12/2026 — before the panel is
+  stacked — **`mosaico-tv` only**. The defaults of `VEIC_X/Y/W/H` in the script follow canteiro-painel's
+  `VEIC_GEO`: change both together.
 - Geometry checked against `/veic/tv.json` (`VEIC_X/Y/W/H`); a mismatch, the panel away for 30 s
   (`VEIC_STALE_S`) or `VEIC_URL=""` = the block holds the PNG's own card region: the picture as
   before. Only with the 1920×720 band (three lenses).
-- Cost: +376 rows of 1280 in the pipe (~11 MB/s more at 15 fps on ~73).
+- Cost: +388 rows of 1280 in the pipe (~11 MB/s more at 15 fps on ~73).
 - Journal: `veiculos: <error>` / `veiculos: back`.
 
 ## canteiro-clipe — mosaic rolling buffer + clips on demand (added 2026-11-14)

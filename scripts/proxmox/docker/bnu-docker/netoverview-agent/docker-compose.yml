@@ -1,6 +1,7 @@
 # Reference copy — deployed at /root/netoverview-agent/ inside bnu-proxmox
 # LXC 101 (the Docker/WAHA LXC), with a 5-min root-cron pull:
-#   */5 * * * * cd /root/netoverview-agent && docker compose pull -q && docker compose up -d
+#   */5 * * * * /usr/local/bin/fleet-image-update netoverview /root/netoverview-agent netoverview-agent
+# (scripts/fleet-image/ — pulls from the two private tailnet registries since 2026-12-05)
 #
 # netoverview in agent mode: container stats only (/api/containers on :5005),
 # consumed by globalnet's dashboard. No LAN scanning here — the bnu Pi's full
@@ -8,7 +9,7 @@
 services:
   netoverview-agent:
     container_name: netoverview-agent
-    image: cenci/netoverview:latest
+    image: tailnet/netoverview:current
     restart: unless-stopped
     environment:
       NETOVERVIEW_AGENT: "1"

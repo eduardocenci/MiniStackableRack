@@ -1,0 +1,10 @@
+# Authoritative copy: scripts/raspberry-pi/ara-raspberrypi/wifi-guard/
+[Unit]
+Description=wifi-guard at boot and every 2 min
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target

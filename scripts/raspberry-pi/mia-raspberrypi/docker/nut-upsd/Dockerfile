@@ -9,9 +9,10 @@ FROM python:3.12-slim-bookworm
 RUN apt-get update \
  && apt-get install -y --no-install-recommends nut-server nut-client \
  && rm -rf /var/lib/apt/lists/*
-COPY ups.conf upsd.conf upsd.users nut.conf /etc/nut/
+COPY ups.conf upsd.conf nut.conf /etc/nut/
+COPY upsd.users /etc/nut/upsd.users.base
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod 640 /etc/nut/upsd.users /etc/nut/upsd.conf /etc/nut/ups.conf \
+RUN chmod 640 /etc/nut/upsd.users.base /etc/nut/upsd.conf /etc/nut/ups.conf \
  && chown root:nut /etc/nut/* && chmod +x /entrypoint.sh
 EXPOSE 3493
 HEALTHCHECK --interval=30s --timeout=8s --start-period=30s \

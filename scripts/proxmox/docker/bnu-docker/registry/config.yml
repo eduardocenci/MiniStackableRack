@@ -1,0 +1,19 @@
+version: 0.1
+log:
+  level: warn
+storage:
+  filesystem:
+    rootdirectory: /var/lib/registry
+  delete:
+    enabled: true
+  maintenance:
+    uploadpurging:
+      enabled: true
+      age: 24h
+      interval: 6h
+      dryrun: false
+http:
+  addr: :5000
+  # Behind Tailscale Serve (TLS ends there): answer with relative Location
+  # headers so pushes follow https://<tailnet name>/ and not http://127.0.0.1.
+  relativeurls: true

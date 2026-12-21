@@ -6,8 +6,9 @@ Network overview for the MIA rack LAN, `http://mia-raspberrypi:5000`.
   committed source. Push it after editing:
   `python scripts/devtool.py push mia-raspberrypi scripts/raspberry-pi/mia-raspberrypi/docker/netoverview/docker-compose.yml netoverview/docker-compose.yml`
   then `python scripts/devtool.py run mia-raspberrypi "cd ~/netoverview && docker compose up -d"`.
-- Image updates need nothing: the Pi cron pulls `cenci/netoverview:latest`
-  every 5 minutes.
+- Image updates need nothing: the Pi cron runs `fleet-image-update` every
+  5 minutes, which pulls `netoverview:latest` from the private tailnet
+  registries (mia first, then bnu) — `scripts/fleet-image/README.md`.
 
 ## IP plan (192.168.2.0/24)
 

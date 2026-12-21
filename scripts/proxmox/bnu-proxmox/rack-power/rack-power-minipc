@@ -1,0 +1,11 @@
+#!/bin/sh
+# rack-power-minipc — the ONLY thing bnu-raspberrypi's rack-power key may run on bnu-proxmox
+# (forced command in /root/.ssh/authorized_keys, from 10.1.1.123 only).
+# Installed at /usr/local/sbin/rack-power-minipc (root:root 755).
+case "$SSH_ORIGINAL_COMMAND" in
+  poweroff) logger -t rack-power "poweroff requested by bnu-raspberrypi rack-power"
+            setsid sh -c 'sleep 2; systemctl poweroff' >/dev/null 2>&1 </dev/null &
+            echo "poweroff in 2 s" ;;
+  bootinfo) echo "boot_id $(cat /proc/sys/kernel/random/boot_id)"; echo "up since $(uptime -s)" ;;
+  *) echo "rack-power-minipc: not allowed" >&2; exit 2 ;;
+esac

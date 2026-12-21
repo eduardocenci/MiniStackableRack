@@ -82,8 +82,9 @@ MOSAIC_SINCE = date(2026, 11, 14)          # lentes reposicionadas; antes disso 
 LUM_FOLDER   = "Luminancia125"   # janela escolhida por luminancia (ara: timelapse-capture luminancia)
 # Sem Luminancia125 naquele dia (a selecao nao rodou — sequencia morta por
 # queda de energia, 27/10/2026): tenta as janelas do por do sol nesta ordem.
-FALLBACK_WINS = ["por-do-sol", "por-do-sol-menos-10min", "por-do-sol-mais-10min",
-                 "por-do-sol-menos-20min", "por-do-sol-mais-20min"]
+# So ate o por do sol: T+10 e T+20 sairam das alternativas das grades
+# (pedido Eduardo 04/12/2026), como na escolha da Luminancia125 no ara.
+FALLBACK_WINS = ["por-do-sol", "por-do-sol-menos-10min", "por-do-sol-menos-20min"]
 FALLBACK_WIN = FALLBACK_WINS[0]
 # Linha de cima (baseline) sem as fotos das duas lentes: recua dia a dia ate este limite por
 # um dia completo, em vez de nao emitir a grade (28/10/2026 nao saiu porque

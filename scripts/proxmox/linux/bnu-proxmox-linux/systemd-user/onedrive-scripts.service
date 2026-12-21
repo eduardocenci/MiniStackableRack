@@ -1,0 +1,7 @@
+[Unit]
+Description=OneDrive Documents/Scripts -> ~/OneDrive (download only, non-Git files)
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rclone sync onedrive:Documents/Scripts %h/OneDrive/Documents/Scripts --filter-from %h/.config/rclone/onedrive-scripts.filter --max-delete 500 --log-level NOTICE --log-file %h/.cache/rclone-onedrive/sync.log

@@ -12,7 +12,9 @@ missing half: a 1920x540 PNG with five blocks, redrawn every minute —
                       still open, each "agendado DD/MM" (a scheduling slip was filed) or "sem
                       agendamento" (sheet tab Financeiro, same spreadsheet as the plan). Under a
                       title FALLING DUE with no payment scheduled: PAGAR / NÃO PAGAR / A CONFERIR
-                      and what it is about, up to 3 lines (the "[pagar: …]" mark in Observações)
+                      and what it is about, up to 3 lines (the "[pagar: …]" mark in Observações).
+                      After them, in blue, AGUARDANDO ENTREGA/NF: approved payments with no due
+                      date yet (07/12/2026) - supplier, amount, expected delivery or "sem data"
   ENTREGAS            deliveries of the last Diário de Obra (Drive Diario/<date>/diario.json)
   VEÍCULOS NA OBRA    the day's unique vehicles (cars, pickups, vans, trucks), one photo every 5 s,
                       under VENCIMENTOS (30/11/2026) - see the section of the same name
@@ -20,7 +22,8 @@ missing half: a 1920x540 PNG with five blocks, redrawn every minute —
                       status marks when the last Diário is of the same week)
 
 and serves it on HTTP :8557 (/painel.png, /painel.json and /zonas.json - the hover texts of the
-/live page - to PAINEL_ALLOW only; /health to anyone) to
+/live page - to PAINEL_ALLOW only; /painel.json and /veic.json also to the ARA cockpit,
+VEIC_COCKPIT_ALLOW; /health to anyone) to
   - canteiro-mosaico (bnu Frigate LXC 105), which stacks it under the TV output `mosaico-tv`;
   - the /live page (tailscale serve /painel -> 127.0.0.1:8557), which shows it under the video.
 
@@ -37,6 +40,7 @@ import base64
 import datetime as dt
 import http.server
 import io
+import ipaddress
 import json
 import os
 import re
@@ -52,7 +56,7 @@ import zlib
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 TZ = ZoneInfo("America/Sao_Paulo")
 
@@ -63,13 +67,31 @@ def E(k: str, d: str = "") -> str:
 
 PORT = int(E("PAINEL_PORT", "8557"))
 ALLOW = {s.strip() for s in E("PAINEL_ALLOW", "127.0.0.1,10.1.1.160").split(",") if s.strip()}
+# /veiculos/* (the cockpit's Veículos view) also answers these blocks: the globalnet container on this
+# Pi reaches us from its docker bridge (03/12/2026).
+COCKPIT_PATHS = ("/painel.json", "/veic.json")
+VCK_ALLOW = [ipaddress.ip_network(s.strip()) for s in E("VEIC_COCKPIT_ALLOW", "172.16.0.0/12").split(",") if s.strip()]
+
+
+def _permitido(ip: str, path: str) -> bool:
+    if ip in ALLOW:
+        return True
+    # the ARA cockpit (globalnet, same Pi, docker bridge) reads /veiculos/* and, since 05/12/2026,
+    # the two JSON it lays out on its Hoje page: /painel.json and /veic.json (tailnet-only page)
+    if "/veiculos/" in path or path.endswith(COCKPIT_PATHS):
+        try:
+            return any(ipaddress.ip_address(ip) in n for n in VCK_ALLOW)
+        except ValueError:
+            return False
+    return False
 STATE_DIR = Path(E("STATE_DIR", "/var/lib/canteiro-painel"))
 ARA_NTO_URL = E("ARA_NTO_URL", "http://ara-raspberrypi2:5000")
 # ENERGIA E INTERNET card (28/11/2026): the canteiro's power station (ups-monitor), the antenna's
 # own view (canteiro-relay-vigia :8796) and, measured HERE, whether Blumenau reaches the canteiro.
 ARA_UPS_URL = E("ARA_UPS_URL", "http://ara-raspberrypi2:8795")   # "" = no card
 ARA_ANT_URL = E("ARA_ANT_URL", "http://ara-raspberrypi2:8796")
-EI_H = int(E("EI_H", "318"))                 # height of the card, at the foot of the plan column
+PLANO_H = int(E("PLANO_H", "300"))           # tall band: PLANO DA SEMANA; under it ENERGIA, INTERNET and VEÍCULOS
+EI_W = 106                                   # width of the ENERGIA and INTERNET cards
 LINK_HOSTS = [h for h in E("LINK_HOSTS", "ara-raspberrypi2:8554,ara-raspberrypi2:8795").split(",") if h]
 LINK_EVERY_S = int(E("LINK_EVERY_S", "15"))
 LINK_DOWN_N = int(E("LINK_DOWN_N", "2"))     # failed probes in a row = the canteiro is unreachable (30 s)
@@ -95,10 +117,25 @@ LISTENER_URL, LISTENER_TOKEN, OBRA_JID = E("LISTENER_URL").rstrip("/"), E("LISTE
 REDE_AVISO = E("REDE_AVISO", "off").lower()
 REDE_AVISO_FORA = {t.strip().lower() for t in E("REDE_AVISO_FORA", "Eduardo,Jorge,Ênio,Ariane").split(",") if t.strip()}
 WAHA_URL, WAHA_KEY, WAHA_SESSION, TEST_JID = E("WAHA_URL").rstrip("/"), E("WAHA_KEY"), E("WAHA_SESSION", "default"), E("TEST_JID")
+# supplier VEHICLE notice (pedido Eduardo 03/12/2026: "da mesma maneira que mandamos quando um fornecedor
+# entra no wifi"): the camera recognised a V-NNN whose company is confirmed in the cadastro -> one message
+# with the photo, sharing the day's list with the Wi-Fi notice (one notice per company per day).
+VEIC_AVISO = E("VEIC_AVISO", REDE_AVISO).lower()                 # off | teste | live (default: as REDE_AVISO)
+VEIC_AVISO_FORA = {t.strip().lower() for t in E("VEIC_AVISO_FORA", "Ariane,Arquipolis,EBC,Condomínio").split(",") if t.strip()}
+VEIC_AVISO_P = float(E("VEIC_AVISO_P", "0.7"))                   # gallery confidence, the same as the card (0.85 until 03/12 19:10 — Eduardo)
+VEIC_AVISO_MAX_S = int(E("VEIC_AVISO_MAX_S", "900"))             # only a recognition of the last 15 min
+# ...and every car of the card that does NOT go to the obra group goes to SmokeTests (pedido Eduardo
+# 03/12/2026: "send to the smoketest group the vehicles that are not identified"): a visit without
+# identification, a V-NNN without a confirmed company, a company in VEIC_AVISO_FORA. One message per
+# card item per day, with its photo.
+VEIC_SMOKE = E("VEIC_SMOKE", "1") == "1"
+VEIC_SMOKE_MAX = int(E("VEIC_SMOKE_MAX", "5"))                   # at most this many per refresh (no flood)
+AVISO_LOCK = threading.Lock()                                    # rede-hoje.json: network + vehicle threads
 HOJE_DIA = E("PAINEL_HOJE")            # YYYY-MM-DD: read that day's trucks instead of today's (tests)
 DIARIO_N = int(E("DIARIO_N", "3"))     # diaries read: the newest is "the" Diário, the others only list what was concluded
 HOJE_CONF = int(E("HOJE_CONF", "60"))  # below this Claudinho's answer is "provável" and gives no automatic baixa
 VEREDICTOS = E("VEREDICTOS", "1") == "1"  # read the group's confirmations from the listener (/veredictos)
+CORRECOES = E("CORRECOES", "1") == "1"    # read what Eduardo said in the cockpit a vehicle was (/correcoes, 07/12/2026)
 FIN_TAB = E("FIN_TAB", "Financeiro")
 VENC_DIAS = int(E("VENC_DIAS", "7"))      # titles due from today to today + N days…
 # A title with NO payment scheduled shows from further away (pedido Eduardo 28/11/2026): Jorge
@@ -218,6 +255,11 @@ def src_rede() -> dict:
 def _rede_hoje(dia: str, novos: dict[str, dict]) -> dict[str, dict]:
     """The people's devices seen on the site Wi-Fi today: {mac: {nome, ts of the last sighting}},
     kept in STATE_DIR so that a restart of the container does not forget the morning."""
+    with AVISO_LOCK:
+        return _rede_hoje_grava(dia, novos)
+
+
+def _rede_hoje_grava(dia: str, novos: dict[str, dict]) -> dict[str, dict]:
     f = STATE_DIR / "rede-hoje.json"
     try:
         st = json.loads(f.read_text(encoding="utf-8"))
@@ -286,6 +328,11 @@ def _avisar_rede(agora: dt.datetime, novos: dict[str, dict]) -> list[str]:
     chat = TEST_JID if REDE_AVISO == "teste" else OBRA_JID
     if not (WAHA_URL and WAHA_KEY and chat):
         raise RuntimeError("WAHA_URL / WAHA_KEY / chat not set")
+    with AVISO_LOCK:
+        return _avisar_rede_envia(agora, novos, chat)
+
+
+def _avisar_rede_envia(agora: dt.datetime, novos: dict[str, dict], chat: str) -> list[str]:
     f = STATE_DIR / "rede-hoje.json"
     st = json.loads(f.read_text(encoding="utf-8"))
     if st.get("dia") != agora.date().isoformat():
@@ -297,7 +344,7 @@ def _avisar_rede(agora: dt.datetime, novos: dict[str, dict]) -> list[str]:
             presentes[t] = presentes.get(t, 0) + 1
     enviados = []
     for t, n in sorted(presentes.items()):
-        if t in st.get("avisados", []):
+        if t.lower() in {a.lower() for a in st.get("avisados", [])}:   # also announced by the camera
             continue
         body = json.dumps({"session": WAHA_SESSION, "chatId": chat, "text": aviso_texto(t, f"{agora:%H:%M}", n)}).encode()
         req = urllib.request.Request(f"{WAHA_URL}/api/sendText", data=body,
@@ -495,7 +542,85 @@ def dia_util(d: dt.date) -> dt.date:
     Holidays are not known here - the scrutiny writes the real deadline in the mark's text."""
     return d + dt.timedelta(days={5: 2, 6: 1}.get(d.weekday(), 0))
 # Financeiro tab, 0-based columns (layout v7 — home-ara finance/sheets_client.py FIELD)
-FC = {"id": 0, "fornecedor": 3, "parcela": 9, "data_nf": 10, "numero": 11, "valor_nf": 14, "pago": 20, "obs": 22}
+FC = {"id": 0, "fornecedor": 3, "descricao": 5, "parcela": 9, "data_nf": 10, "numero": 11, "valor_nf": 14,
+      "pagamento": 19, "pago": 20, "obs": 22}
+
+# An approved payment with NO due date yet (pedido Eduardo 07/12/2026, CON-092 Tupi Guarani: the
+# supplier's Pix code was in T, the scrutiny said "wait for the delivery and the NF-e", and the title
+# showed up nowhere because the loop below skipped every row without a due date). A row with no due
+# date whose Observações carry the mark "[pagar: aguardando — …]" or "[pagar: sim — …]" is listed in
+# `aguardando` - its own kind, "aguardando entrega/NF": never overdue, never "pagar", after the dated
+# titles. A row without the mark stays out (contract parcels "por medição" / "na entrega" would flood
+# the card); home-ara scripts/pendencias.py lists those with a payment code in T for the round to mark.
+# Expected date (21/12/2026, pedido Eduardo): the first still-open delivery of the same contract in the
+# last Diário WINS - the Diário is rewritten every night from the group and follows each reschedule;
+# the "entrega / prevista / chega DD/MM" written in the mark (then the note) is only the fallback when
+# the Diário has no open delivery for that contract. Until then the mark won: CON-092 Tupi Guarani was
+# marked on 07/12 with "entrega qua 16/12", the delivery moved to 17/12 and then to 11/01/2027 (Diário
+# "remarcada 11/01") and the card showed "entrega qua 16/12 · aguardando NF" right next to FORNECEDORES
+# NA OBRA saying 11/01. The date is shown once, in front of the line: the mark's own date segments are
+# taken out of the text drawn (`sem_data`), and when the mark disagrees with the Diário the row carries
+# `previsto_marca` (+ `previsto_conflito`) in /painel.json - home-ara scripts/pendencias.py asks the
+# round to rewrite such a mark.
+PREVISTO_RE = re.compile(r"(?:entrega|entregue|previst[oa]|chega(?:da)?|despacho)\D{0,14}?(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?",
+                         re.I)
+VALOR_RE = re.compile(r"R\$\s*([\d.]+,\d{2})")
+
+
+def pix_valor(code: str) -> float:
+    """The amount (EMV tag 54) of a Pix "copia e cola" BR Code; 0.0 when there is none."""
+    code, i = (code or "").strip(), 0
+    if not code.startswith("000201"):
+        return 0.0
+    while i + 4 <= len(code):
+        tag, n = code[i:i + 2], code[i + 2:i + 4]
+        if not n.isdigit():
+            return 0.0
+        val = code[i + 4:i + 4 + int(n)]
+        if tag == "54":
+            try:
+                return float(val)
+            except ValueError:
+                return 0.0
+        i += 4 + int(n)
+    return 0.0
+
+
+def previsto_de(textos: list[str], hoje: dt.date) -> dt.date | None:
+    """The first "entrega 16/12"-like date of the texts, in the year that puts it nearest today."""
+    for t in textos:
+        m = PREVISTO_RE.search(t or "")
+        if not m:
+            continue
+        d, mth = int(m.group(1)), int(m.group(2))
+        try:
+            if m.group(3):
+                y = int(m.group(3))
+                return dt.date(y + 2000 if y < 100 else y, mth, d)
+            cands = [dt.date(hoje.year + k, mth, d) for k in (-1, 0, 1)]
+        except ValueError:
+            continue
+        return min(cands, key=lambda c: abs((c - hoje).days))
+    return None
+
+
+def previsto_diario(cid: str, dj: dict | None, hoje: dt.date) -> tuple[bool, dt.date | None]:
+    """(the last Diário has an open delivery of contract `cid`, its expected date or None when the
+    Diário says "a definir" / gives no date). The first open delivery of the contract counts."""
+    for e in (dj or {}).get("entregas") or []:
+        m = re.search(r"CON-0*(\d+[A-Z]?)", e.get("contrato") or "")
+        if not m or m.group(1).lstrip("0") != cid.lstrip("0") or e.get("status") == "ok":
+            continue
+        mp = re.search(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", e.get("previsto") or "")
+        return True, (previsto_de([f"entrega {mp.group(0)}"], hoje) if mp else None)
+    return False, None
+
+
+def sem_data(txt: str) -> str:
+    """The mark's text without its " · "-separated date segments ("entrega qua 16/12"): the card
+    draws the expected date once, in front of the line, from the Diário when it has one."""
+    partes = [p for p in (txt or "").split(" · ") if not PREVISTO_RE.search(p)]
+    return " · ".join(partes)
 
 
 def _money(s: str) -> float:
@@ -548,6 +673,8 @@ def src_venc() -> dict:
     hi_aberto = hoje + dt.timedelta(days=VENC_DIAS_ABERTO) if VENC_DIAS_ABERTO else dt.date.max
     cid, forn, tit, antigos_n, antigos_total = "", "", [], 0, 0.0
     antigos: list[dict] = []
+    espera: list[dict] = []
+    dj = (CACHE.get("diario") or {}).get("data")
     guias_n, guias_total = 0, 0.0
     agend_n, agend_total = 0, 0.0
     for r in rows[2:]:
@@ -581,6 +708,28 @@ def src_venc() -> dict:
             if mk and not mo.group(3) and venc < dt.date(int(mk.group(3)), int(mk.group(2)), int(mk.group(1))):
                 venc = venc.replace(year=year + 1)
         if venc is None:
+            pagar, desc, nota = pagar_marca(obs)
+            if pagar in ("sim", "aguardando"):           # an approved payment still without a due date
+                v = valor or pix_valor(r[FC["pagamento"]])
+                if not v:
+                    mv = VALOR_RE.search(desc) or VALOR_RE.search(nota)
+                    v = _money(mv.group(1)) if mv else 0.0
+                marca = previsto_de([desc, nota], hoje)
+                no_diario, prev = previsto_diario(cid, dj, hoje)
+                if no_diario:
+                    fonte = "diário" if prev else "diário (a definir)"
+                else:
+                    prev, fonte = marca, ("observação" if marca else "")
+                num = r[FC["numero"]].strip().lstrip("0")
+                espera.append({"quem": _vendor(forn), "contrato": cid,
+                               "o_que": ("NF " + num if num else "parcela " + parcela if parcela else "pedido"),
+                               "descricao": " ".join(r[FC["descricao"]].split())[:160], "valor": round(v, 2),
+                               "previsto": prev.isoformat() if prev else None, "previsto_fonte": fonte,
+                               "previsto_marca": marca.isoformat() if marca else None,
+                               "previsto_conflito": bool(no_diario and marca and marca != prev),
+                               "pagar": pagar, "desc": desc, "desc_card": sem_data(desc), "obs": nota,
+                               "pix": r[FC["pagamento"]].strip().startswith("000201"),
+                               "codigo": bool(r[FC["pagamento"]].strip())})
             continue
         if not valor:
             mv = re.search(r"R\$\s*([\d.]+,\d{2})", obs)
@@ -610,15 +759,114 @@ def src_venc() -> dict:
                     "valor": round(valor, 2), "agendado": ag, "pagar": pagar, "desc": desc, "obs": nota})
     tit.sort(key=lambda t: (t["venc"], -t["valor"]))
     antigos.sort(key=lambda a: a["venc"], reverse=True)          # the most recent of the old ones first
+    espera.sort(key=lambda t: (t["previsto"] or "9999", -t["valor"]))   # dated first, soonest first
     return {"titulos": tit, "antigos_n": antigos_n, "antigos_total": round(antigos_total, 2), "antigos": antigos,
+            "aguardando": espera, "aguardando_n": len(espera),
+            "aguardando_total": round(sum(t["valor"] for t in espera), 2),
             "guias_fora_n": guias_n, "guias_fora_total": round(guias_total, 2),
             "agendados_fora_n": agend_n, "agendados_fora_total": round(agend_total, 2)}
 
 
-ALERTA_RE = re.compile(r"^(?:\U0001F69A|\U0001F6A7)\s*\*?Caminh[ãa]o\s*(?:de\s+)?(.*?)\s*no canteiro\*?\s*—\s*(\d{1,2}:\d{2})(.*)")
+# Every truck alert canteiro-alertas sends (canteiro/alertas.py NOMES): 🚚 munck/carroceria/tipo incerto,
+# 🚧 betoneira, 🚛 caçamba/poliguindaste, 🚜 prancha, 🏗️ bomba de concreto. Until 04/12/2026 only 🚚/🚧
+# "Caminhão …" matched - the pump of that day's pour (07:41-09:16, Superbeton) never reached the cards.
+ALERTA_RE = re.compile(r"^(?:\U0001F69A|\U0001F6A7|\U0001F69B|\U0001F69C|\U0001F3D7️?)\s*\*?(.*?)\s*no canteiro\*?"
+                       r"\s*—\s*(\d{1,2}:\d{2})(.*)")
+
+
+def _veic_alerta(titulo: str) -> str:
+    """The truck kind of an alert title: "Caminhão de carroceria" -> "carroceria", "Caminhão" -> "",
+    "Bomba de concreto" -> "bomba", "Poliguindaste com caçamba (para retirar entulho)" -> "poliguindaste"."""
+    t = titulo.strip(" *")
+    m = re.match(r"Caminh[ãa]o\b\s*(?:de\s+)?(.*)", t, re.I)
+    if m:
+        return m.group(1).strip()
+    t = re.sub(r"\s*\(.*\)\s*$", "", t).strip()
+    return t.split()[0].lower() if t else ""
 CLAUD_RE = re.compile(r"^\U0001FAE1\s*(\d{1,3})\s*%\s*confiante\s*—\s*([^·]+?)\s*·\s*(.+?)\s*\((CON-\d+\w?)[^)]*\)\s*:\s*(.*)", re.S)
 CLAUD2_RE = re.compile(r"^\U0001FAE1\s*(\d{1,3})\s*%\s*confiante\s*—\s*([^·]+?)\s*·\s*([^:(]+?)\s*[:(](.*)", re.S)
 SAIU_RE = re.compile(r"^\U0001FAE1\s*Saiu às (\d{1,2}:\d{2})\s*—\s*o caminhão das (\d{1,2}:\d{2})")
+# the betoneira counter at the pump (canteiro-betoneiras, rear lens PT2 - 01/12/2026):
+# "🚧 *6ª betoneira na bomba* — 13:50" + "_a 5ª descarregou 13:04–13:25 (21 min)_", and at the end
+# "🏗️ *Concretagem — 8 betoneiras na bomba* (09:48–16:30)" + one "Nª descarga: HH:MM–HH:MM (NN min)" line each
+# (then the project's planned volumes - ignored here)
+BOMBA_RE = re.compile(r"^\U0001F6A7\s*\*?(\d{1,2})ª betoneira na bomba\*?\s*—\s*(\d{1,2}:\d{2})")
+BOMBA_ANT_RE = re.compile(r"a (\d{1,2})ª descarregou (\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})")
+BOMBA_FIM_RE = re.compile(r"^\U0001F3D7️?\s*\*?Concretagem\s*—\s*(\d{1,2}) betoneiras? na bomba\*?\s*"
+                          r"\((\d{1,2}:\d{2}|\?)\s*[–-]\s*(\d{1,2}:\d{2}|\?)\)")
+BOMBA_LINHA_RE = re.compile(r"^(\d{1,2})ª (?:descarga:\s*)?(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2}|…)", re.M)
+
+
+def _concretagem(msgs: list[dict]) -> dict | None:
+    """Today's pour as the pump counter told the group: one entry per betoneira that backed onto the
+    hopper ({n, ini, fim}), and the pump's end once the summary came. The counter, not the fixed
+    lens, owns the betoneiras of a pour: the fixed lens misses some and mis-numbers the rest
+    (01/12/2026: 5 at the pump, 3 alerts, the 4th called "3º do dia")."""
+    bs: dict[int, dict] = {}
+    fim = None
+    for m in sorted(msgs, key=lambda x: x.get("ts", 0)):
+        b = str(m.get("body") or "").strip()
+        if not m.get("from_me") or not b:
+            continue
+        head = b.split("\n", 1)[0]
+        a = BOMBA_RE.match(head)
+        if a:
+            bs.setdefault(int(a.group(1)), {"n": int(a.group(1)), "fim": None})["ini"] = a.group(2)
+            p = BOMBA_ANT_RE.search(b)
+            if p:
+                bs.setdefault(int(p.group(1)), {"n": int(p.group(1))}).update(ini=p.group(2), fim=p.group(3))
+            continue
+        f = BOMBA_FIM_RE.match(head)
+        if f:
+            fim = f.group(3) if f.group(3) != "?" else None
+            for x in BOMBA_LINHA_RE.finditer(b):
+                bs.setdefault(int(x.group(1)), {"n": int(x.group(1))}).update(
+                    ini=x.group(2), fim=None if x.group(3) == "…" else x.group(3))
+    if not bs:
+        return None
+    lista = [bs[k] for k in sorted(bs) if bs[k].get("ini")]
+    return {"betoneiras": lista, "fim": fim} if lista else None
+
+
+def _com_concretagem(rows: list[dict], conc: dict | None) -> list[dict]:
+    """With the pump counter on, the fixed lens' betoneira rows (some missing, none closed) become ONE
+    row for the pour: the counter's count and times, the company/contract Claudinho or the group gave
+    to any of those betoneiras."""
+    if not conc:
+        return rows
+    bets = [r for r in rows if "betoneira" in _key(r.get("veiculo") or "")]
+    ident = next((r for r in bets if r.get("confirmado")), None) or max(
+        (r for r in bets if r.get("empresa")), key=lambda r: r.get("conf", 0), default=None)
+    bs = conc["betoneiras"]
+    row = {"chegou": bs[0]["ini"], "horas": [b["ini"] for b in bs], "ultima": bs[-1]["ini"], "veiculo": "betoneira",
+           "saiu": conc.get("fim"), "so_saida": False, "conf": 0, "tipo": "", "empresa": "", "con": "", "o_que": "",
+           "ids": [i for r in bets for i in r.get("ids") or []], "concretagem": conc}
+    if ident:
+        row.update({k: ident[k] for k in ("conf", "tipo", "empresa", "con", "o_que", "quem", "confirmado") if k in ident})
+    out = [r for r in rows if r not in bets] + [row]
+    return sorted(out, key=lambda r: r["chegou"].zfill(5))
+
+
+def _linha_concretagem(t: dict, falta: list[dict]) -> dict:
+    """The PRESENTE HOJE row of a pour: "Superbeton · 6 betoneiras na bomba", "6ª na bomba desde 13:50"."""
+    bs = t["concretagem"]["betoneiras"]
+    ult = bs[-1]
+    n = max(b["n"] for b in bs)                  # the counter numbers them: a gap is a message never sent, not a missing truck
+    st = (f"{t['chegou']} → {t['saiu']}" if t["saiu"] else
+          f"{ult['n']}ª na bomba desde {ult['ini']}" if not ult.get("fim") else f"{ult['n']}ª saiu {ult['fim']}")
+    cf = t.get("confirmado")
+    ident = bool(t["empresa"]) and (bool(cf) or t["conf"] >= HOJE_CONF)
+    item = None
+    if ident and t["con"]:
+        cands = [e for e in falta if e["contrato"].split(" ")[0] == t["con"] and _compat(t["tipo"], e["o_que"])]
+        item = cands[0] if len(cands) == 1 else None
+    if item:
+        falta.remove(item)
+    tit = item["o_que"] if item else (t["o_que"] if ident and t["o_que"] else "Concretagem")
+    det = " · ".join(x for x in (t["empresa"] if ident else "", f"{n} betoneira{'s' if n != 1 else ''} na bomba",
+                                 "no previsto" if item else "") if x)
+    return {"box": "ok" if cf else "on", "titulo": tit[:1].upper() + tit[1:], "empresa": t["empresa"] if ident else "",
+            "det": det, "st": st}
 
 
 def src_hoje() -> dict:
@@ -642,8 +890,78 @@ def src_hoje() -> dict:
         except Exception as e:                       # an older listener (404) or a hiccup: the guess stays
             erro = f"{type(e).__name__}: {e}"[:200]
     _confirmar(rows, vs)
+    cs, cerro = [], None
+    if CORRECOES:
+        try:
+            cs = _correcoes(dia)
+        except Exception as e:                       # an older listener (404) or a hiccup: nothing corrected
+            cerro = f"{type(e).__name__}: {e}"[:200]
+    fora = _corrigir(rows, cs)
     rows = _juntar_contratos(rows)
-    return {"dia": dia.isoformat(), "caminhoes": rows, "veredictos_n": len(vs), "veredictos_erro": erro}
+    try:                                             # the alert's camera event: the cockpit shows its photo
+        al = _alertas_do_dia(t0, t0 + 86400)
+        for r in rows + fora:
+            e = al.get(str(r.get("chegou") or "").zfill(5))
+            r["evento"] = e["id"] if e else None
+    except Exception as e:                           # noqa: BLE001 — no photo, the rest stands
+        log(f"hoje: eventos dos alertas: {type(e).__name__}: {e}")
+    conc = _concretagem([m for m in msgs if m.get("ts", 0) < t0 + 86400])
+    return {"dia": dia.isoformat(), "caminhoes": rows, "concretagem": conc,
+            "veredictos_n": len(vs), "veredictos_erro": erro,
+            "fora": fora, "correcoes": [c for c in cs if c.get("status") == "confirmada"], "correcoes_erro": cerro}
+
+
+def _correcoes(dia: dt.date) -> list[dict]:
+    """What Eduardo said in the cockpit (globalnet /house/ara#fontes/cameras → listener /correcoes,
+    adendo 0016 of 07/12/2026) about today's vehicles: the record that holds per vehicle, confirmed
+    or only proposed. The proposed ones are shown in the cockpit for his click and change nothing here."""
+    q = urllib.parse.urlencode({"dia": dia.isoformat()})
+    req = urllib.request.Request(f"{LISTENER_URL}/correcoes?{q}", headers={"X-Listener-Token": LISTENER_TOKEN})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode()).get("correcoes") or []
+
+
+MOTIVO_FORA = {"rua": "passando na rua", "vizinho": "vizinho", "deteccao": "detecção errada", "outro": "não era da obra"}
+
+
+def _corrigir(rows: list[dict], cs: list[dict]) -> list[dict]:
+    """Apply Eduardo's confirmed corrections (they win over Claudinho and over the group's revision):
+    ``obra`` = what the truck came for (company, contract, operation) → confirmed like the group's;
+    ``nada`` = it never was the site's (passing on the street, a neighbour, a wrong detection) → the row
+    leaves ``rows`` (mutated) and comes back in the returned list: out of PRESENTE HOJE, out of
+    VEÍCULOS NA OBRA, out of today's counts, never "no canteiro" again."""
+    for c in cs:
+        if c.get("status") != "confirmada" or not str(c.get("alvo", "")).startswith("c:"):
+            continue
+        mid = c["alvo"][2:]
+        alvo = next((r for r in rows if mid in (r.get("ids") or [])), None)
+        if not alvo:
+            continue
+        em = _hhmm_utc(c.get("em"))
+        por = str(c.get("quem") or "Eduardo").split(" (")[0]
+        if c.get("tipo") == "nada":
+            alvo["fora"] = {"motivo": c.get("motivo"), "texto": c.get("texto") or MOTIVO_FORA.get(c.get("motivo"), ""),
+                            "por": por, "em": em, "id": c.get("id")}
+            alvo["confirmado"] = None
+        elif c.get("tipo") == "obra":
+            alvo["fora"] = None
+            emp = (c.get("empresa") or "").strip()
+            alvo["confirmado"] = {"por": por, "em": em, "cockpit": True}
+            alvo.update(empresa=emp, con=c.get("contrato") or "", tipo=c.get("operacao") or alvo["tipo"],
+                        o_que=" ".join(str(c.get("conteudo") or "").split()).rstrip("."),
+                        quem=emp or alvo["veiculo"] or "caminhão")
+    fora = [r for r in rows if r.get("fora")]          # said here, or by the group's revision (_confirmar)
+    for r in fora:
+        rows.remove(r)
+    return fora
+
+
+def _hhmm_utc(iso: str | None) -> str:
+    try:
+        return dt.datetime.strptime(str(iso), "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=dt.timezone.utc).astimezone(TZ).strftime("%H:%M")
+    except ValueError:
+        return ""
 
 
 def _veredictos(dia: dt.date) -> list[dict]:
@@ -699,6 +1017,10 @@ def _confirmar(rows: list[dict], vs: list[dict]) -> None:
             (r for r in rows if set(v.get("horas") or [v.get("hora")]) & set(r["horas"])), None)
         if not alvo or not v.get("confirmado_em"):
             continue
+        if v.get("fora"):                            # the group said it was nothing for the site (adendo 07/12/2026)
+            alvo["fora"] = {"motivo": "outro", "texto": " ".join(str(v.get("conteudo") or "").split()).rstrip("."),
+                            "por": v.get("confirmado_nome") or v.get("confirmado_por") or "", "em": v["confirmado_em"]}
+            continue
         alvo["confirmado"] = {"por": v.get("confirmado_nome") or v.get("confirmado_por") or "", "em": v["confirmado_em"]}
         emp = (v.get("empresa") or "").strip()
         alvo.update(empresa=emp, con=v.get("contrato") or "", tipo=v.get("operacao") or alvo["tipo"],
@@ -716,7 +1038,7 @@ def _caminhoes(msgs: list[dict]) -> list[dict]:
         head = b.split("\n", 1)[0]
         a = ALERTA_RE.match(head)
         if a:
-            veic, hora, resto = a.group(1).strip(" *"), a.group(2), a.group(3)
+            veic, hora, resto = _veic_alerta(a.group(1)), a.group(2), a.group(3)
             if "saindo" in resto:                       # 2nd and last message of the same truck
                 ch = re.search(r"chegou às (\d{1,2}:\d{2})", resto)
                 alvo = next((r for r in rows if ch and ch.group(1) in r["horas"]), None)
@@ -885,6 +1207,16 @@ def link_causa(e: list, ups: dict | None, ant: dict | None) -> str:
     return "só o caminho até Blumenau"
 
 
+def link_json() -> dict:
+    """/painel.json `link`: the canteiro seen from Blumenau - outages of 35 days; the cause (power,
+    satellite...) only inside the 24 h the antenna's minutes cover, None before that."""
+    agora = time.time()
+    r, u, ant = link_resumo(agora), CACHE["ups"]["data"], CACHE["antena"]["data"]
+    return {"desde": r["desde"], "fora": r["fora"], **{k: r[k] for k in ("24h", "7d", "30d")},
+            "quedas": [{"ini": e[0], "fim": e[1], "causa": link_causa(e, u, ant) if e[0] > agora - 86400 else None}
+                       for e in r["eps"]]}
+
+
 def _iso_ts(s: str) -> float:
     try:
         return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%S%z").timestamp()
@@ -892,7 +1224,9 @@ def _iso_ts(s: str) -> float:
         return 0.0
 
 
-SOURCES = {"rede": src_rede, "tags": src_tags, "venc": src_venc, "diario": src_diario, "plano": src_plano,
+# "diario" before "venc": src_venc reads the Diário's open deliveries from the cache (the date of AGUARDANDO
+# ENTREGA/NF); in the other order a restart drew the sheet mark's stale date for 15 min (21/12/2026).
+SOURCES = {"rede": src_rede, "tags": src_tags, "diario": src_diario, "venc": src_venc, "plano": src_plano,
            "hoje": src_hoje}
 if ARA_UPS_URL:
     SOURCES["ups"] = src_ups
@@ -960,15 +1294,17 @@ def render() -> Image.Image:
              "venc": (x2, top, x2 + w2, bot),
              "entregas": (x3, top, x3 + w3, bot),
              "plano": (x4, top, W - pad, bot)}
-    # tall band (1920x720): the plan column gives its foot to ENERGIA E INTERNET
+    # tall band (1920x720): under the plan, at the left ENERGIA over INTERNET, at the right VEÍCULOS
+    # NA OBRA (pedido Eduardo 09/12/2026: VENCIMENTOS got the whole second column). The vehicles
+    # card is a picture drawn by the rotation thread (veic_card) and pasted at the end.
     ei_on = "ups" in SOURCES and H >= 700
+    if ei_on or VEIC_ON:
+        pe = top + PLANO_H + gap
+        boxes["plano"] = (x4, top, W - pad, top + PLANO_H)
     if ei_on:
-        boxes["plano"] = (x4, top, W - pad, bot - EI_H - gap)
-        boxes["ei"] = (x4, bot - EI_H, W - pad, bot)
-    # VEÍCULOS NA OBRA (30/11/2026): the foot of the VENCIMENTOS column; the card itself is a
-    # picture drawn by the rotation thread (veic_card) and pasted at the end
-    if VEIC_ON:
-        boxes["venc"] = (x2, top, x2 + w2, VEIC_GEO[1] - gap)
+        xe, meio = (x4 + EI_W if VEIC_ON else W - pad), (pe + bot) // 2
+        boxes["energia"] = (x4, pe, xe, meio - gap // 2)
+        boxes["internet"] = (x4, meio + gap // 2, xe, bot)
     for b in boxes.values():
         dr.rounded_rectangle(b, radius=10, fill=CARD, outline=LINE)
 
@@ -1101,9 +1437,9 @@ def render() -> Image.Image:
 
     # 2 — titles falling due
     d = CACHE["venc"]["data"]
-    # Next to VEÍCULOS NA OBRA the card is ~240 px tall: smaller type (pedido Eduardo 30/11/2026: at
-    # least three titles with their PAGAR / A CONFERIR line), and the "older open titles" count goes
-    # up to the title line instead of taking a line of its own.
+    # Tall band: smaller type (pedido Eduardo 30/11/2026; since 09/12/2026 the card has the whole column,
+    # six titles with their PAGAR / A CONFERIR line fit), and the "older open titles" count goes up
+    # to the title line instead of taking a line of its own.
     cv = VEIC_ON
     fb, fbs = (font(F_BODY, 20), font(F_BODY, 16)) if cv else (f_b, f_bs)
     LN, LS, LSEC, LPLUS = (24, 22, 24, 22) if cv else (28, 29, 27, 26)
@@ -1220,29 +1556,39 @@ def render() -> Image.Image:
 
         # Before an open title falling due is left out, its guidance gives up lines - one at a
         # time, the tallest (then the later) first - down to one line each.
+        # Approved payments still without a due date (07/12/2026) keep the room of their section
+        # header and ONE item at the foot of the card, whatever the dated titles need: a dated title
+        # that does not fit goes into its section's "+ N" line, the waiting one stays visible.
+        esp = d.get("aguardando") or []
+        res = LSEC + LN + LS + 4 if esp else 0
+        ye_d = ye - res
         abertos = [t for t in avencer if not t["agendado"]]
         so_abertos = [{i for i, t in enumerate(avencer) if not t["agendado"]}, set()]
-        while abertos and altura(so_abertos) > ye - y:
+        while abertos and altura(so_abertos) > ye_d - y:
             alto = max(abertos, key=lambda t: (orient(t, False, False), t["venc"]))
             if maxl.get(id(alto), 3) == 1:
                 break
             maxl[id(alto)] = maxl.get(id(alto), 3) - 1
 
-        # an open title beyond the VENC_DIAS week (28/11/2026) waits behind the overdue open ones
+        # an open title beyond the VENC_DIAS week (28/11/2026) waits behind the overdue open ones.
+        # Inside each group of A VENCER the titles marked PAGAR are offered the room first (pedido
+        # Eduardo 09/12/2026: an AGUARDANDO title - boleto still to come - took the only free row while
+        # a second PAGAR one sat in the "+ N" line); the visible ones are still drawn in date order.
+        pag = sorted(range(len(avencer)), key=lambda i: (avencer[i].get("pagar") != "sim", i))
         perto = (hoje + dt.timedelta(days=VENC_DIAS)).isoformat()
-        fila = ([(0, i) for i, t in enumerate(avencer) if not t["agendado"] and t["venc"] <= perto]
+        fila = ([(0, i) for i in pag if not avencer[i]["agendado"] and avencer[i]["venc"] <= perto]
                 + [(1, i) for i, t in enumerate(vencidos) if not t["agendado"]]
-                + [(0, i) for i, t in enumerate(avencer) if not t["agendado"] and t["venc"] > perto]
+                + [(0, i) for i in pag if not avencer[i]["agendado"] and avencer[i]["venc"] > perto]
                 + [(0, i) for i, t in enumerate(avencer) if t["agendado"]]
                 + [(1, i) for i, t in enumerate(vencidos) if t["agendado"]])
         for si, i in fila:
             pick[si].add(i)
-            if altura(pick) > ye - y:
+            if altura(pick) > ye_d - y:
                 pick[si].discard(i)
         for (titulo, lista, late), k in zip(secs, pick):
             if not lista and late:
                 continue
-            if y + LSEC + LPLUS > ye:
+            if y + LSEC + LPLUS > ye_d:
                 break
             dr.text((xa, y), titulo, font=f_s, fill=RED if late else DIM)
             sem = sum(1 for t in lista if not t["agendado"])
@@ -1265,6 +1611,46 @@ def render() -> Image.Image:
                 dr.text((xa, y), fit(dr, f"+ {len(resto)}{nota} · R$ {brl(sum(x['valor'] for x in resto))}",
                                      fbs, int(xb - xa)), font=fbs, fill=(RED if late else AMBER) if sa else DIM)
                 y += LPLUS
+            y += 4
+        # AGUARDANDO ENTREGA/NF (pedido Eduardo 07/12/2026): approved payments with no due date yet -
+        # supplier, amount, expected date ("sem data" when unknown) and what it is about. Blue, never
+        # "pagar" nor overdue; as many as fit, the rest in one "+ N" line.
+        if esp and y + LSEC + LN + LS <= ye:
+            tot = f"{len(esp)} · R$ {brl(sum(t['valor'] for t in esp))}" if len(esp) > 1 else ""
+            dr.text((xa, y), "AGUARDANDO ENTREGA/NF", font=f_s, fill=BLUE)
+            if tot:
+                dr.text((xb - dr.textlength(tot, font=f_s), y), tot, font=f_s, fill=BLUE)
+            y += LSEC
+            for i, t in enumerate(esp):
+                falta = len(esp) - i
+                if y + LN + LS + (LPLUS if falta > 1 else 0) > ye and i:
+                    resto = esp[i:]
+                    dr.text((xa, y), fit(dr, f"+ {len(resto)} aguardando · R$ {brl(sum(x['valor'] for x in resto))}",
+                                         fbs, int(xb - xa)), font=fbs, fill=BLUE)
+                    y += LPLUS
+                    break
+                y0 = y
+                v = "R$ " + brl(t["valor"]) if t["valor"] else "valor a definir"
+                vw = dr.textlength(v, font=fb)
+                dr.text((xb - vw, y), v, font=fb, fill=FG)
+                dr.text((xa, y), fit(dr, t["quem"], fb, int(xb - xa - vw - 14)), font=fb, fill=FG)
+                y += LN
+                pv = dt.date.fromisoformat(t["previsto"]) if t.get("previsto") else None
+                # an open delivery in the Diário = not delivered yet, whatever its date (late or "a definir")
+                st = ("aguardando entrega" if (pv and pv >= hoje) or (t.get("previsto_fonte") or "").startswith("diário")
+                      else "aguardando NF")
+                sw = dr.textlength(st, font=fbs)
+                dr.ellipse((xb - sw - 20, y + 5, xb - sw - 10, y + 15) if cv else (xb - sw - 22, y + 6, xb - sw - 10, y + 18),
+                           fill=BLUE)
+                dr.text((xb - sw, y), st, font=fbs, fill=BLUE)
+                quando = f"entrega {WD_PT[pv.weekday()]} {pv:%d/%m}" if pv else "sem data"
+                sobre = t.get("desc_card") or t.get("descricao") or t["o_que"]
+                dr.text((xa, y), fit(dr, f"{quando} · {sobre}", fbs, int(xb - xa - sw - 34)), font=fbs, fill=DIM)
+                y += LS
+                zonas.append({"x": int(xa), "y": int(y0), "w": int(xb - xa), "h": int(y - y0),
+                              "titulo": f"{t['quem']} · R$ {brl(t['valor'])} · {quando} · aguardando entrega/NF",
+                              "pagar": f"AGUARDANDO — {t['desc_card']}" if t.get("desc_card") else "",
+                              "texto": t.get("obs", "")})
             y += 4
         # The room the tall panel leaves (28/11/2026): the open titles OLDER than the window, one
         # line each, most recent first - until then only the count and the sum at the bottom.
@@ -1289,6 +1675,9 @@ def render() -> Image.Image:
     # to show twice: the truck and the item). Checked box = the supplier was identified today
     # (camera + Claudinho >= HOJE_CONF, or a tagged device on the Wi-Fi) - presence, NOT "done":
     # green stays for what a Diário recorded.
+    # Smaller type in this card (pedido Eduardo 09/12/2026): 20/17 px, the sizes VENCIMENTOS uses next to
+    # VEÍCULOS NA OBRA, instead of 24/20 - long items took three lines and pushed the concluded ones out.
+    f3b, f3s = font(F_BODY, 20), font(F_BODY, 17)
     dj = CACHE["diario"]["data"]
     xa, y, xb, ye = head("entregas", "FORNECEDORES NA OBRA", f"{WD_PT[now.weekday()]} {now:%d/%m}", "diario")
     if dj:
@@ -1309,45 +1698,45 @@ def render() -> Image.Image:
         hj = CACHE["hoje"]["data"]
         hd = dt.date.fromisoformat(hj["dia"]) if hj else now.date()
         antes = hd.isoformat() > dj["date"]             # tonight's Diário is not out yet
-        presentes = _presentes(hj["caminhoes"] if hj and antes else [], falta,
+        presentes = _presentes(_com_concretagem(hj["caminhoes"], hj.get("concretagem")) if hj and antes else [], falta,
                                CACHE["rede"]["data"] if antes and hd == now.date() else None, hd, now)
         if presentes:
             dr.text((xa, y), "PRESENTE HOJE" if hd == now.date() else f"PRESENTE {WD_PT[hd.weekday()].upper()} {hd:%d/%m}",
                     font=f_s, fill=DIM)
             fonte = " · ".join(x for x in ("pela câmera" if any(not r.get("rede") for r in presentes) else "",
                                            "pela rede" if any(r.get("rede") for r in presentes) else "") if x)
-            dr.text((xb - dr.textlength(fonte, font=f_bs), y + 2), fonte, font=f_bs, fill=BLUE)
+            dr.text((xb - dr.textlength(fonte, font=f3s), y + 2), fonte, font=f3s, fill=BLUE)
             y += 27
             for i, r in enumerate(presentes):
-                if y + 56 > ye - 120:                    # always leave room for the Diário's sections
-                    dr.text((xa, y - 2), f"+ {len(presentes) - i}", font=f_bs, fill=DIM)
+                if y + 46 > ye - 120:                    # always leave room for the Diário's sections
+                    dr.text((xa, y - 2), f"+ {len(presentes) - i}", font=f3s, fill=DIM)
                     y += 24
                     break
                 ok = r["box"] == "ok"                    # confirmed in the group: green ✓ (Eduardo 20/11/2026)
                 on = r["box"] == "on" or ok
                 cc = GREEN if ok else BLUE if on else AMBER if r["box"] == "fraco" else DIM
-                dr.rounded_rectangle((xa - 1, y + 8, xa + 15, y + 24), radius=3, fill=cc if on else None, outline=cc, width=2)
+                dr.rounded_rectangle((xa - 1, y + 6, xa + 13, y + 20), radius=3, fill=cc if on else None, outline=cc, width=2)
                 if on:
-                    dr.line([(xa + 3, y + 16), (xa + 6, y + 20), (xa + 12, y + 12)], fill=CARD, width=3)
-                dr.text((xa + 24, y), fit(dr, r["titulo"], f_b, tw), font=f_b, fill=FG)
-                y += 28
-                sw = dr.textlength(r["st"], font=f_bs)
-                dr.text((xb - sw, y), r["st"], font=f_bs, fill=BLUE if on else DIM)
+                    dr.line([(xa + 2, y + 13), (xa + 5, y + 17), (xa + 10, y + 9)], fill=CARD, width=3)
+                dr.text((xa + 24, y), fit(dr, r["titulo"], f3b, tw), font=f3b, fill=FG)
+                y += 24
+                sw = dr.textlength(r["st"], font=f3s)
+                dr.text((xb - sw, y), r["st"], font=f3s, fill=BLUE if on else DIM)
                 det = r["det"]                           # no room: drop the last note rather than cut a word
-                while " · " in det and dr.textlength(det, font=f_bs) > tw - sw - 12:
+                while " · " in det and dr.textlength(det, font=f3s) > tw - sw - 12:
                     det = det.rsplit(" · ", 1)[0]
-                dr.text((xa + 24, y), fit(dr, det, f_bs, int(tw - sw - 12)), font=f_bs,
+                dr.text((xa + 24, y), fit(dr, det, f3s, int(tw - sw - 12)), font=f3s,
                         fill=GREEN if ok else AMBER if r["box"] == "fraco" else DIM)
-                y += 28
+                y += 22
             y += 4
 
         def bloco(e: dict, done: bool, maxl: int, draw: bool) -> int:
             """Height of one delivery; draws it at y when asked."""
             c = GREEN if done else col.get(e["status"], DIM)
             dia = e.get("_dia", dd)
-            lines = wrap(dr, e["o_que"], f_b, tw)
+            lines = wrap(dr, e["o_que"], f3b, tw)
             if len(lines) > maxl:
-                lines = lines[:maxl - 1] + [fit(dr, " ".join(lines[maxl - 1:]), f_b, tw)]
+                lines = lines[:maxl - 1] + [fit(dr, " ".join(lines[maxl - 1:]), f3b, tw)]
             # The Diário writes from its own day ("executada ontem"): on the panel, days later, that
             # reads wrong - relative words become that day's date. And it often says the same thing
             # twice ("no canteiro até 19/11" / "no canteiro"): a concluded item shows it ONCE, in
@@ -1367,36 +1756,36 @@ def render() -> Image.Image:
             if done and not re.search(r"\d{1,2}/\d{1,2}", st):   # every concluded item says its day
                 st = f"{WD_PT[dia.weekday()]} {dia:%d/%m}"
             det = " · ".join(t for t in (re.sub(r"^CON-\d+\w?\s*", "", e["contrato"]).strip("—-– "), prev) if t)
-            sw = dr.textlength(st, font=f_bs)
+            sw = dr.textlength(st, font=f3s)
             # A short status sits on the right of the grey line. A long one ("'marcar a
             # concretagem' é item do plano", 16/11/2026) left the grey text no room and was drawn
             # over it: past half of the width the status takes its own line(s) under the grey text.
             largo = sw > tw * 0.5
             dw = tw if largo else int(tw - sw - 14)
-            dl = wrap(dr, det, f_bs, dw)[:2] if det else []
+            dl = wrap(dr, det, f3s, dw)[:2] if det else []
             if len(dl) == 2:
-                dl[1] = fit(dr, " ".join(wrap(dr, det, f_bs, dw)[1:]), f_bs, tw)
-            sl = wrap(dr, st, f_bs, tw)[:2] if largo else []
+                dl[1] = fit(dr, " ".join(wrap(dr, det, f3s, dw)[1:]), f3s, tw)
+            sl = wrap(dr, st, f3s, tw)[:2] if largo else []
             if len(sl) == 2:
-                sl[1] = fit(dr, " ".join(wrap(dr, st, f_bs, tw)[1:]), f_bs, tw)
+                sl[1] = fit(dr, " ".join(wrap(dr, st, f3s, tw)[1:]), f3s, tw)
             if draw:
                 if done or e["status"] in col:
-                    dr.ellipse((xa, y + 9, xa + 14, y + 23), fill=c)
+                    dr.ellipse((xa, y + 7, xa + 12, y + 19), fill=c)
                 else:                                   # expected, nothing happened yet: hollow
-                    dr.ellipse((xa, y + 9, xa + 14, y + 23), fill=None, outline=DIM, width=2)
+                    dr.ellipse((xa, y + 7, xa + 12, y + 19), fill=None, outline=DIM, width=2)
                 yy = y
                 for ln in lines:
-                    dr.text((xa + 24, yy), ln, font=f_b, fill=FG)
-                    yy += 28
+                    dr.text((xa + 24, yy), ln, font=f3b, fill=FG)
+                    yy += 24
                 if not largo:
-                    dr.text((xb - sw, yy), st, font=f_bs, fill=c)
+                    dr.text((xb - sw, yy), st, font=f3s, fill=c)
                 for ln in dl:
-                    dr.text((xa + 24, yy), ln, font=f_bs, fill=DIM)
-                    yy += 25
+                    dr.text((xa + 24, yy), ln, font=f3s, fill=DIM)
+                    yy += 21
                 for ln in sl:
-                    dr.text((xa + 24, yy), ln, font=f_bs, fill=c)
-                    yy += 25
-            return 28 * len(lines) + 25 * max(1, len(dl) + len(sl)) + 9
+                    dr.text((xa + 24, yy), ln, font=f3s, fill=c)
+                    yy += 21
+            return 24 * len(lines) + 21 * max(1, len(dl) + len(sl)) + 8
 
         secs = [("PREVISTO", falta, False, f"diário de {WD_PT[dd.weekday()]} {dd:%d/%m}"),
                 ("CONCLUÍDO RECENTEMENTE", feitos, True, "")]
@@ -1413,21 +1802,22 @@ def render() -> Image.Image:
                 break
             dr.text((xa, y), titulo, font=f_s, fill=DIM)
             if nota:
-                dr.text((xb - dr.textlength(nota, font=f_bs), y + 2), nota, font=f_bs, fill=DIM)
+                dr.text((xb - dr.textlength(nota, font=f3s), y + 2), nota, font=f3s, fill=DIM)
             y += 27
             if not lista:
-                dr.text((xa, y), "nada previsto no último diário", font=f_bs, fill=DIM)
+                dr.text((xa, y), "nada previsto no último diário", font=f3s, fill=DIM)
                 y += 30
             for i, e in enumerate(lista):
                 h = bloco(e, done, maxl, False)
                 if y + h > ye:
-                    dr.text((xa, y - 4), f"+ {len(lista) - i}", font=f_bs, fill=DIM)
+                    dr.text((xa, y - 4), f"+ {len(lista) - i}", font=f3s, fill=DIM)
                     break
                 bloco(e, done, maxl, True)
                 y += h
             y += 6
 
-    # 4 — week plan
+    # 4 — week plan (type 24 -> 18 on 09/12/2026, pedido Eduardo: a shorter card, VEÍCULOS under it)
+    p_b, p_s, p_h, p_x = font(F_BODY, 18), font(F_BODY, 16), font(F_SEMI, 18), font(F_HEAD, 24)
     pl = CACHE["plano"]["data"]
     xa, y, xb, ye = head("plano", f"PLANO DA SEMANA {pl['week']}" if pl else "PLANO DA SEMANA", pl["range"] if pl else "", "plano")
     if pl:
@@ -1441,195 +1831,171 @@ def render() -> Image.Image:
         real = [dict(r, item=r["t"]) for r in (pl.get("real") or [])]
         usados: set[int] = set()
         # two lines per item when all of them fit - counting only the items that need the second
-        _pw = int(xb - xa - 24 - 150)
-        pmax = 2 if y + sum(30 + (28 if len(wrap(dr, i, f_b, _pw)) > 1 else 0) for i in itens) <= ye else 1
+        _pw = int(xb - xa - 20 - 150)
+        pmax = 2 if y + sum(23 + (21 if len(wrap(dr, i, p_b, _pw)) > 1 else 0) for i in itens) <= ye else 1
         for it in itens:
-            if y + 30 > ye:
+            if y + 23 > ye:
                 break
             rm = _match(it, real) if real else None
             if rm:
                 usados.add(id(rm))
             if rm and rm["x"]:
-                dr.ellipse((xa, y + 9, xa + 14, y + 23), fill=None, outline=RED, width=2)
-                txt = fit(dr, it, f_b, int(xb - xa - 24))
-                dr.text((xa + 24, y), txt, font=f_b, fill=DIM)
-                dr.line((xa + 24, y + 17, xa + 24 + dr.textlength(txt, font=f_b), y + 17), fill=DIM, width=2)
-                y += 30
+                dr.ellipse((xa, y + 7, xa + 11, y + 18), fill=None, outline=RED, width=2)
+                txt = fit(dr, it, p_b, int(xb - xa - 20))
+                dr.text((xa + 20, y), txt, font=p_b, fill=DIM)
+                dr.line((xa + 20, y + 13, xa + 20 + dr.textlength(txt, font=p_b), y + 13), fill=DIM, width=2)
+                y += 23
                 continue
             m = {"status": "ok", "status_label": ""} if rm else _match(it, marks)
             c = col.get(m["status"], DIM) if m else LINE
-            dr.ellipse((xa, y + 9, xa + 14, y + 23), fill=c if m else None, outline=c if m else DIM, width=2)
+            dr.ellipse((xa, y + 7, xa + 11, y + 18), fill=c if m else None, outline=c if m else DIM, width=2)
             st = m["status_label"] if m and m["status"] != "ok" else ""   # green dot says "concluído"
-            sw = dr.textlength(st, font=f_bs) if st else 0
+            sw = dr.textlength(st, font=p_s) if st else 0
             if st:
-                dr.text((xb - sw, y + 3), st, font=f_bs, fill=c)
-            pw = int(xb - xa - 24 - sw - (14 if st else 0))
-            lns = wrap(dr, it, f_b, pw)
+                dr.text((xb - sw, y + 2), st, font=p_s, fill=c)
+            pw = int(xb - xa - 20 - sw - (14 if st else 0))
+            lns = wrap(dr, it, p_b, pw)
             if len(lns) > pmax:
-                lns = lns[:pmax - 1] + [fit(dr, " ".join(lns[pmax - 1:]), f_b, pw)]
+                lns = lns[:pmax - 1] + [fit(dr, " ".join(lns[pmax - 1:]), p_b, pw)]
             for ln in lns:
-                dr.text((xa + 24, y), ln, font=f_b, fill=FG)
-                y += 28
+                dr.text((xa + 20, y), ln, font=p_b, fill=FG)
+                y += 21
             y += 2
         # What was done beyond the plan is listed in full, under its own heading - it comes before
         # next week's plan, which only gets the room that is left (pedido Eduardo 15/11/2026).
         extras = [r for r in real if id(r) not in usados and not r["x"]]
-        if extras and y + 28 + 28 <= ye:
+        if extras and y + 22 + 28 <= ye:
             y += 4
-            dr.text((xa, y), f"ALÉM DO PLANO — {len(extras)} FEITO{'S' if len(extras) > 1 else ''}", font=f_s, fill=GREEN)
-            y += 28
+            dr.text((xa, y), f"ALÉM DO PLANO — {len(extras)} FEITO{'S' if len(extras) > 1 else ''}", font=p_h, fill=GREEN)
+            y += 22
             for i, r in enumerate(extras):
-                if y + 28 > ye:
-                    dr.text((xa + 24, y - 2), f"+ {len(extras) - i}", font=f_bs, fill=DIM)
+                if y + 22 > ye:
+                    dr.text((xa + 20, y - 2), f"+ {len(extras) - i}", font=p_s, fill=DIM)
                     break
-                lns = wrap(dr, r["t"], f_b, int(xb - xa - 24))
-                if y + 28 * len(lns) > ye:            # no room for the whole text: one line, cut
-                    lns = [fit(dr, r["t"], f_b, int(xb - xa - 24))]
-                dr.text((xa + 1, y - 3), "+", font=f_t, fill=GREEN)
+                lns = wrap(dr, r["t"], p_b, int(xb - xa - 20))
+                if y + 22 * len(lns) > ye:            # no room for the whole text: one line, cut
+                    lns = [fit(dr, r["t"], p_b, int(xb - xa - 20))]
+                dr.text((xa + 1, y - 3), "+", font=p_x, fill=GREEN)
                 for ln in lns:
-                    dr.text((xa + 24, y), ln, font=f_b, fill=FG)
-                    y += 28
+                    dr.text((xa + 20, y), ln, font=p_b, fill=FG)
+                    y += 22
                 y += 1
         nx = pl.get("proxima")
-        if nx and y + 60 < ye:
+        if nx and y + 46 < ye:
             y += 6
-            dr.text((xa, y), f"PRÓXIMA — SEMANA {nx['week']} ({nx['range']})", font=f_s, fill=DIM)
-            y += 28
+            dr.text((xa, y), f"PRÓXIMA — SEMANA {nx['week']} ({nx['range']})", font=p_h, fill=DIM)
+            y += 22
             for it in nx["itens"]:
-                if y + 26 > ye:
+                if y + 20 > ye:
                     break
-                dr.text((xa, y), fit(dr, "· " + it, f_bs, int(xb - xa)), font=f_bs, fill=DIM)
-                y += 26
-    # 5 — ENERGIA E INTERNET of the canteiro (28/11/2026): the nobreak and the internet in the same
-    # grammar - now · outages in 24 h / 7 d / 30 d - over two aligned 24 h strips, so an internet
-    # outage under a power outage reads as cause and effect; then the outages themselves.
+                dr.text((xa, y), fit(dr, "· " + it, p_s, int(xb - xa)), font=p_s, fill=DIM)
+                y += 20
+    # 5 — ENERGIA and INTERNET of the canteiro (28/11/2026; two small cards since 09/12/2026, 106 px
+    # wide so VEÍCULOS NA OBRA has the room): the same grammar in both - now · outages in 24 h · when
+    # the last one was and how long · the last 24 h as a strip, one over the other, so an internet
+    # outage under a power outage reads as cause and effect. The counts of 7 d / 30 d and the list of the
+    # outages with their causes left the panel that day: /painel.json `link`. The big number of both is
+    # the availability of the last 7 days; the nobreak's charge is the thin vertical bar of ENERGIA,
+    # no value (pedido Eduardo 09/12/2026: "98%" read as an uptime and was the battery).
     if ei_on:
         u, ant = CACHE["ups"]["data"], CACHE["antena"]["data"]
-        xa, y, xb, ye = head("ei", "ENERGIA E INTERNET", "canteiro", "ups")
         agora = time.time()
         lk = link_resumo(agora)
-        f_n2, f_x = font(F_HEAD, 46), font(F_BODY, 15)
-        GREY = (104, 112, 126)
+        f_h, f_n2, f_n3 = font(F_HEAD, 22), font(F_HEAD, 31), font(F_HEAD, 22)
+        f_m, f_x = font(F_BODY, 14), font(F_BODY, 13)
+        hoje_d = dt.datetime.fromtimestamp(agora, TZ).date()
 
-        def faixa(y: int, num: str, cor, l1: str, c1, l2: str, cont: list) -> None:
-            dr.text((xa, y - 6), num, font=f_n2, fill=cor)
-            nw = max(dr.textlength(num, font=f_n2), 96)
-            x = xb
-            for n, lab in zip(cont[::-1], ("30 d", "7 d", "24 h")):
-                nt = "—" if n is None else str(n)
-                bw = max(dr.textlength(nt, font=f_t), dr.textlength(lab, font=f_bs)) + 6
-                dr.text((x - bw / 2 - dr.textlength(nt, font=f_t) / 2, y - 6), nt, font=f_t,
-                        fill=DIM if n is None else RED if n else GREEN)
-                dr.text((x - bw / 2 - dr.textlength(lab, font=f_bs) / 2, y + 27), lab, font=f_bs, fill=DIM)
-                x -= bw + 12
-            tw = int(x - (xa + nw + 12) - 4)
-            dr.text((xa + nw + 12, y), fit(dr, l1, f_b, tw), font=f_b, fill=c1)
-            dr.text((xa + nw + 12, y + 27), fit(dr, l2, f_bs, tw), font=f_bs, fill=DIM)
-
-        # energy
-        if u:
-            batt, st, ep = u.get("batt"), u.get("state"), u.get("episode")
-            bc = DIM if batt is None else GREEN if batt >= 50 else AMBER if batt >= 20 else RED
-            if st == "battery":
-                l1, c1 = f"NA BATERIA desde {hhmm(ep['start_ts']) if ep else '?'}", RED
-            elif st == "returning":
-                l1, c1 = "energia voltando", AMBER
-            elif st == "grid":
-                l1, c1 = "na rede elétrica", FG
-            else:
-                l1, c1 = "nobreak sem comunicação", AMBER
-            rt = u.get("runtime_s")
-            jan = u.get("janelas") or {}
-            faixa(y, "—" if batt is None else f"{batt:.0f}%", bc, l1, c1,
-                  "nobreak · autonomia " + (f"~{int(rt // 60)} min" if rt else "—"),
-                  [(jan.get(k) or {}).get("activations", 0) for k in ("24h", "7d", "30d")])
-        else:
-            faixa(y, "—", DIM, "nobreak sem dados", AMBER, age_txt("ups")[0], [None, None, None])
-        y += 58
-        # internet: availability measured from Blumenau; the antenna says how it is doing
-        disp = lk["7d"]["disp"]
-        dias = (agora - lk["desde"]) / 86400
-        dtxt = "—" if disp is None else ("100%" if disp >= 99.995 else f"{disp:.1f}%".replace(".", ","))
-        dc = DIM if disp is None else GREEN if disp >= 99 else AMBER if disp >= 95 else RED
-        a0 = (ant or {}).get("agora") or {}
-        if lk["fora"]:
-            l1, c1 = f"SEM CONTATO desde {hhmm(lk['eps'][-1][0])}", RED
-        elif ant and not a0:
-            l1, c1 = "antena sem resposta", AMBER
-        else:
-            l1, c1 = "Starlink online", FG
-        l2 = " · ".join(x for x in (
-            f"{min(7, max(1, round(dias)))} d" if dias >= 1 else "desde hoje",
-            f"{a0['lat_ms']:.0f} ms" if a0.get("lat_ms") else "",
-            f"perda {100 * a0['perda']:.1f}%".replace(".", ",") if a0.get("perda") else "",
-            "de Blumenau") if x)
-        faixa(y, dtxt, dc, l1, c1, l2, [lk[k]["n"] for k in ("24h", "7d", "30d")])
-        y += 62
-        # the two strips
-        gx0, gx1 = xa + 70, xb
-        px = lambda ts: gx0 + (gx1 - gx0) * max(0.0, min(1.0, (ts - (agora - 86400)) / 86400))
-
-        def tira(y: int, nome: str, vivo_desde: float | None, trechos: list) -> None:
-            dr.text((xa, y - 3), nome, font=f_x, fill=GREY)
-            dr.rectangle((gx0, y, gx1, y + 12), fill=(38, 44, 54))           # no record
-            if vivo_desde is not None and vivo_desde < agora:
-                dr.rectangle((px(vivo_desde), y, gx1, y + 12), fill=(30, 74, 48))
-            for a, b, cor in trechos:
-                if b > agora - 86400:
-                    dr.rectangle((px(a), y, max(px(b), px(a) + 2), y + 12), fill=cor)
-
-        uq = (u or {}).get("quedas") or []
-        tira(y, "energia", (u or {}).get("desde"),
-             [(q["start_ts"], q.get("end_ts") or agora, RED) for q in uq])
-        y += 17
-        ruins = [(m["ts"], m["ts"] + 60, AMBER) for m in (ant or {}).get("minutos") or []
-                 if m["ok"] and ((m.get("s_sem_link") or 0) >= 5 or (m.get("perda") or 0) >= 0.05)]
-        tira(y, "internet", lk["desde"], ruins + [(e[0], e[1] or agora, RED) for e in lk["eps"]])
-        y += 16
-        for hh in (18, 12, 6):
-            dr.text((px(agora - hh * 3600) - 10, y), f"-{hh}h", font=f_x, fill=GREY)
-        dr.text((gx1 - dr.textlength("agora", font=f_x), y), "agora", font=f_x, fill=GREY)
-        y += 22
-        # the outages, both kinds, most recent first
         def dur(s: float) -> str:
             return f"{int(s // 3600)} h {int(s % 3600 // 60):02d}" if s >= 3600 else \
-                f"{int(s // 60)} min" if s >= 60 else f"{int(s)} s"
-        linhas = []
-        for q in uq:
-            fim = q.get("end_ts")
-            mb = q.get("min_batt")
-            linhas.append((q["start_ts"], fim, RED if q.get("low_battery") or not fim else AMBER, "energia",
-                           "nobreak " + ("esgotando" if q.get("low_battery") else "segurou")
-                           + (f" · mín. {mb:.0f}%" if mb is not None else "")))
-        for e in lk["eps"]:
-            linhas.append((e[0], e[1], RED, "internet", link_causa(e, u, ant)))
-        for ev in (ant or {}).get("eventos") or []:      # seen by the antenna only (Blumenau did not notice)
-            if ev.get("ev") == "antena_queda" and ev.get("inicio") and not any(
-                    e[0] - 60 <= ev["inicio"] <= (e[1] or agora) + 60 for e in lk["eps"]):
-                linhas.append((ev["inicio"], ev["inicio"] + (ev.get("s") or 0), AMBER, "internet",
-                               "satélite · " + str(ev.get("causa") or "").replace("_", " ").lower()))
-        linhas.sort(key=lambda r: r[0], reverse=True)
-        if not linhas:
-            d0 = min(x for x in ((u or {}).get("desde"), lk["desde"]) if x)
-            dr.text((xa, y), f"nenhuma queda de energia ou de internet registrada", font=f_bs, fill=DIM)
-            dr.text((xa, y + 25), f"energia desde {dt.datetime.fromtimestamp((u or {}).get('desde') or d0, TZ):%d/%m}"
-                                  f" · internet desde {dt.datetime.fromtimestamp(lk['desde'], TZ):%d/%m %H:%M}",
-                    font=f_bs, fill=GREY)
-        hoje_d = dt.datetime.fromtimestamp(agora, TZ).date()
-        for ini, fim, cor, quem, causa in linhas:
-            if y + 25 > ye + 8:
-                break
-            di = dt.datetime.fromtimestamp(ini, TZ)
-            dia = "" if di.date() == hoje_d else f"{di:%d/%m} "
-            ate = "em curso" if not fim else f"{dt.datetime.fromtimestamp(fim, TZ):%H:%M}"
-            esq = f"{dia}{di:%H:%M}→{ate}  {quem}"
-            dr.ellipse((xa, y + 7, xa + 12, y + 19), fill=cor)
-            dr.text((xa + 20, y), esq, font=f_bs, fill=FG)
-            d = " · ".join(x for x in (dur((fim or agora) - ini), causa) if x)
-            room = int(xb - xa - 34 - dr.textlength(esq, font=f_bs))
-            d = fit(dr, d, f_bs, room)
-            dr.text((xb - dr.textlength(d, font=f_bs), y), d, font=f_bs, fill=DIM)
-            y += 25
+                f"{round(s / 60)} min" if s >= 60 else f"{int(s)} s"
+
+        def mini(nome: str, num: str, cor, l1: str, c1, n24: int | None, desde: float | None,
+                 quedas: list, ruins: list = (), carga: float | None = None) -> None:
+            """quedas: [(start, end or None)], any order; ruins: [(start, end)] painted amber."""
+            x0, y0, x1, _ = boxes[nome.lower()]
+            xa, xb = x0 + 10, x1 - 10
+            dr.text((xa, y0 + 9), nome, font=f_h, fill=AMBER)
+            dr.line((xa, y0 + 42, xb, y0 + 42), fill=LINE, width=2)
+            xs = xb
+            if carga is not None:                       # battery: green, amber < 50 %, red < 20 % (the alert's limit)
+                xs = xb - 13
+                bx, b0, b1 = xb - 9, y0 + 54, y0 + 102
+                dr.rectangle((bx + 3, b0 - 4, xb - 3, b0 - 1), fill=(84, 92, 106))
+                dr.rounded_rectangle((bx, b0, xb, b1), radius=2, fill=(38, 44, 54), outline=(84, 92, 106))
+                alt = round((b1 - b0 - 4) * max(0.0, min(1.0, carga / 100)))
+                if alt:
+                    dr.rectangle((bx + 2, b1 - 2 - alt, xb - 2, b1 - 2),
+                                 fill=GREEN if carga >= 50 else AMBER if carga >= 20 else RED)
+            dr.text((xa, y0 + 46), num, font=f_n2, fill=cor)
+            dr.text((xa, y0 + 86), fit(dr, l1, f_m, int(xs - xa)), font=f_m, fill=c1)
+            nt = "—" if n24 is None else str(n24)
+            dr.text((xa, y0 + 104), nt, font=f_n3, fill=DIM if n24 is None else RED if n24 else GREEN)
+            x = xa + dr.textlength(nt, font=f_n3) + 5
+            dr.text((x, y0 + 113), fit(dr, "quedas 24 h", f_x, int(xb - x) + 2), font=f_x, fill=DIM)
+            # the last outage: "última queda" (or its day), then when and how long
+            if quedas:
+                t0, t1 = max(quedas, key=lambda q: q[0])
+                d0 = dt.datetime.fromtimestamp(t0, TZ)
+                if t1:
+                    dr.text((xa, y0 + 133), "última queda" if d0.date() == hoje_d else f"última {d0:%d/%m}", font=f_x, fill=DIM)
+                    dr.text((xa, y0 + 148), f"{d0:%H:%M} · {dur(t1 - t0)}", font=f_x, fill=(196, 203, 214))
+                else:
+                    dr.text((xa, y0 + 133), "em curso", font=f_x, fill=RED)
+                    dr.text((xa, y0 + 148), "desde " + (f"{d0:%H:%M}" if d0.date() == hoje_d else f"{d0:%d/%m}"), font=f_x, fill=RED)
+            elif desde:
+                dr.text((xa, y0 + 133), "sem quedas", font=f_x, fill=(196, 203, 214))
+                dr.text((xa, y0 + 148), f"desde {dt.datetime.fromtimestamp(desde, TZ):%d/%m}", font=f_x, fill=DIM)
+            y = y0 + 168
+            px = lambda ts: xa + (xb - xa) * max(0.0, min(1.0, (ts - (agora - 86400)) / 86400))
+            dr.rectangle((xa, y, xb, y + 10), fill=(38, 44, 54))             # no record
+            if desde is not None and desde < agora:
+                dr.rectangle((px(desde), y, xb, y + 10), fill=(30, 74, 48))
+            for t0, t1, c in [(*r, AMBER) for r in ruins] + [(q0, q1 or agora, RED) for q0, q1 in quedas]:
+                if t1 > agora - 86400:
+                    dr.rectangle((px(t0), y, max(px(t1), px(t0) + 2), y + 10), fill=c)
+
+        def pct(disp: float | None) -> tuple[str, tuple]:
+            if disp is None:
+                return "—", DIM
+            return ("100%" if disp >= 99.95 else f"{disp:.1f}%".replace(".", ","),
+                    GREEN if disp >= 99 else AMBER if disp >= 95 else RED)
+
+        if u:
+            batt, st, rt, jan = u.get("batt"), u.get("state"), u.get("runtime_s"), u.get("janelas") or {}
+            if st == "battery":
+                l1, c1 = (f"bat. {int(rt // 60)} min" if rt else "na bateria"), RED
+            elif st == "returning":
+                l1, c1 = "voltando", AMBER
+            elif st == "grid":
+                l1, c1 = "na rede", FG
+            else:
+                l1, c1 = "sem dados", AMBER
+            if age_txt("ups")[0]:
+                l1, c1 = "sem dados", AMBER
+            # 7 days (less while the record is younger) with power from the grid: from the outages
+            # themselves, the one in course included
+            ini = max(agora - 7 * 86400, u.get("desde") or agora)
+            qs = [(q["start_ts"], q.get("end_ts")) for q in u.get("quedas") or []]
+            ep = u.get("episode") or {}
+            if st == "battery" and ep.get("start_ts") and all(abs(t0 - ep["start_ts"]) > 60 for t0, _ in qs):
+                qs.append((ep["start_ts"], None))
+            fora = sum(max(0.0, (t1 or agora) - max(t0, ini)) for t0, t1 in qs)
+            num, nc = pct(None if agora - ini < 600 else 100.0 * (1 - fora / (agora - ini)))
+            mini("ENERGIA", num, nc, l1, c1, (jan.get("24h") or {}).get("activations", 0), u.get("desde"), qs, carga=batt)
+        else:
+            mini("ENERGIA", "—", DIM, "sem dados", AMBER, None, None, [])
+        # availability measured from Blumenau; the antenna says how it is doing
+        num, nc = pct(lk["7d"]["disp"])
+        a0 = (ant or {}).get("agora") or {}
+        if lk["fora"]:
+            l1, c1 = "sem contato", RED
+        elif ant and not a0:
+            l1, c1 = "sem leitura", AMBER          # the antenna does not answer
+        else:
+            l1, c1 = (f"{a0['lat_ms']:.0f} ms" if a0.get("lat_ms") else "online"), FG
+        ruins = [(m["ts"], m["ts"] + 60) for m in (ant or {}).get("minutos") or []
+                 if m["ok"] and ((m.get("s_sem_link") or 0) >= 5 or (m.get("perda") or 0) >= 0.05)]
+        mini("INTERNET", num, nc, l1, c1, lk["24h"]["n"], lk["desde"], [(e[0], e[1]) for e in lk["eps"]], ruins)
     with LOCK:
         ZONAS[:] = zonas
     if VEIC_ON:
@@ -1674,6 +2040,9 @@ def _presentes(caminhoes: list[dict], falta: list[dict], rede: dict | None, hd: 
     of that company is a row too (suppliers that come by car) - REDE_AVISO_FORA never shows."""
     out: list[dict] = []
     for t in caminhoes:
+        if t.get("concretagem"):                     # the pump counter's row (one per pour)
+            out.append(_linha_concretagem(t, falta))
+            continue
         ident = bool(t["empresa"])
         ult = t.get("ultima") or t["chegou"]          # last arrival of the row (same contract again)
         hh, mm = (int(x) for x in ult.split(":"))
@@ -2052,21 +2421,28 @@ def tv_loop_yuv(key: str) -> bytes | None:
 # Frigate sees a vehicle there, for as long as it does (an event open, or one ended less than
 # VEIC_PT2_HOLD_S ago: its events come in pieces with gaps of up to ~5 min, 30/11/2026), shown
 # live at one frame per second and held VEIC_LIVE_SLIDE_S (30 s) on screen each turn instead of
-# the 5 s of the other slides (pedido Eduardo 01/12/2026).
+# the 5 s of the other slides (pedido Eduardo 01/12/2026). A truck that was already parked when
+# Frigate restarted has no event at all, so the item also shows while canteiro-enquadra (the lens
+# service, which asks the Decisions API) says there is a vehicle there (15/12/2026).
 # The card is drawn HERE, as a picture (VEIC_GEO): the PNG carries the slide of its minute, /live
 # lays /veic/card.jpg over the PNG (and opens a big view on click), and the TV gets the same
 # picture as raw I420 (/veic/tv.json + /veic/tv/<key>.yuv), burned in by canteiro-mosaico.
 # Evidence, never state; the owner of a V-NNN never comes here (decision 0011).
 VEIC_ON = E("VEIC", "1") == "1" and H >= 700
-VEIC_H = int(E("VEIC_H", "376"))
-VEIC_GEO = (14 + 350 + 12, H - 10 - VEIC_H, 440, VEIC_H)        # x, y, w, h in the PNG (column 2, foot)
+# x, y, w, h in the PNG: foot of column 4, at the right of ENERGIA / INTERNET (1428, 322, 478, 388 in
+# the 1920x720 band; foot of column 2 until 09/12/2026). canteiro-mosaico's VEIC_X/Y/W/H must match;
+# all four even (I420).
+VEIC_GEO = (1310 + EI_W + 12, 10 + PLANO_H + 12, W - 14 - (1310 + EI_W + 12), H - 10 - (10 + PLANO_H + 12))
 VEIC_DIR = Path(E("VEIC_DIR", "/alertas"))                     # canteiro-alertas state, mounted read-only
 VEIC_S = int(E("VEIC_S", "20"))                                # re-read the day's vehicles
 VEIC_SLIDE_S = float(E("VEIC_SLIDE_S", "5"))
 VEIC_LIVE_SLIDE_S = float(E("VEIC_LIVE_SLIDE_S", "30"))        # the live PT2 item stays 30 s (Eduardo 01/12/2026)
 VEIC_NOVO_S = int(E("VEIC_NOVO_S", "600"))
+VEIC_MESMO_S = int(E("VEIC_MESMO_S", "1800"))   # unidentified car with the same description ≤ this from a shown one = it
 VEIC_PT2 = E("VEIC_PT2", "canteiro2_pt")                       # "" = no live item
 VEIC_PT2_HOLD_S = int(E("VEIC_PT2_HOLD_S", "300"))
+VEIC_PT2_LENTE = Path(E("VEIC_PT2_LENTE", "/enquadra/pt2.json"))   # what canteiro-enquadra publishes
+VEIC_PT2_LENTE_S = int(E("VEIC_PT2_LENTE_S", "420"))            # it looks at least every 5 min; older = ignored
 VEIC_PT2_LABELS = {s.strip() for s in E("VEIC_PT2_LABELS", "car,truck,bus").split(",") if s.strip()}
 VEIC_AGORA = E("VEIC_AGORA")                                    # "YYYY-MM-DDTHH:MM[:SS]": a fake clock (tests)
 VEIC_LOCK = threading.Lock()
@@ -2109,60 +2485,303 @@ def _jsonl(path: Path) -> list[dict]:
     return rows
 
 
+VEIC_CAD = {"mtime": 0.0, "doc": {}}
+
+
+def _cadastro() -> dict:
+    """``veiculos/painel/cadastro.json`` — written by home-ara ``scripts/veiculos_pagina.py painel``
+    (regra Eduardo 03/12/2026): per V-NNN the name in the cadastro ("Volkswagen Saveiro, branca")
+    and the COMPANY ("Superbeton") — never a person; per visit how it was linked on its own
+    ("continuação", "letreiro") and the PT2 photo accepted for it. Missing = the card falls back to
+    the camera's description and the fixed lens' crop."""
+    f = VEIC_DIR / "veiculos" / "painel" / "cadastro.json"
+    try:
+        mt = f.stat().st_mtime
+    except OSError:
+        return {}
+    if mt != VEIC_CAD["mtime"]:
+        try:
+            VEIC_CAD["doc"] = json.loads(f.read_text(encoding="utf-8"))
+            VEIC_CAD["mtime"] = mt
+        except ValueError:
+            pass
+    return VEIC_CAD["doc"]
+
+
+def aviso_veic_texto(empresa: str, hora: str) -> str:
+    return (f"\U0001F697 *{empresa} no canteiro* — {hora}\n"
+            f"_Aviso automático · veículo da {empresa} visto pela câmera da obra_")
+
+
+def _avisar_veiculos(agora: float) -> list[str]:
+    """One message (text + photo) the first time in the day the camera RECOGNISES a vehicle whose
+    company is confirmed in the cadastro (cadastro.json ``empresa``) — like the Wi-Fi notice, and
+    sharing its list (rede-hoje.json ``avisados``): a company announced by the network is not
+    announced again by the camera, and vice versa. Only a live recognition: ``conhecido`` with the
+    gallery ≥ VEIC_AVISO_P, read in the last VEIC_AVISO_MAX_S, not a car leaving; never a visit
+    linked later on the page, never one without identification, never the companies in
+    VEIC_AVISO_FORA (Ariane, Arquipolis — on site every day; EBC — the owners; Condomínio — a neighbour)."""
+    if VEIC_AVISO not in ("teste", "live") or VEIC_AGORA:
+        return []
+    chat = TEST_JID if VEIC_AVISO == "teste" else OBRA_JID
+    if not (WAHA_URL and WAHA_KEY and chat):
+        raise RuntimeError("WAHA_URL / WAHA_KEY / chat not set")
+    cad_v = _cadastro().get("veiculos") or {}
+    novos = []
+    for r in _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"):
+        vid = r.get("veiculo")
+        if (not vid or r.get("dom") == "caminhao"        # a truck already has its own alert in the group
+                or r.get("desfecho") != "conhecido" or r.get("direcao") == "saindo"
+                or agora - (r.get("ts") or 0) > VEIC_AVISO_MAX_S
+                or max((r.get("galeria") or {}).values(), default=0.0) < VEIC_AVISO_P):
+            continue
+        emp = ((cad_v.get(vid) or {}).get("empresa") or "").strip()
+        if emp and emp.lower() not in VEIC_AVISO_FORA:
+            novos.append((r, emp))
+    if not novos:
+        return []
+    enviados = []
+    with AVISO_LOCK:
+        f = STATE_DIR / "rede-hoje.json"
+        hoje = dt.datetime.fromtimestamp(agora, TZ).date().isoformat()
+        try:
+            st = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            st = {}
+        if st.get("dia") != hoje:
+            st = {"dia": hoje, "vistos": {}, "avisados": []}
+        for r, emp in sorted(novos, key=lambda x: x[0]["inicio"]):
+            if emp.lower() in {a.lower() for a in st.get("avisados", [])}:
+                continue
+            hora = f"{dt.datetime.fromtimestamp(r['inicio'], TZ):%H:%M}"
+            foto = VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg"
+            if foto.exists():
+                ep, body = "sendImage", {"session": WAHA_SESSION, "chatId": chat, "caption": aviso_veic_texto(emp, hora),
+                                         "file": {"mimetype": "image/jpeg", "filename": "canteiro.jpg",
+                                                  "data": base64.b64encode(foto.read_bytes()).decode()}}
+            else:
+                ep, body = "sendText", {"session": WAHA_SESSION, "chatId": chat, "text": aviso_veic_texto(emp, hora)}
+            req = urllib.request.Request(f"{WAHA_URL}/api/{ep}", data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json", "X-Api-Key": WAHA_KEY})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                resp.read()
+            st.setdefault("avisados", []).append(emp)
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(f)
+            enviados.append(emp)
+            log(f"aviso veículo ({VEIC_AVISO}): {emp} {hora} ({r['veiculo']}, {r['visita'][-6:]})")
+    return enviados
+
+
+def aviso_smoke_texto(item: dict, empresa: str | None) -> str:
+    hora = f"{dt.datetime.fromtimestamp(item['inicio'], TZ):%H:%M}"
+    desc = item.get("desc") or "Veículo"
+    if item["key"].startswith("u-"):
+        cerca = " · do outro lado da rua, na cerca" if any("cerca" in t for t, *_ in item.get("l2") or []) else ""
+        return (f"\U0001F697 *Veículo sem identificação no canteiro* — {hora}\n"
+                f"_{desc}{cerca} · câmera da obra · só neste grupo de teste_")
+    vid = item["key"][2:]
+    if empresa:
+        return (f"\U0001F697 *{empresa} no canteiro* — {hora}\n"
+                f"_{desc} ({vid}) · {empresa} não avisa no grupo da obra · só neste grupo de teste_")
+    return (f"\U0001F697 *Veículo sem empresa confirmada no canteiro* — {hora}\n"
+            f"_{desc} ({vid}) · câmera da obra · só neste grupo de teste_")
+
+
+def _avisar_smoke(itens: list[dict], agora: float) -> list[str]:
+    """The cars of the card that the obra group never hears about go to SmokeTests (TEST_JID), one
+    message per card item per day, oldest first: unidentified visits (u-…), V-NNN without a
+    confirmed company, and companies in VEIC_AVISO_FORA (Ariane, Arquipolis, EBC, Condomínio).
+    A V-NNN of any other company is the group's notice (_avisar_veiculos), never repeated here.
+    Internal test group: the V-NNN may be named; still never a person."""
+    if not VEIC_SMOKE or VEIC_AGORA or not (WAHA_URL and WAHA_KEY and TEST_JID):
+        return []
+    cad_v = _cadastro().get("veiculos") or {}
+    hoje = dt.datetime.fromtimestamp(agora, TZ).date().isoformat()
+    f = STATE_DIR / "smoke-veic.json"
+    try:
+        st = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = {}
+    if st.get("dia") != hoje:
+        st = {"dia": hoje, "avisados": []}
+    feitos = set(st["avisados"])
+    enviados = []
+    for it in sorted((i for i in itens if i.get("tipo") == "carro"), key=lambda i: i["inicio"]):
+        if it["key"] in feitos or len(enviados) >= VEIC_SMOKE_MAX:
+            continue
+        emp = None
+        if it["key"].startswith("v-"):
+            emp = ((cad_v.get(it["key"][2:]) or {}).get("empresa") or "").strip() or None
+            if emp and emp.lower() not in VEIC_AVISO_FORA:
+                continue                                   # the group's notice
+        txt = aviso_smoke_texto(it, emp)
+        foto = Path(it["foto"]) if it.get("foto") else None
+        if foto and foto.exists():
+            ep, body = "sendImage", {"session": WAHA_SESSION, "chatId": TEST_JID, "caption": txt,
+                                     "file": {"mimetype": "image/jpeg", "filename": "canteiro.jpg",
+                                              "data": base64.b64encode(foto.read_bytes()).decode()}}
+        else:
+            ep, body = "sendText", {"session": WAHA_SESSION, "chatId": TEST_JID, "text": txt}
+        req = urllib.request.Request(f"{WAHA_URL}/api/{ep}", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "X-Api-Key": WAHA_KEY})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            resp.read()
+        st["avisados"].append(it["key"])
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(f)
+        enviados.append(it["key"])
+        log(f"aviso veículo (smoke): {it['key']} {emp or ''}")
+    return enviados
+
+
+CHIP_COMO = {"conhecido": ("RECONHECIDO", GREEN), "novo": ("NOVO", AMBER), "promovido": ("CONFIRMADO", GREEN),
+             # canteiro-alertas VAGA=1 (adendo 0011, 08/12/2026): o id veio da vaga — da chegada que terminou
+             # nela, da saída que começou nela ou de outra observação reconhecida no mesmo lugar
+             "vaga": ("PELA VAGA", BLUE)}
+
+
 def _top(d: dict) -> str:
     return max(d, key=d.get) if d else ""
 
 
+def _desc_txt(vs: list[dict]) -> tuple[str, str]:
+    """("Picape branca", tipo) summed over the rows' descriptors."""
+    soma: dict[str, dict[str, float]] = {"tipo": {}, "cor": {}}
+    for r in vs:
+        for k in soma:
+            for c, p in ((r.get("desc") or {}).get(k) or {}).items():
+                soma[k][c] = soma[k].get(c, 0) + p
+    tipo = _top(soma["tipo"])
+    nome, gen = TIPO_V.get(tipo, ("Veículo", "m"))
+    cor = COR_V.get(_top(soma["cor"]))
+    return (f"{nome} {cor[1 if gen == 'f' else 0]}" if cor else nome), tipo
+
+
+def _faixa(t0: float, t1: float) -> str:
+    """"06:35 – 08:35" (first – last sighting); one time when both fall in the same minute."""
+    a = dt.datetime.fromtimestamp(t0, TZ).strftime("%H:%M")
+    b = dt.datetime.fromtimestamp(max(t0, t1), TZ).strftime("%H:%M")
+    return a if a == b else f"{a} – {b}"
+
+
+def _na_cerca(r: dict) -> bool:
+    return r.get("zona") == "cerca" or r.get("dom") == "cerca"
+
+
+def _sem_corrigidas(rows: list[dict]) -> list[dict]:
+    """Drop what the camera first said of a sighting Eduardo corrected in the cockpit ("não é este",
+    home-ara decision 0011 adendo (8)): the line with ``corrige`` is the one that holds."""
+    vale = {r["visita"]: i for i, r in enumerate(rows) if r.get("corrige") and r.get("visita")}
+    return [r for i, r in enumerate(rows)
+            if i >= vale.get(r.get("visita"), 0) or r.get("tipo") or not r.get("veiculo")]
+
+
 def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
-    """One item per vehicle the fixed lens learned today (V-NNN), first arrival first."""
-    rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
+    """One item per vehicle the fixed lens learned today (V-NNN), first arrival first — plus one
+    per visit it saw but could NOT identify (desfecho "indeterminado", or "ignorado" when the car
+    was parked across the street at the fence: pedido Eduardo 01/12/2026, the Superbeton pickup
+    and the Naport hatch were seen and never reached the card). A doubt about WHO never hides
+    that someone came; the owner of a V-NNN still never comes here."""
+    rows = _sem_corrigidas(_jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"))
+    cad = _cadastro()
+    cad_v, cad_k = cad.get("veiculos") or {}, cad.get("visitas") or {}
     antes: dict[str, float] = {}       # V-NNN -> last visit before today
     hoje: dict[str, list[dict]] = {}
+    fim: dict[str, float] = {}         # visit -> last sighting (the visit closed 20 min after it)
+    com_id: set[str] = set()           # visits that have (or later got) a V-NNN
+    sem_id: dict[str, dict] = {}
     for r in rows:
-        if r.get("tipo") == "fim" or not r.get("veiculo") or "inicio" not in r:
+        k = r.get("visita")
+        if r.get("tipo") == "fim":
+            if k:
+                fim[k] = max(fim.get(k, 0.0), float(r.get("fim") or 0.0))
             continue
-        if r["inicio"] < t0:
-            antes[r["veiculo"]] = max(antes.get(r["veiculo"], 0), r["inicio"])
-        elif r["inicio"] < t1:
-            hoje.setdefault(r["veiculo"], []).append(r)
+        if "inicio" not in r or r.get("dom") == "caminhao":      # trucks: _caminhoes_veic, one item per alert
+            continue
+        if r.get("veiculo"):
+            com_id.add(k)
+            if r["inicio"] < t0:
+                antes[r["veiculo"]] = max(antes.get(r["veiculo"], 0), r["inicio"])
+            elif r["inicio"] < t1:
+                hoje.setdefault(r["veiculo"], []).append(r)
+        elif t0 <= r["inicio"] < t1 and r.get("direcao") != "saindo" and k and (
+                r.get("desfecho") == "indeterminado" or (_na_cerca(r) and r.get("desfecho") == "ignorado")):
+            sem_id.setdefault(k, r)
     out = []
     for vid, vs in hoje.items():
         vs.sort(key=lambda r: r["inicio"])
-        soma: dict[str, dict[str, float]] = {"tipo": {}, "cor": {}}
-        for r in vs:
-            for k in soma:
-                for c, p in ((r.get("desc") or {}).get(k) or {}).items():
-                    soma[k][c] = soma[k].get(c, 0) + p
-        tipo = _top(soma["tipo"])
+        desc, tipo = _desc_txt(vs)
         if tipo == "moto":
             continue
-        nome, gen = TIPO_V.get(tipo, ("Veículo", "m"))
-        cor = COR_V.get(_top(soma["cor"]))
-        desc = f"{nome} {cor[1 if gen == 'f' else 0]}" if cor else nome
         chegadas, fora = [vs[0]["inicio"]], False
         for r in vs[1:]:
             if fora and r.get("direcao") != "saindo":
                 chegadas.append(r["inicio"])
             fora = r.get("direcao") == "saindo"
         fora = vs[-1].get("direcao") == "saindo"
-        hm = [dt.datetime.fromtimestamp(r["inicio"], TZ).strftime("%H:%M") for r in vs]
-        hora = f"{hm[0]} – {hm[-1]}" if fora and len(vs) > 1 else hm[0]
+        # first – last sighting of the day (pedido Eduardo 03/12/2026): the last is the latest of the
+        # visits' last sightings ("fim" rows) and observations
+        ult = max(max(r["inicio"], fim.get(r["visita"], 0.0)) for r in vs)
+        hora = _faixa(vs[0]["inicio"], ult)
         if vs[0].get("novo"):
             l2 = [("1ª vez no canteiro", AMBER)]
         elif vid in antes:
             l2 = [(f"já veio em {dt.datetime.fromtimestamp(antes[vid], TZ):%d/%m}", DIM)]
         else:
             l2 = []
+        if any(_na_cerca(r) for r in vs):
+            l2.append(("parado na cerca", DIM))
         if fora:
-            l2.append((f"saiu {hm[-1]}", DIM))
-        elif len(set(hm)) > 1:
-            vistos = sorted(set(hm))
-            l2.append(("vista " + (" e ".join(vistos) if len(vistos) <= 3 else f"{vistos[0]} a {vistos[-1]}"), DIM))
-        foto = next((VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg" for r in vs
-                     if (VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg").exists()), None)
+            l2.append(("saiu", DIM))
+        # the card of 03/12/2026: [company] · name in the cadastro; how it was recognised (chip, from the
+        # day's first visit); the PT2 photo when one was accepted for any of the day's visits
+        info = cad_v.get(vid) or {}
+        l1 = ([(info["empresa"], AMBER, "b"), (" · ", FG, ""), (info.get("nome") or desc, FG, "")] if info.get("empresa")
+              else [(info.get("nome") or desc, FG, "")])
+        lig = next(((cad_k.get(r["visita"]) or {}).get("ligado") for r in vs
+                     if r.get("desfecho") == "promovido" and (cad_k.get(r["visita"]) or {}).get("ligado")), None)
+        primeira = vs[0].get("desfecho") or ""
+        if primeira == "promovido" and (cad_k.get(vs[0]["visita"]) or {}).get("ligado"):
+            chip = ("LIGADO · " + lig.split()[0].upper(), BLUE)
+        else:
+            chip = CHIP_COMO.get(primeira, ("RECONHECIDO", GREEN))
+        pt2 = next((VEIC_DIR / "veiculos" / "painel" / cad_k[r["visita"]]["pt2"] for r in vs
+                    if (cad_k.get(r["visita"]) or {}).get("pt2")
+                    and (VEIC_DIR / "veiculos" / "painel" / cad_k[r["visita"]]["pt2"]).exists()), None)
+        l2.append((vid, DIM))
+        foto = pt2 or next((VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg" for r in vs
+                            if (VEIC_DIR / "veiculos" / "crops" / f"{r['visita']}.jpg").exists()), None)
         out.append({"key": "v-" + vid, "tipo": "carro", "inicio": vs[0]["inicio"], "chegada": chegadas[-1],
-                    "voltou": len(chegadas) > 1, "hora": hora, "l1": f"{desc} · {vid}", "l2": l2,
+                    "voltou": len(chegadas) > 1, "hora": hora, "l1": l1, "desc": desc, "l2": l2,
+                    "chip": chip, "inteira": bool(pt2), "fim": ult,
                     "foto": str(foto) if foto else None, "foto_ts": vs[0]["inicio"]})
+    vistos = [(i["desc"], i["inicio"], i["fim"]) for i in out]
+    for k, r in sorted(sem_id.items(), key=lambda kv: kv[1]["inicio"]):
+        if k in com_id:
+            continue                             # promoted to a V-NNN since: it is in the loop above
+        desc, tipo = _desc_txt([r])
+        if tipo in ("moto", "outro", ""):
+            continue
+        # the same description ≤ 30 min from an item already shown, or inside its first – last
+        # sighting, = the same car seen again (the Naport hatch at 10:20 and 10:21; the SUV at 15:09
+        # that became V-017 at 15:11; the V-016 Saveiro parked half out of frame 08:35, between its
+        # 07:10 and 09:09 sightings — 03/12/2026)
+        if any(d == desc and a - VEIC_MESMO_S <= r["inicio"] <= b + VEIC_MESMO_S for d, a, b in vistos):
+            continue
+        vistos.append((desc, r["inicio"], max(r["inicio"], fim.get(k, 0.0))))
+        cerca = _na_cerca(r)
+        # no "desconhecido": the SEM IDENTIFICAÇÃO chip already says it (Eduardo 03/12/2026)
+        l2 = [("do outro lado da rua, na cerca", AMBER)] if cerca else []
+        foto = VEIC_DIR / "veiculos" / "crops" / f"{k}.jpg"
+        out.append({"key": "u-" + k, "tipo": "carro", "inicio": r["inicio"], "chegada": r["inicio"],
+                    "voltou": False, "hora": _faixa(r["inicio"], fim.get(k, 0.0)),
+                    "l1": [(desc, FG, "")], "desc": desc, "l2": l2, "chip": ("SEM IDENTIFICAÇÃO", DIM),
+                    "foto": str(foto) if foto.exists() else None, "foto_ts": r["inicio"]})
     return out
 
 
@@ -2177,11 +2796,50 @@ def _alertas_do_dia(t0: float, t1: float) -> dict[str, dict]:
             continue
         for m in r["mensagens"]:
             txt = m.get("texto", "") if isinstance(m, dict) else str(m)
-            if (not isinstance(m, dict) or m.get("destino") == "grupo") and txt.startswith(("\U0001F69A", "\U0001F6A7")):
-                h = re.search(r"—\s*(\d{1,2}:\d{2})", txt)
-                if h:
-                    out.setdefault(h.group(1).zfill(5), r)
+            # every truck emoji (ALERTA_RE), not only 🚚/🚧: the pump's 🏗️ alert had no photo (04/12/2026)
+            if (not isinstance(m, dict) or m.get("destino") == "grupo") and (h := ALERTA_RE.match(txt)):
+                out.setdefault(h.group(2).zfill(5), r)
     return out
+
+
+def _foto_instantes(ev: dict) -> tuple[float, float] | None:
+    """When, on the event's path, the alert photo was taken: (t − atraso, t) of the quadro that became
+    the photo - `fonte` "gravacao:inteiro2" names it; it is not always the first one tried. The photo
+    is fetched `atraso` before t because the path lags the recording, and that lag is itself a
+    measure: the truck is somewhere between the two (Poter 09/12/2026 13:49: first quadro 6,9 s, photo
+    3,8 s, atraso 1,75 s - the zoom fell 600 px to the left of the truck). None = the line does not
+    say: no zoom, the whole frame."""
+    qs = [q for q in ev.get("quadros") or [] if isinstance(q, dict) and not q.get("sem")]
+    nome = str(ev.get("fonte") or "").partition(":")[2]
+    q = next((x for x in qs if x.get("q") == nome), qs[0] if qs else {})
+    if q.get("t") is None:
+        return None
+    t = ev["inicio"] + float(q["t"])
+    return (t - float(q.get("atraso") or 0), t)
+
+
+def _ponto_trilha(pts: list, ts: float) -> tuple[float, float]:
+    """(x, y) of the path at ts, between its two nearest points."""
+    pts = sorted(pts, key=lambda p: p[1])
+    for (p0, t0), (p1, t1) in zip(pts, pts[1:]):
+        if t0 <= ts <= t1:
+            k = (ts - t0) / (t1 - t0) if t1 > t0 else 0.0
+            return p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k
+    return tuple((pts[0] if ts < pts[0][1] else pts[-1])[0])
+
+
+def _caminhao_cadastro(eventos: list[str]) -> dict | None:
+    """Who the truck of these Frigate events is in the vehicle register (home-ara 0011, addendum
+    10/12/2026): {"id", "empresa", "confirmado"} from the canteiro-alertas rows (dom "caminhao") + the
+    cadastro. None = not recognised. The company only comes from a confirmed entry."""
+    achado = None
+    for r in _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"):
+        if r.get("dom") == "caminhao" and r.get("veiculo") and (r.get("visita") in eventos or r.get("saida") in eventos):
+            achado = r
+    if achado is None:
+        return None
+    info = (_cadastro().get("veiculos") or {}).get(achado["veiculo"]) or {}
+    return {"id": achado["veiculo"], "empresa": info.get("empresa") or "", "confirmado": achado.get("desfecho") == "promovido"}
 
 
 def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
@@ -2208,6 +2866,11 @@ def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
         chegada = a["inicio"] if a else dt.datetime.combine(dia, dt.time(hh, mm), TZ).timestamp()
         veic = (t.get("veiculo") or "").strip()
         emp = t.get("empresa") or ""
+        cad = _caminhao_cadastro([e["id"] for e in (a, s) if e])
+        # the register names the company when the Claudinho did not, or only guessed (below HOJE_CONF) —
+        # what someone of the site group confirmed always wins
+        if cad and cad["empresa"] and not t.get("confirmado") and t.get("conf", 0) < HOJE_CONF:
+            emp = cad["empresa"]
         l1 = "Caminhão" + (f" {veic}" if veic and veic != "caminhão" else "") + (f" · {emp}" if emp else "")
         cf, con, oq = t.get("confirmado"), t.get("con") or "", t.get("o_que") or ""
         if t.get("saiu") and not t.get("so_saida"):
@@ -2226,19 +2889,26 @@ def _caminhoes_veic(dia: dt.date, t0: float, t1: float) -> list[dict]:
             l2 = [("aguardando o Claudinho…", AMBER)]
         if t.get("saiu") and not cf:
             l2.append((f"saiu {t['saiu']}", DIM))
+        if cad:
+            l2.append((cad["id"], DIM))
         ev = (s if (t.get("saiu") and s) else a) or a
         foto = None
-        if ev:
-            for nome in (f"{ev['id']}.jpg", f"saida-{ev['id']}.jpg"):
+        # the exit's photo once it left, else the arrival's (04/12/2026: the pump's exit had no photo -
+        # the fixa lens had no recording - and the card showed "sem foto" with the arrival's on disk)
+        for e in (ev, a):
+            for nome in ((f"{e['id']}.jpg", f"saida-{e['id']}.jpg") if e else ()):
                 if (VEIC_DIR / "caminhoes" / nome).exists():
                     foto = str(VEIC_DIR / "caminhoes" / nome)
+                    ev = e
                     break
+            if foto:
+                break
         out.append({"key": "c-" + ch.replace(":", ""), "tipo": "caminhao", "inicio": chegada,
                     "chegada": chegada if not t.get("so_saida") else 0, "voltou": False, "hora": hora,
                     "l1": l1, "l2": l2, "foto": foto, "evento": ev["id"] if ev else None,
                     "camera": ev.get("camera") if ev else None,
-                    # the alert photo is the frame of its first quadro ("perto"): inicio + t
-                    "foto_ts": ev["inicio"] + float(((ev.get("quadros") or [{}])[0] or {}).get("t") or 0) if ev else chegada})
+                    **({"chip": CHIP_COMO["promovido" if cad["confirmado"] else "conhecido"], "veiculo": cad["id"]} if cad else {}),
+                    "foto_ts": _foto_instantes(ev) if ev else None})
     return out
 
 
@@ -2253,23 +2923,49 @@ def veic_refresh() -> None:
             itens += fn(dia, t0, t1)
         except Exception as ex:  # noqa: BLE001 — one source failing leaves the other
             erros.append(f"{fn.__name__}: {ex.__class__.__name__}: {ex}"[:160])
+    # a car Eduardo said in the cockpit was nothing for the site (a neighbour, passing by) leaves the card
+    nada = {str(c["alvo"])[2:] for c in ((CACHE.get("hoje", {}).get("data") or {}).get("correcoes") or [])
+            if c.get("tipo") == "nada" and str(c.get("alvo", "")).startswith("v:")}
+    itens = [i for i in itens if i["key"] not in nada]
     itens.sort(key=lambda i: i["inicio"])
     if VEIC.get("dia") != dia:                      # a new day: yesterday's pictures go
         _VCACHE.clear()
         VEIC["dia"] = dia
     with VEIC_LOCK:
         VEIC["itens"], VEIC["ts"], VEIC["erro"] = itens, time.time(), "; ".join(erros) or None
+    try:
+        _avisar_veiculos(agora)
+    except Exception as ex:  # noqa: BLE001 — a notice that fails must never take the card down
+        log(f"aviso veículo: {ex.__class__.__name__}: {ex}")
+    try:
+        _avisar_smoke(itens, agora)
+    except Exception as ex:  # noqa: BLE001
+        log(f"aviso veículo (smoke): {ex.__class__.__name__}: {ex}")
+
+
+def _pt2_lente(agora: float) -> tuple[float | None, float]:
+    """(since when canteiro-enquadra sees a vehicle in the lens, or None; when it last saw the lens
+    EMPTY, 0 = never). No file, broken or stale = (None, 0)."""
+    try:
+        d = json.loads(VEIC_PT2_LENTE.read_text(encoding="utf-8"))
+        visto, desde, vazio = float(d["visto_em"]), float(d["desde"]), float(d.get("vazio_em") or 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, 0.0
+    vivo = d.get("veiculo") and abs(agora - visto) < VEIC_PT2_LENTE_S
+    return (min(desde, visto) if vivo else None), (vazio if vazio <= agora else 0.0)
 
 
 def pt2_refresh() -> None:
     """Is there a vehicle under the PT lens of the 2nd camera? An event of a vehicle open now, or
-    one that ended less than VEIC_PT2_HOLD_S ago (they come in pieces)."""
+    one that ended less than VEIC_PT2_HOLD_S ago (they come in pieces) - or the lens service sees one. An event that ended before the lens service
+    saw the lens empty is over: no tolerance (15/12/2026: the card stayed live on an empty yard)."""
     if not VEIC_PT2:
         return
     agora = veic_agora()
+    lente, vazio = _pt2_lente(agora)
     q = urllib.parse.urlencode({"cameras": VEIC_PT2, "labels": ",".join(sorted(VEIC_PT2_LABELS)), "limit": 50,
                                 "after": int(agora - VEIC_PT2_HOLD_S - 3600), "before": int(agora) + 1})
-    evs = json.loads(_frigate(f"/api/events?{q}"))
+    evs = [e for e in json.loads(_frigate(f"/api/events?{q}")) if e.get("end_time") is None or e["end_time"] > vazio]
     vivos = [e for e in evs if e.get("label") in VEIC_PT2_LABELS and e["start_time"] <= agora
              and (e.get("end_time") is None or e["end_time"] > agora - VEIC_PT2_HOLD_S)]
     pt2 = None
@@ -2278,7 +2974,9 @@ def pt2_refresh() -> None:
         for e in sorted(evs, key=lambda e: -e["start_time"]):     # the whole run, back through short gaps
             if e.get("label") in VEIC_PT2_LABELS and e["start_time"] < ini and (e.get("end_time") or ini) > ini - VEIC_PT2_HOLD_S:
                 ini = e["start_time"]
-        pt2 = {"desde": ini, "label": vivos[0].get("label")}
+        pt2 = {"desde": min(ini, lente or ini), "label": vivos[0].get("label"), "fonte": "frigate"}
+    elif lente:
+        pt2 = {"desde": lente, "label": "car", "fonte": "lente"}
     with VEIC_LOCK:
         VEIC["pt2"], VEIC["pt2_erro"] = pt2, None
 
@@ -2304,21 +3002,24 @@ def _foto_crua(it: dict) -> Image.Image | None:
             im = Image.open(io.BytesIO(_frigate(f"/api/events/{it['evento']}/snapshot.jpg?crop=0"))).convert("RGB")
     except Exception:  # noqa: BLE001
         im = None
-    if im is not None and it["tipo"] == "caminhao" and it.get("evento") and im.width >= 1280:
+    if im is not None and it["tipo"] == "caminhao" and it.get("evento") and it.get("foto_ts") and im.width >= 1280:
         try:                                          # whole 2304x1296 frame: zoom to the truck
             ev = json.loads(_frigate(f"/api/events/{it['evento']}"))
             dd = ev.get("data") or {}
             bx = dd.get("box")
             # data.box is where the tracked object ENDED (30/11/2026: a van parked there later);
-            # where the truck was in the photo is the point of the path nearest the photo's time
-            # (path points are the bottom centre of the box)
+            # where the truck was in the photo is the point of the path at the photo's time (path
+            # points are the bottom centre of the box) - two points when the time is uncertain
+            # (_foto_instantes), and the zoom opens to hold both
             pts = [p for p in dd.get("path_data") or [] if isinstance(p, list) and len(p) == 2]
             if bx:
-                bw = min(1.0, max(bx[2] * 1.8, 0.42))
+                xy = [_ponto_trilha(pts, t) for t in it["foto_ts"]] if pts else []
+                abre = abs(xy[0][0] - xy[1][0]) if xy else 0.0
+                bw = min(1.0, max(abre + bx[2] * 1.8, 0.42))
                 cw, ch = bw * im.width, bw * im.width / 2
-                if pts:
-                    (px, py), _ = min(pts, key=lambda p: abs(p[1] - (it.get("foto_ts") or 0)))
-                    cx, cy = px * im.width, (py - bx[3] / 2) * im.height
+                if xy:
+                    cx = (xy[0][0] + xy[1][0]) / 2 * im.width
+                    cy = ((xy[0][1] + xy[1][1]) / 2 - bx[3] / 2) * im.height
                 else:
                     cx, cy = (bx[0] + bx[2] / 2) * im.width, (bx[1] + bx[3] / 2) * im.height
                 x0 = min(max(0, cx - cw / 2), im.width - cw)
@@ -2430,18 +3131,30 @@ def veic_loop() -> None:
 
 def _thumb(it: dict, live_img: Image.Image | None) -> Image.Image | None:
     if it["tipo"] == "live":
-        return _cover(live_img, 52, 28) if live_img is not None else None
+        return _cover(live_img, TH_W - 4, TH_H - 4) if live_img is not None else None
     k = "th-" + it["key"] + (it.get("foto") or "")
     if k not in _VCACHE:
         im = _foto_crua(it)
         if im is None:
             return None
-        _VCACHE[k] = _cover(im, 52, 28)
+        _VCACHE[k] = _cover(im, TH_W - 4, TH_H - 4)
     return _VCACHE[k]
 
 
-TH_X0, TH_Y0, TH_W, TH_H, TH_GAP = 16, 326, 56, 32, 6       # filmstrip, in card pixels (also /live's click map)
-FOTO_BOX = (16, 58, 424, 262)                                # photo, in card pixels
+# filmstrip, in card pixels (also /live's click map). Half size since 09/12/2026 (pedido Eduardo:
+# 56x32 thumbnails took 26 px the VENCIMENTOS card above needed for a second title).
+TH_X0, TH_Y0, TH_W, TH_H, TH_GAP = 16, 361, 28, 16, 4
+FOTO_BOX = (16, 58, 462, 298)                                # photo, in card pixels
+
+
+def _inteira(im: Image.Image, w: int, h: int) -> Image.Image:
+    """The whole picture over a darkened, blurred fill of itself: the PT2 crop is nearly square and
+    a cover crop would cut the car at the door (card of 03/12/2026)."""
+    fundo = ImageEnhance.Brightness(_cover(im, w, h).filter(ImageFilter.GaussianBlur(14))).enhance(0.55)
+    r = min(w / im.width, h / im.height)
+    p = im.resize((max(1, round(im.width * r)), max(1, round(im.height * r))), Image.LANCZOS)
+    fundo.paste(p, ((w - p.width) // 2, (h - p.height) // 2))
+    return fundo
 
 
 def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: float) -> tuple[Image.Image, list[str]]:
@@ -2481,7 +3194,7 @@ def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: flo
             ph = _cover(src, fw, fh)
         else:
             if k not in _VCACHE:
-                _VCACHE[k] = _cover(src, fw, fh, 0.5, 0.45)
+                _VCACHE[k] = _inteira(src, fw, fh) if cur.get("inteira") and src.width / src.height < 1.6                     else _cover(src, fw, fh, 0.5, 0.45)
             ph = _VCACHE[k]
         img.paste(ph, (fx0, fy0))
     else:
@@ -2499,6 +3212,11 @@ def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: flo
     tw = od.textlength(hora, font=f_p)
     od.rounded_rectangle((fx0 + 8, fy1 - 38, fx0 + 22 + tw, fy1 - 10), radius=5, fill=(0, 0, 0, 175))
     od.text((fx0 + 15, fy1 - 37), hora, font=f_p, fill=FG + (255,))
+    if cur.get("chip") and cur["tipo"] != "live":
+        txt, cor = cur["chip"]
+        bw = od.textlength(txt, font=f_b)
+        od.rounded_rectangle((fx1 - 22 - bw, fy1 - 38, fx1 - 8, fy1 - 10), radius=5, fill=tuple(cor) + (235,))
+        od.text((fx1 - 15 - bw, fy1 - 36), txt, font=f_b, fill=(16, 20, 26, 255))
     cnt = "PT2" if cur["tipo"] == "live" else f"{itens.index(cur) + 1}/{len(itens)}" if cur in itens else ""
     if cnt:
         cw = od.textlength(cnt, font=f_p)
@@ -2517,9 +3235,19 @@ def veic_card(itens: list[dict], live: dict | None, cur: dict | None, agora: flo
         od.text((fx0 + 15 + dot, fy0 + 9), txt, font=f_b, fill=fg + (255,))
     img = Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
     dr = ImageDraw.Draw(img)
-    f_1, f_2 = font(F_BODY, 23), font(F_BODY, 18)
-    dr.text((16, 266), fit(dr, cur["l1"], f_1, w - 32), font=f_1, fill=FG)
-    x, y2, lim = 16, 296, w - 16
+    f_1, f_1b, f_2 = font(F_BODY, 23), font(F_SEMI, 26), font(F_BODY, 18)
+    if isinstance(cur["l1"], str):
+        dr.text((16, 304), fit(dr, cur["l1"], f_1, w - 32), font=f_1, fill=FG)
+    else:                                              # [(company, AMBER, "b"), (" · ", FG, ""), (name, FG, "")]
+        x = 16
+        for txt, c, peso in cur["l1"]:
+            f = f_1b if peso == "b" else f_1
+            if x + dr.textlength(txt, font=f) > w - 16:
+                dr.text((x, 302 if peso == "b" else 304), fit(dr, txt, f, int(w - 16 - x)), font=f, fill=c)
+                break
+            dr.text((x, 302 if peso == "b" else 304), txt, font=f, fill=c)
+            x += dr.textlength(txt, font=f)
+    x, y2, lim = 16, 334, w - 16
     for i, (txt, c) in enumerate(cur["l2"]):          # the second line: coloured pieces, cut at the edge
         sep = " · " if i else ""
         if x + dr.textlength(sep + txt, font=f_2) > lim:
@@ -2570,6 +3298,10 @@ def veic_foto_grande(key: str) -> bytes | None:
     return b.getvalue()
 
 
+def _l1_txt(it: dict) -> str:
+    return it["l1"] if isinstance(it["l1"], str) else "".join(t for t, *_ in it["l1"])
+
+
 def veic_json() -> dict:
     agora = veic_agora()
     with VEIC_LOCK:
@@ -2579,9 +3311,98 @@ def veic_json() -> dict:
     x, y, w, h = VEIC_GEO
     n = (w - 2 * TH_X0 + TH_GAP) // (TH_W + TH_GAP)
     snap.update(x=x, y=y, w=w, h=h, pw=W, ph=H, foto=list(FOTO_BOX), tira_box=[TH_X0, TH_Y0, TH_W, TH_H, TH_GAP, n], pt2=pt2,
-                itens=[{"key": i["key"], "tipo": i["tipo"], "hora": i["hora"], "l1": i["l1"],
-                        "l2": " · ".join(t for t, _ in i["l2"]), "novo": _novo(i, agora)} for i in itens])
+                itens=[{"key": i["key"], "tipo": i["tipo"], "hora": i["hora"], "l1": _l1_txt(i), "evento": i.get("evento"),
+                        "l2": " · ".join(t for t, _ in i["l2"]), "chip": (i.get("chip") or ("",))[0], "novo": _novo(i, agora)} for i in itens])
     return snap
+
+
+# ------------------------------------------------------------------ cockpit Veículos (03/12/2026)
+# globalnet's house cockpit (/house/ara#registros/veiculos) shows every vehicle of the cadastro with its contact,
+# visit dates and evidence frames (pedido Eduardo 03/12/2026: "quando acesso um contato, navegar ao
+# veículo, às datas das visitas, às fotos"). home-ara's weekly round pushes cockpit.json + the page's
+# photos to veiculos/painel/; this adds the visits learned live since then, with their crops.
+VCK_IMG_RE = re.compile(r"^V-\d{3}/[A-Za-z0-9._-]+\.jpg$")
+VCK_QUADROS = STATE_DIR / "veic-quadros"
+VCK_JUNTA_S = 600                                               # live observations this close = one visit
+_VCK = {"mtime": 0.0, "data": None}
+
+
+def veic_cockpit() -> dict:
+    f = VEIC_DIR / "veiculos" / "painel" / "cockpit.json"
+    mt = f.stat().st_mtime
+    if _VCK["mtime"] != mt:
+        _VCK["data"], _VCK["mtime"] = json.loads(f.read_text(encoding="utf-8")), mt
+    doc = json.loads(json.dumps(_VCK["data"]))                   # a copy: the live visits go in below
+    card = {m["id"]: v for v in doc["veiculos"] for m in v["ids"]}
+    rows = _sem_corrigidas(_jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"))
+    fim: dict[str, float] = {}
+    for r in rows:
+        if r.get("tipo") == "fim" and r.get("visita"):
+            fim[r["visita"]] = max(fim.get(r["visita"], 0.0), float(r.get("fim") or 0.0))
+    crops = VEIC_DIR / "veiculos" / "crops"
+    # The register's `horarios` already folds the raw observations of a camera id into visits up to the
+    # last weekly round: older rows only lend their event id (crop, whole frame) to the visit they belong
+    # to; newer rows are the visits learned live since — observations ≤ VCK_JUNTA_S apart are one visit.
+    corte: dict[str, float] = {}
+    for v in doc["veiculos"]:
+        for x in v["visitas"]:
+            corte[x["vid"]] = max(corte.get(x["vid"], 0.0), x["t"])
+    vistos: set[str] = set()
+    aberta: dict[str, dict] = {}                                  # vid -> the live visit being extended
+    for r in sorted((r for r in rows if r.get("visita") and "inicio" in r and not r.get("tipo")),
+                    key=lambda r: r["inicio"]):
+        k, vid = r["visita"], r.get("veiculo")
+        if not vid or k in vistos or vid not in card:
+            continue
+        vistos.add(k)
+        v = card[vid]
+        if k in (v.get("fora") or []):
+            continue
+        t0 = float(r["inicio"])
+        t1 = max(t0, fim.get(k, 0.0), float(r.get("fim") or 0.0))
+        info = {"visita": k, "dir": r.get("direcao"), "conf": max((r.get("galeria") or {}).values(), default=None),
+                "como": r.get("desfecho"), "crop": (crops / f"{k}.jpg").exists()}
+        if t0 <= corte.get(vid, 0.0) + 60:
+            hit = next((x for x in v["visitas"] if x["vid"] == vid and not x.get("visita") and abs(x["t"] - t0) <= 120), None)
+            if hit:
+                hit.update(info, obs=[k])
+            continue
+        a = aberta.get(vid)
+        if a and t0 - a["_t1"] <= VCK_JUNTA_S:
+            a["_t1"] = max(a["_t1"], t1)
+            a["fim"] = f"{dt.datetime.fromtimestamp(a['_t1'], TZ):%H:%M}"
+            a["obs"].append(k)                   # every sighting folded in: the cockpit corrects them together
+            if not a["crop"] and info["crop"]:
+                a.update(info)
+            continue
+        d = dt.datetime.fromtimestamp(t0, TZ)
+        a = {"dia": f"{d:%Y-%m-%d}", "ini": f"{d:%H:%M}", "fim": f"{dt.datetime.fromtimestamp(t1, TZ):%H:%M}", "t": t0,
+             "vid": vid, "cam": r.get("dom") or "nova", "ao_vivo": True, **info, "obs": [k], "_t1": t1}
+        aberta[vid] = a
+        v["visitas"].append(a)
+    for v in doc["veiculos"]:
+        for x in v["visitas"]:
+            x.pop("_t1", None)
+        v["visitas"].sort(key=lambda x: x["t"])
+    doc["servido"] = dt.datetime.now(TZ).isoformat(timespec="seconds")
+    return doc
+
+
+def veic_quadro(k: str) -> Path | None:
+    """The whole frame of one visit: Frigate's snapshot of the event, kept on disk after the first
+    ask (Frigate drops it after its retention)."""
+    f = VCK_QUADROS / f"{k}.jpg"
+    if f.exists():
+        return f
+    try:
+        body = _frigate(f"/api/events/{k}/snapshot.jpg?bbox=1&quality=85", timeout=20)
+    except Exception:  # noqa: BLE001 — gone from Frigate: no frame
+        return None
+    if not body:
+        return None
+    VCK_QUADROS.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(body)
+    return f
 
 
 # ------------------------------------------------------------------ serve
@@ -2597,7 +3418,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0].rstrip("/")
         # /health carries no names (timestamps + error text) and feeds the globalnet LED: open.
-        if self.client_address[0] not in ALLOW and not path.endswith("/health"):
+        if not _permitido(self.client_address[0], path) and not path.endswith("/health"):
             self.send_error(403)
             return
         if path.endswith("/painel.png"):
@@ -2608,6 +3429,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             snap = {"ts": LAST["ts"], "fontes": {k: {"ok_ts": c["ok_ts"], "erro": c["erro"]} for k, c in CACHE.items()}}
             if path.endswith("/painel.json"):
                 snap["dados"] = {k: c["data"] for k, c in CACHE.items()}
+                if "antena" in CACHE:
+                    snap["link"] = link_json()
             body, ctype = json.dumps(snap, ensure_ascii=False).encode(), "application/json; charset=utf-8"
         elif path.endswith("/zonas.json"):
             with LOCK:
@@ -2639,6 +3462,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path.rsplit("/", 1)[1] != k + ".yuv":
                 body = b""                          # an older key: the composer asks tv.json again
             ctype = "application/octet-stream"
+        elif "/veiculos/" in path:
+            self._veiculos(path.split("/veiculos/", 1)[1])
+            return
         elif VEIC_ON and "/veic/foto/" in path:
             body, ctype = veic_foto_grande(urllib.parse.unquote(path.rsplit("/", 1)[1]).removesuffix(".jpg")) or b"", "image/jpeg"
         else:
@@ -2653,6 +3479,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _manda(self, body: bytes, ctype: str, cache: str = "no-store") -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _veiculos(self, name: str) -> None:
+        """The cockpit's Veículos view (globalnet /house/ara#registros/veiculos, proxied by globalnet):
+        cockpit.json = home-ara's export + this week's live visits; img/<V-NNN>/<f>.jpg = the photos
+        the page chose; crop/<visita>.jpg = the fixed lens' crop of a visit; quadro/<visita>.jpg = the
+        whole frame, Frigate's snapshot of that event (only while Frigate keeps it)."""
+        try:
+            if name == "cockpit.json":
+                self._manda(json.dumps(veic_cockpit(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
+            kind, _, rest = name.partition("/")
+            if kind == "img" and VCK_IMG_RE.match(rest):
+                f = VEIC_DIR / "veiculos" / "painel" / "img" / rest
+            elif kind == "crop" and rest.endswith(".jpg") and DET_ID_RE.match(rest[:-4]):
+                f = VEIC_DIR / "veiculos" / "crops" / rest
+            elif kind == "quadro" and rest.endswith(".jpg") and DET_ID_RE.match(rest[:-4]):
+                f = veic_quadro(rest[:-4])
+            elif kind == "caminhao" and rest.endswith(".jpg") and DET_ID_RE.match(rest[:-4]):
+                # the photo of a truck alert (the cockpit's "Dizer o que é", 07/12/2026); the exit's if only that
+                f = next((x for x in (VEIC_DIR / "caminhoes" / rest, VEIC_DIR / "caminhoes" / f"saida-{rest}") if x.exists()), None)
+            else:
+                f = None
+            if not f or not f.exists():
+                self.send_error(404)
+                return
+            self._manda(f.read_bytes(), "image/jpeg", "private, max-age=86400")
+        except FileNotFoundError:
+            self.send_error(404)
+        except Exception as ex:  # noqa: BLE001
+            log(f"veiculos {name}: {ex.__class__.__name__}: {ex}")
+            self.send_error(503)
 
     def _det(self, name: str) -> None:
         """/det/<id>.gif = Frigate's preview of a listed item; /det/<id>.mp4 = its recording."""

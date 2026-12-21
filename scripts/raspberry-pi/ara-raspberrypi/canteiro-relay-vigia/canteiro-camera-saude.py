@@ -28,9 +28,12 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# devtool.py needs the repo-root .env: MSR_ROOT points at a checkout that has it when this file
-# is run from a clone without one.
+# devtool.py needs the repo-root .env (in a git worktree it reads the main clone's): MSR_ROOT
+# points at a checkout that has it when this file is run from a clone without one.
 ROOT = os.environ.get("MSR_ROOT") or os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
+sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "..")))
+from repo_env import env_file  # noqa: E402
+
 ARA = "eduardocenci@ara-raspberrypi2"
 ARA_DIR = "/var/lib/canteiro-relay-vigia"
 MOS_DIR = "/var/lib/canteiro-mosaico"
@@ -69,9 +72,10 @@ def fetch(months, local):
         r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "devtool.py"), "guest", "bnu", "105",
                             "cat %s/eventos-%s.jsonl 2>/dev/null" % (MOS_DIR, mo)],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=ROOT)
-        if r.returncode or not os.path.isfile(os.path.join(ROOT, ".env")):
+        has_env = env_file(ROOT).is_file()
+        if r.returncode or not has_env:
             print("AVISO: mosaico (LXC 105 via devtool em %s) não lido%s" % (
-                ROOT, "" if os.path.isfile(os.path.join(ROOT, ".env")) else " - sem .env: aponte MSR_ROOT"),
+                ROOT, "" if has_env else " - sem .env: aponte MSR_ROOT"),
                 file=sys.stderr)
         lines(r.stdout.decode("utf-8", "replace"), "m_ev")
     return out["o_ev"], out["o_am"], out["m_ev"]

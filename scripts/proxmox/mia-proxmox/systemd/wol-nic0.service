@@ -1,0 +1,16 @@
+# Keep Wake-on-LAN (magic packet) armed on the minipc's wired NIC, so a
+# powered-off mia-proxmox can be switched on from mia-raspberrypi.
+# r8169 already defaults to "g"; this pins it across driver/kernel updates.
+# Deploy: copy to /etc/systemd/system/, systemctl daemon-reload,
+#         systemctl enable --now wol-nic0.service
+[Unit]
+Description=Arm Wake-on-LAN (magic packet) on nic0
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ethtool -s nic0 wol g
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -23,6 +23,17 @@ docker/canteiro-jobs/ (até 2026-08-29 era um systemd timer):
      Nota de heal vai a HEAL_JID (SmokeTests; vazio = só stdout — a família
      não vê nada disso).
 
+  5. RELÓGIO DA GRAVAÇÃO (21/12/2026): a cada RELOGIO_INTERVALO_S (10 min) lê,
+     em cada lente do Frigate (RELOGIO_LENTES), o relógio que a câmera escreve
+     no quadro do segmento gravado mais novo (canteiro.relogio, home-ara) e
+     compara com o instante pedido. |desvio| >= RELOGIO_LIMIAR_S (4 s) em
+     RELOGIO_VEZES (2) leituras seguidas → aviso ⏱️ a HEAL_JID com o remédio
+     (matar o ffmpeg de gravação da lente no LXC 105; o Frigate o recria);
+     abaixo de RELOGIO_OK_S (2 s) de novo → ✅. Precedente: 21/12/2026, a
+     gravação da 1ª câmera ~9 s atrasada desde a troca de caminhão do stream
+     (20/12) e o caminhão das 08:17 sem alerta no grupo. Lente sem segmento
+     gravado na janela (grava por movimento) = sem leitura, não conta.
+
 Config: ~/canteiro-jobs/env/canteiro-watchdog.env (env_file do compose) —
 WAHA_URL, WAHA_KEY, WAHA_SESSION, GROUP_JID, ARA_HOST, ARA_PORT e, para o
 auto-heal, HEAL_JID (+ opcionais HLS_URL, HLS_FAILS_TO_HEAL,
@@ -59,7 +70,8 @@ WAHA_URL = os.environ.get("WAHA_URL", "http://10.1.1.126:3000")
 WAHA_KEY = os.environ["WAHA_KEY"]
 WAHA_SESSION = os.environ.get("WAHA_SESSION", "default")
 GROUP_JID = os.environ["GROUP_JID"]
-ARA_HOST = os.environ.get("ARA_HOST", "100.65.218.33")
+# principal, reserva: the relay runs on one of them (canteiro-forwarder)
+ARA_HOSTS = [h.strip() for h in os.environ.get("ARA_HOST", "100.65.218.33,100.66.255.82").split(",") if h.strip()]
 ARA_PORT = int(os.environ.get("ARA_PORT", "8554"))
 FAILS_TO_ALERT = int(os.environ.get("FAILS_TO_ALERT", "3"))
 
@@ -73,6 +85,16 @@ DOCKER_SOCK = os.environ.get("DOCKER_SOCK", "/var/run/docker.sock")
 # só a linha ERR do mediamtx (a INF "session closed: muxer instance crashed"
 # não conta — 1 crash com 2 sessões geraria 3 matches e falso positivo)
 CRASH_MARKER = b"muxer instance crashed: muxer error"
+
+# ── relógio da gravação (canteiro.relogio, home-ara; pacote montado em /app/canteiro) ──
+FRIGATE_URL = os.environ.get("FRIGATE_URL", "http://bnu-frigate:5000").rstrip("/")
+RELOGIO_LENTES = [x.strip() for x in os.environ.get(
+    "RELOGIO_LENTES", "canteiro,canteiro_fixa,canteiro2_pt,canteiro2_fixa").split(",") if x.strip()]
+RELOGIO_INTERVALO_S = int(os.environ.get("RELOGIO_INTERVALO_S", "600"))
+RELOGIO_LIMIAR_S = float(os.environ.get("RELOGIO_LIMIAR_S", "4"))
+RELOGIO_OK_S = float(os.environ.get("RELOGIO_OK_S", "2"))
+RELOGIO_VEZES = int(os.environ.get("RELOGIO_VEZES", "2"))
+RELOGIO_JANELA_S = int(os.environ.get("RELOGIO_JANELA_S", "1800"))  # segmentos gravados há até 30 min
 
 
 def now():
@@ -111,11 +133,13 @@ def cache_frame():
 
 
 def relay_up():
-    try:
-        with socket.create_connection((ARA_HOST, ARA_PORT), timeout=5):
-            return True
-    except OSError:
-        return False
+    for host in ARA_HOSTS:
+        try:
+            with socket.create_connection((host, ARA_PORT), timeout=5):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def waha_post(endpoint, payload):
@@ -241,6 +265,71 @@ def check_hls(st):
                   + str(st["heal_attempts"]) + "): " + str(e))
 
 
+def desvio_lente(lente, agora_ts):
+    """Desvio (s) da gravação da lente: relógio do quadro − instante pedido, no segmento gravado
+    mais novo da janela; None sem segmento ou sem leitura."""
+    sys.path.insert(0, "/app")
+    from canteiro import relogio
+    url = (f"{FRIGATE_URL}/api/{lente}/recordings?after={agora_ts - RELOGIO_JANELA_S:.0f}"
+           f"&before={agora_ts:.0f}")
+    with urllib.request.urlopen(url, timeout=30) as r:
+        segs = json.load(r)
+    segs = [g for g in segs if g.get("start_time") and (g.get("duration") or 0) >= 4]
+    if not segs:
+        return None
+    g = max(segs, key=lambda g: g["start_time"])
+    ts = g["start_time"] + min(3.0, g["duration"] / 2)
+    with urllib.request.urlopen(f"{FRIGATE_URL}/api/{lente}/recordings/{ts:.3f}/snapshot.jpg",
+                                timeout=60) as r:
+        return relogio.desvio(r.read(), ts)
+
+
+def relogio_avisos(st, leituras):
+    """Máquina de estados por lente; devolve os avisos a mandar. ``leituras`` = {lente: desvio|None}."""
+    avisos = []
+    lentes = st.setdefault("relogio", {})
+    for lente, d in leituras.items():
+        e = lentes.setdefault(lente, {"ruins": 0, "avisado": False})
+        if d is None:
+            continue
+        e["ultimo"] = round(d, 1)
+        if abs(d) >= RELOGIO_LIMIAR_S:
+            e["ruins"] += 1
+            if e["ruins"] >= RELOGIO_VEZES and not e["avisado"]:
+                e["avisado"] = True
+                lado = "atrasada" if d < 0 else "adiantada"
+                avisos.append(
+                    f"⏱️ *Gravação da lente {lente} {lado} {abs(d):.0f} s* — o quadro gravado mostra "
+                    f"{d:+.1f} s do instante pedido ({e['ruins']} leituras seguidas). Os alertas de caminhão "
+                    "se corrigem sozinhos (canteiro.relogio), mas o diário, o vigia e as fotos guardadas não. "
+                    "Remédio: reiniciar o ffmpeg de gravação dessa lente no LXC 105 do bnu — "
+                    f"`pgrep -af 'ffmpeg.*{lente}'` e `kill` no da gravação (o Frigate o recria); "
+                    "REMOTE_ACCESS.md §Frigate.")
+        elif abs(d) < RELOGIO_OK_S:
+            if e["avisado"]:
+                avisos.append(f"✅ *Gravação da lente {lente} em dia* — desvio {d:+.1f} s.")
+            e["ruins"] = 0
+            e["avisado"] = False
+    return avisos
+
+
+def check_relogio(st):
+    agora_ts = now().timestamp()
+    if agora_ts - st.get("relogio_ts", 0) < RELOGIO_INTERVALO_S:
+        return
+    st["relogio_ts"] = agora_ts
+    leituras = {}
+    for lente in RELOGIO_LENTES:
+        try:
+            leituras[lente] = desvio_lente(lente, agora_ts)
+        except Exception as e:  # Frigate fora, pacote ausente: não é desvio
+            print("relógio", lente, "sem leitura:", type(e).__name__, e)
+            leituras[lente] = None
+    print("relógio da gravação:", {k: (None if v is None else round(v, 1)) for k, v in leituras.items()})
+    for texto in relogio_avisos(st, leituras):
+        heal_note(texto)
+
+
 def down_caption(since_ts):
     return ("📡 *Canteiro fora do ar* desde " + hhmm(since_ts) +
             " — Starlink ou energia do barracão.\n"
@@ -289,6 +378,7 @@ def main():
         # wedge do /live só se avalia com o relay em pé (relay fora = queda
         # normal; os contadores de heal congelam até o canteiro voltar)
         check_hls(st)
+        check_relogio(st)
     else:
         st["fails"] = st.get("fails", 0) + 1
         if st["status"] == "up" and st["fails"] >= FAILS_TO_ALERT:

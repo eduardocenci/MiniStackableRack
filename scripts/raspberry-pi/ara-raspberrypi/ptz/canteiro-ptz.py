@@ -125,14 +125,19 @@ def main():
     if cmd == "move" and len(args) in (3, 4):
         vx, vy = float(args[1]), float(args[2])
         seconds = float(args[3]) if len(args) == 4 else 0.5
+        # 01/12/2026 (camera 2): the camera answers ContinuousMove in 0.1-1.2 s and the lens is
+        # already turning meanwhile - count the time from the SEND, or the delay becomes extra turn
+        t0 = time.monotonic()
         soap(
             "<tptz:ContinuousMove %s><tptz:ProfileToken>%s</tptz:ProfileToken>"
             '<tptz:Velocity><PanTilt x="%.4f" y="%.4f" xmlns="%s"/></tptz:Velocity>'
             "</tptz:ContinuousMove>" % (PTZ_NS, PROFILE, vx, vy, SCHEMA_NS)
         )
-        time.sleep(seconds)
+        resp = time.monotonic() - t0
+        time.sleep(max(0.0, seconds - resp))
         ptz_stop()
-        print("moved (vx=%.2f vy=%.2f for %.1fs). Use 'snap' to see the result." % (vx, vy, seconds))
+        print("moved (vx=%.2f vy=%.2f for %.2fs, camera answered in %d ms). Use 'snap' to see the result."
+              % (vx, vy, seconds, resp * 1000))
     elif cmd == "snap":
         out = args[1] if len(args) > 1 else "/tmp/canteiro-snap.jpg"
         r = subprocess.run(

@@ -1,0 +1,16 @@
+# OneDrive -> VM, download only. Only what Git does not hold. Code comes from GitHub (~/repos).
+- **/node_modules/**
+- **/__pycache__/**
+- **/.claude/worktrees/**
+- /20260329_MiniStackableRack/gitignore/.bump_index_*/**
++ /20260329_MiniStackableRack/.env
++ /20260329_MiniStackableRack/globalnet/.env
++ /20260329_MiniStackableRack/gitignore/**
++ /20260329_MiniStackableRack/homes/ara/inbox/**
++ /20260920_Senior/.env
++ /20260920_Senior/inbox/**
++ /20260920_Senior/originais/**
++ /20260920_Senior/interno/originais/**
++ /20260920_Senior/interno/site/**
++ /20260920_Senior/site/**
+- **

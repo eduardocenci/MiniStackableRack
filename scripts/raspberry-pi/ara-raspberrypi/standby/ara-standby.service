@@ -1,0 +1,14 @@
+# Authoritative copy: scripts/raspberry-pi/ara-raspberrypi/standby/
+[Unit]
+Description=Spare canteiro Pi: run the site containers only while ara-raspberrypi2 is down
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+ExecStart=/usr/local/sbin/ara-standby
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

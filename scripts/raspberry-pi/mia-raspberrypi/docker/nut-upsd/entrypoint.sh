@@ -5,6 +5,17 @@
 set -u
 mkdir -p /run/nut && chown nut:nut /run/nut && chmod 770 /run/nut
 
+# upsd.users = the read-only monuser from git + the rackpower account when its password
+# is set (nut-upsd.env, chmod 600, not in git). rackpower may send shutdown.return and
+# shutdown.stop and nothing else — used by rack-power at the end of an outage.
+cp /etc/nut/upsd.users.base /etc/nut/upsd.users
+if [ -n "${RACKPOWER_PASSWORD:-}" ]; then
+  printf '\n[rackpower]\n  password = %s\n  instcmds = shutdown.return\n  instcmds = shutdown.stop\n' \
+    "$RACKPOWER_PASSWORD" >> /etc/nut/upsd.users
+  echo "nut-upsd: rackpower account enabled (shutdown.return, shutdown.stop)"
+fi
+chown root:nut /etc/nut/upsd.users && chmod 640 /etc/nut/upsd.users
+
 start_driver() {
   upsdrvctl -u root start >/dev/null 2>&1
 }
