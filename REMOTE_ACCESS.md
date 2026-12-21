@@ -1100,11 +1100,13 @@ at every site** — `.20` is always the Proxmox host, `.21` always the HA VM.
 | fln | `192.168.0.0/24` → **`10.1.4.0/24`** (was planned `192.168.3.0/24`) | `.1` Claro HUMAX → `.1` UniFi Dream Router (bought 2026-12-21) | to do, same plan as bg; site offline since 2026-09-28 |
 | ara | `192.168.1.0/24` | `.1` Starlink | fixed (Starlink subnet not configurable) |
 
-**Fleet range for tailnet subnet routes (proposed 2026-12-21):** `10.1.0.0/16`, third octet =
+**Fleet range for tailnet subnet routes (decided, Eduardo 2026-12-21, over `192.168.3`/`.4`):** `10.1.0.0/16`, third octet =
 site number in the usual order (bnu 1, mia 2, bg 3, fln 4; ara 5 if it ever gets its own router).
 Each site's LAN must be unique **and** unlikely on networks a laptop roams onto. `192.168.0.x`/`1.x`
 fail both: bnu's modem side (NVR `192.168.0.22`), bg and fln all use `192.168.0.0/24`, and ara and
-mia's ISP side use `192.168.1.0/24`. UniFi Teleport per site = `192.168.20<n>.0/24` (mia `.202`). Full
+mia's ISP side use `192.168.1.0/24`. `10.1.x` was chosen over `192.168.3`/`.4` because one `/16` covers the
+whole fleet in a single ACL or route, `192.168.4.1` is the setup hotspot of every ESP device (WLED,
+Tasmota, ESPHome), and `192.168.3.1` is a common consumer-router default. UniFi Teleport per site = `192.168.20<n>.0/24` (mia `.202`). Full
 table of ranges in use: `scripts/unifi/bg-udr/README.md` → *Fleet IP ranges*.
 
 | Block | Category | Fixed slots |

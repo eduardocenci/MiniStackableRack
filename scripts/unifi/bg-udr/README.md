@@ -13,7 +13,7 @@ modem by hand brought it back (REMOTE_ACCESS.md §7).
 - **Topology:** Claro HUMAX in **bridge mode** → UDR **WAN** port; one UDR LAN
   port → **switch** (everything wired). The **SLZB-06 goes on a UDR PoE port**
   (it is PoE-powered, unless the switch gives PoE).
-- **bg moves to `10.1.3.0/24`** at the cutover, gateway `10.1.3.1` = UDR. See
+- **bg moves to `10.1.3.0/24`** (decided 21/12/2026) at the cutover, gateway `10.1.3.1` = UDR. See
   *Fleet IP ranges*: bg's `192.168.0.0/24` collides with bnu (its modem side,
   where the NVR lives) and fln, and with most hotel and home networks, so it
   can never be advertised on the tailnet. The cutover already re-addresses every
@@ -51,7 +51,11 @@ at every site (`.20` Proxmox, `.21` HA… REMOTE_ACCESS.md *IP plan*).
 | `172.16.0.0/12` | Docker bridges on every host | never use |
 | `100.64.0.0/10`, `fd7a:115c:a1e0::/48` | the tailnet itself | never use |
 
-**Proposed:**
+**Decided** (Eduardo, 21/12/2026). `10.1.x` was preferred to `192.168.3`/`.4`:
+- one `/16` covers the fleet in a single Tailscale ACL or route;
+- `192.168.4.1` is the setup hotspot of ESP devices (WLED, Tasmota, ESPHome), so a laptop sits on that range while configuring one;
+- `192.168.3.1` is a common consumer-router default (Huawei).
+
 
 | Site | LAN | Gateway | Teleport | When |
 |---|---|---|---|---|
