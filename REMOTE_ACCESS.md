@@ -726,7 +726,8 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
   until then the entry sat on a parked `.250`) and Sueli `.130` (entry and reservation
   2026-12-21). Ivani and Sueli are employees: `packages/ivani_presence.yaml` and its twin
   `sueli_presence.yaml` post "<nome> chegou/saiu" to the Casa Blumenau group, each behind its own
-  `input_boolean.notify_<nome>_presence` and `…_family_away_only` (both on for both, 2026-12-21);
+  `input_boolean.notify_<nome>_presence` (on) and `…_family_away_only` (off for both since
+  2026-12-21, decisão Eduardo: every arrival and departure is posted, family home or not);
   neither counts toward `binary_sensor.family_present`. **Ivani's phone is an Android**: `iphonedetect`
   still works for it (it only reads the router's ARP table after a UDP probe), and the phone
   answered every 30-s ARP ping from 12:03 on 2026-12-21 without a drop. To find a person's phone, list the weekday-only
