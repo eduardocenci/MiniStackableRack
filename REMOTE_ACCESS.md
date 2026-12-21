@@ -329,9 +329,11 @@ Each address below is a `static-mapping` **and** an `exclude` of the pool:
 | Tuya plug 16A "Tomada Boiler" (Sotão), HA `switch.tomada_boiler` — feeds ONLY the boiler controller; HA cuts it on its own when the controller goes offline (`packages/boiler_religamento.yaml`, WhatsApp Casa Blumenau), so never plug a modem, router or AP into it. Cloud-controlled; its meter reads 0 W with the controller running | `10.1.1.185` | `30:48:7d:46:c0:e1` |
 | Eduardo's iPhone 17 Pro Max — HA presence `device_tracker.duda` | `10.1.1.112` | private Wi-Fi MAC, see the router (`bnu-iphone-cenci`) |
 | Jorge's iPhone — HA presence `device_tracker.jorge` | `10.1.1.113` | private Wi-Fi MAC, see the router (`bnu-iphone-jorge`) |
+| Silvana's iPhone — HA presence `device_tracker.silvana` (2026-12-21; netoverview nickname `iPhone (Silvana)`, DHCP hostname `iPhone`) | `10.1.1.134` | private Wi-Fi MAC `9a:ed:39:58:f4:00` (`bnu-iphone-silvana`) |
 
 Config before each change, on the router: `/config/config.boot.pre-reservas-20261215` (rack),
-`…pre-tomada-boiler-20261215` (boiler plug), `…pre-boiler-20261215` (boiler controller).
+`…pre-tomada-boiler-20261215` (boiler plug), `…pre-boiler-20261215` (boiler controller),
+`…pre-silvana-20261221` (Silvana's iPhone).
 
 ### bnu rack — safe power off / on (desligar o rack)
 
@@ -716,8 +718,9 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     this same minipc, so with the minipc off only the Tapo app could do it,
     and outlet 4 also feeds the rest of the rack.
 - **Presence at bnu** (presença, quem está em casa; 2026-12-15): `iphonedetect` entries
-  Duda `.112` and Jorge `.113` (both reserved on the EdgeRouter), Silvana `.134` (**not**
-  reserved) and Ivani `.250` = a parked, unused address outside the DHCP pool: Ivani's phone
+  Duda `.112`, Jorge `.113` and Silvana `.134` (all three reserved on the EdgeRouter; Silvana's
+  since 2026-12-21 — identified by netoverview's nickname on MAC `9a:ed:39:58:f4:00` and by her
+  tracker going `not_home` with the family's that morning) and Ivani `.250` = a parked, unused address outside the DHCP pool: Ivani's phone
   had lost `.112` to Eduardo's and was not in the lease list, so "Ivani chegou/saiu" is
   silent until the entry gets that phone's real address. Change an address with the entry's
   **Reconfigure** (the options form only has `consider_home`); two entries cannot share one.
@@ -1088,7 +1091,7 @@ at every site** — `.20` is always the Proxmox host, `.21` always the HA VM.
 | `.10–.19` | Rack | `.10` Pi · `.11` GL KVM · `.12` Zigbee gateway · `.15` NAS · `.16` NAS VM |
 | `.20–.29` | Proxmox | `.20` host (static) · `.21` HA VM · `.22` win11 VM · `.23+` LXCs |
 | `.30–.39` | Computers | desktops, laptops (`.30` desktop wired, `.31` its Wi-Fi NIC) |
-| `.40–.49` | Cellphones | phones, watches, e-readers — reserve the SSID's *private* (per-network) MAC; it is stable unless the phone's *Rotate Wi-Fi Address* is on (mia `.40`–`.44` are reserved this way). HA presence (`iphonedetect`, every site) targets these fixed IPs: mia Duda `.40`; bnu Jorge `.113`, Duda `.152`, Silvana `.134`, Ivani `.112`; bg Duda `.48`, Jorge `.126`, Silvana `.125`; fln Duda `.142` (`device_tracker.my_iphone`) — the non-mia ones are pre-plan pool addresses to move into this block when each site is renumbered (reconfigure flow: `POST /api/config/config_entries/flow {"handler":"iphonedetect","entry_id":…}` → `{"ip_address":…}`) |
+| `.40–.49` | Cellphones | phones, watches, e-readers — reserve the SSID's *private* (per-network) MAC; it is stable unless the phone's *Rotate Wi-Fi Address* is on (mia `.40`–`.44` are reserved this way). HA presence (`iphonedetect`, every site) targets these fixed IPs: mia Duda `.40`; bnu Jorge `.113`, Duda `.112`, Silvana `.134` (all three reserved on the EdgeRouter), Ivani `.250` (parked, phone not identified); bg Duda `.48`, Jorge `.126`, Silvana `.125`; fln Duda `.142` (`device_tracker.my_iphone`) — the non-mia ones are pre-plan pool addresses to move into this block when each site is renumbered (reconfigure flow: `POST /api/config/config_entries/flow {"handler":"iphonedetect","entry_id":…}` → `{"ip_address":…}`) |
 | `.50–.59` | IoT power control | HS300s, Tapo P316M |
 | `.60–.69` | IoT lights | WLED, bulbs, LED strips |
 | `.70–.79` | IoT other | thermostat, sensors, printer, robot, 3D printer |
