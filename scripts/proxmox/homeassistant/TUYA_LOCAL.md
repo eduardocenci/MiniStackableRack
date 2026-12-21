@@ -11,6 +11,17 @@ state. On 16/12/2026 bnu HA showed the boiler plug "on" while it was off.
 Tuya Local talks Tuya's own protocol straight to the device on **TCP 6668**.
 The only cloud step is reading each device's `local_key` once, during setup.
 
+## Default for every site (decisão Eduardo 21/12/2026)
+
+This is the default for **every** Tuya plug or Wi-Fi device in **any** site's
+Home Assistant (bnu, mia, bg, fln, and home builds such as ara). When a new
+plug is paired in Smart Life, add it to HA with Tuya Local as described below,
+not with the cloud `tuya` integration. If a site already has a cloud `tuya`
+entry, move its devices over and leave the entry disabled, not deleted.
+
+The one exception is a device with no TCP 6668 open (cloud-only). Record it and
+the reason in the table below.
+
 ## Done so far
 
 | Site | Device | IP | Tuya Local entry | Since |
