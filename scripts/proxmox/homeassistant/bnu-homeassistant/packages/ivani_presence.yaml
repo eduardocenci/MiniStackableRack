@@ -8,6 +8,10 @@
 # (in series: when ON, notify only while the family is NOT home).
 # Reuses rest_command.send_whatsapp_bnu (defined in family_presence.yaml —
 # rest_commands are global).
+#
+# device_tracker.ivani = iphonedetect entry "Ivani" on 10.1.1.140 — her phone is an
+# ANDROID (reserved on the EdgeRouter as bnu-phone-ivani, 2026-12-21); iphonedetect only
+# reads the ARP table, so it works for Android too. See REMOTE_ACCESS.md "Presence at bnu".
 # ──────────────────────────────────────────────────────────────────────────────
 
 template:
