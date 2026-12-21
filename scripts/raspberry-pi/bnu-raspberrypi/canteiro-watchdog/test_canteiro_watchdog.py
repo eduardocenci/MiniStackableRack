@@ -19,3 +19,17 @@ def test_relay_up_on_either_pi(monkeypatch):
         assert wd.relay_up()                      # main down, standby serving
         monkeypatch.setattr(wd, "ARA_HOSTS", ["127.0.0.2"])
         assert not wd.relay_up()
+
+
+def test_relogio_avisa_na_segunda_leitura_ruim_e_na_volta(monkeypatch):
+    st = {}
+    assert wd.relogio_avisos(st, {"canteiro_fixa": -9.1, "canteiro2_pt": -0.6}) == []
+    assert wd.relogio_avisos(st, {"canteiro_fixa": None}) == []             # sem segmento: não conta
+    [aviso] = wd.relogio_avisos(st, {"canteiro_fixa": -9.3, "canteiro2_pt": -1.0})
+    assert "canteiro_fixa atrasada 9 s" in aviso and "LXC 105" in aviso
+    assert wd.relogio_avisos(st, {"canteiro_fixa": -9.2}) == []             # um aviso por episódio
+    assert wd.relogio_avisos(st, {"canteiro_fixa": -3.0}) == []             # entre 2 e 4 s: espera
+    [volta] = wd.relogio_avisos(st, {"canteiro_fixa": 0.4})
+    assert volta.startswith("✅") and "canteiro_fixa" in volta
+    assert wd.relogio_avisos(st, {"canteiro_fixa": 6.0}) == []             # novo episódio recomeça
+    assert "adiantada" in wd.relogio_avisos(st, {"canteiro_fixa": 6.2})[0]

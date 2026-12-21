@@ -229,6 +229,19 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   three Saveiro crossings with good crops stay undecided because the gallery splits its vote
   between V-016 and V-021 (one car, two ids). Trucks: no type changed, measured delay 0–1.75 s.
 
+- **The camera clock corrects a recording that drifted (home-ara decision 0011, addendum
+  2026-12-21).** On 21/12/2026 the record ffmpeg of the first camera (`canteiro`,
+  `canteiro_fixa`), running since 19/12, had not restarted through the canteiro-forwarder
+  switch of 20/12 (mediamtx `alwaysAvailable` keeps readers connected) and stamped each
+  segment ~9 s after what it shows: the carroceria truck of 08:17/08:32 was judged on frames of
+  the empty road ("nenhum" 0.6) and the obra group got no alert (only the PT2 shadow saw it).
+  The fine search above only looks 0–3 s back. Now `quadro_gravacao` reads the
+  `DD-MM-AAAA HH:MM:SS` the camera burns into the frame (`canteiro.relogio`); when the frame
+  shows ≥ 4 s off the requested instant the lens gets a correction (`relogio.CORRECAO`, also
+  used by `canteiro.veiculos` crops) and the frame is fetched again — log line
+  `relógio de <lens>: a gravação mostra …`. The correction follows the last reading and drops
+  back to 0 by itself (a 404 at the corrected instant → the uncorrected one is read). `RELOGIO=0`
+  = as before. The `canteiro-watchdog` alarms SmokeTests when a lens drifts.
 - **Viewpoint references and parking spots (`VISTAS`, `VAGA`; home-ara decision 0011, addendum
   2026-12-08 (2)).** The Saveiro parked beside the barracão on 08/12 (07:12–10:07, seen from
   behind, half hidden by the BANHEIRO door) became three "sem identificação" items: the gallery

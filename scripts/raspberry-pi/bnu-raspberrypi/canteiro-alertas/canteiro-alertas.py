@@ -135,6 +135,7 @@ from canteiro.veiculos import (CONTEXTO_GALERIA_CAMINHOES, DOM_CAMINHAO, DOM_CER
                                semear_vistas,
                                payload_descricao, payload_galeria, recorte_alta, recorte_instante,
                                registro_from_json, registro_to_json, atraso_gravacao, recorte_bom)
+from canteiro import relogio  # noqa: E402
 
 TZ = ZoneInfo("America/Sao_Paulo")
 E = os.environ.get
@@ -208,6 +209,12 @@ ENQUADRAR = QUADRO_CRITERIO == "enquadramento"
 #   RECORTE_TRAVESSIA=v2 recorte do CARRO/VAN que cruza a lente: o mesmo, e se o recorte não serve
 #                       para casar (canteiro.veiculos.recorte_bom) tenta o próximo instante (até 3)
 QUADRO_ALINHADO = E("QUADRO_ALINHADO", "0") == "1"
+# Relógio da câmera (adendo 0011, 21/12/2026 — o caminhão de carroceria das 08:17 e 08:32 julgado em
+# quadros de estrada vazia: a gravação da 1ª câmera estava ~9 s atrasada): cada quadro buscado da
+# gravação tem o relógio do canto lido (canteiro.relogio); passando de 4 s, a lente ganha uma correção
+# que vale para todo quadro dela (também os de canteiro.veiculos) e o quadro é buscado de novo.
+# RELOGIO=0 desliga (rollback).
+RELOGIO = E("RELOGIO", "1") == "1"
 RECORTE_TRAVESSIA = E("RECORTE_TRAVESSIA", "v1")
 # Ponto de vista e vaga (adendo 0011, 08/12/2026 — a Saveiro parada das 07:12, 09:03 e 09:53 virou três
 # "sem identificação": de traseira, meio escondida pela porta do banheiro, e as referências dela eram
@@ -706,9 +713,7 @@ def rejulgar_evento(motor: Motor, e: dict, eid: str, start: float, last: float, 
 
 
 # ---------------------------------------------------------------- quadros da gravação (adendo 0010, 29/10/2026)
-def quadro_gravacao(ts: float, camera: str = FRIGATE_CAMERA) -> bytes | None:
-    """Quadro do stream gravado no instante ``ts`` (principal 2304×1296 nas duas lentes — a
-    fixa desde 05/11/2026); None sem gravação (404)."""
+def _gravado(ts: float, camera: str) -> bytes | None:
     try:
         return http_bytes(f"{FRIGATE_URL}/api/{camera}/recordings/{ts:.3f}/snapshot.jpg", timeout=60)
     except urllib.error.HTTPError as e:
@@ -717,6 +722,38 @@ def quadro_gravacao(ts: float, camera: str = FRIGATE_CAMERA) -> bytes | None:
         raise
     except (urllib.error.URLError, TimeoutError):
         return None
+
+
+def quadro_gravacao(ts: float, camera: str = FRIGATE_CAMERA) -> bytes | None:
+    """Quadro do stream gravado que MOSTRA o instante ``ts`` (principal 2304×1296 nas duas lentes
+    — a fixa desde 05/11/2026); None sem gravação (404). Com RELOGIO, pede ``ts`` + a correção
+    da lente, lê o relógio escrito no quadro e, se a gravação está deslocada ≥ 4 s do que foi
+    pedido, corrige a lente e busca de novo; se o instante corrigido ainda não foi gravado (404),
+    tenta o instante sem correção — é assim que a correção volta a 0 quando a gravação se acerta
+    (adendo 0011, 21/12/2026)."""
+    if not RELOGIO:
+        return _gravado(ts, camera)
+    pedido = relogio.CORRECAO.ts(camera, ts)
+    raw = _gravado(pedido, camera)
+    if raw is None and pedido != ts:
+        pedido = ts
+        raw = _gravado(ts, camera)
+    if raw is None:
+        return None
+    try:
+        d = relogio.desvio(raw, pedido)
+    except Exception as ex:  # noqa: BLE001 — relógio ilegível não impede o quadro
+        log(f"relógio de {camera} não lido ({type(ex).__name__}: {ex})")
+        return raw
+    antes = relogio.CORRECAO.get(camera)
+    novo = relogio.CORRECAO.observar(camera, d)
+    if novo is None:
+        return raw
+    log(f"relógio de {camera}: a gravação mostra {d:+.1f} s do pedido → correção da lente {antes:+.1f} → {novo:+.1f} s")
+    alvo = relogio.CORRECAO.ts(camera, ts)
+    if abs(alvo - pedido) < 0.05:
+        return raw
+    return _gravado(alvo, camera) or raw
 
 
 def atraso_evento(trilha, box, ts: float, start: float, last: float, encerrado: bool, cam: str) -> float:
