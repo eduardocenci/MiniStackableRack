@@ -415,6 +415,18 @@ sites' Pis over the tailnet** every 10 s and keeps the transitions:
 `ara-raspberrypi2` is a tailnet node (the "computadorzinho" in the canteiro
 shed): reach it with plain `ssh eduardocenci@ara-raspberrypi2`.
 
+**"Connected" but dark — the dead Wi-Fi link (20–21/12/2026, 27 h).** The obra went offline at
+03:14 while the Starlink app listed `ara-raspberrypi2` as connected and the Pi never rebooted: on
+the 2.4 GHz BSSID it rejoined after the router's nightly restart, only ping and DHCP got through —
+no TCP or UDP to the router, the cameras or the internet. A "Reboot Router" from the app did
+nothing on the Pi; the next nightly router restart healed it. Signature: every watcher loses it,
+the app shows it connected, no photos reach Drive. Since 2026-12-21 **`wifi-guard`** (systemd timer,
+2 min) tests TCP to the router and the internet and re-associates after ~6 min of silence; its
+record survives reboots: `ssh eduardocenci@ara-raspberrypi2 'sudo wifi-guard --check; tail
+/var/lib/wifi-guard/eventos.jsonl'`. Details: `scripts/raspberry-pi/ara-raspberrypi/wifi-guard/`.
+Its journal is in RAM: read it over SSH before anyone power-cycles the Pi. SSH by **name** — the
+`100.65.218.33` IP is not in the known_hosts of `bnu-proxmox-linux`.
+
 **canteiro-forwarder (since 2026-12-20).** The bnu consumers reach the canteiro Pi
 through haproxy on `bnu-raspberrypi` (`:15000` netoverview, `127.0.0.1:18554` streams,
 `:18795` nobreak, `:18796` antenna; who answers: `http://bnu-raspberrypi:18404/stats`),
