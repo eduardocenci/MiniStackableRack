@@ -120,6 +120,7 @@ list on 2026-12-05: they are `<site>-proxmox-docker` now. `bnu-docker` and
 | `bnu_nvr` | `192.168.0.22` | Hikvision NVR + 8 cameras, on non-default ports: **admin portal (web) `http://192.168.0.22:7999/`**, **video (RTSP) `:5554`**. The usual 80, 443, 554 and 8000 are closed, so probing those looks like a dead NVR. Also open, purpose not identified: 7000, 7681, 9010, 9020. **Never port-scan it**: right after a full TCP scan on 2026-12-19 it refused every connection for about a minute and Frigate lost its 7 cameras. Routed through `10.1.1.2` |
 | `bnu_doorbell` | `10.1.1.65` | Hikvision doorbell (ISAPI) |
 | `bnu_gw` | `10.1.1.2` | EdgeRouter X (EdgeOS 3.0.1) — SSH `BNU_EDGEROUTERX_USER`/`_PASSWORD`, see *bnu EdgeRouter* below |
+| bg router | `192.168.0.1` (admin UI also `192.168.100.1`) | Claro HUMAX **HGB10R-02** (Broadcom 7145 cable gateway). The web UI logs in through CryptoJS (AES/PBKDF2), so it is not scriptable with plain `curl`; the RF/event log sits behind that login. **Uptime and WAN state need no login over UPnP IGD** (checked 2026-12-21 from bg-proxmox): the device URL `http://192.168.0.1:5431/dyndev/uuid:<uuid>` (the uuid changes on every router boot, so take the latest from `journalctl -u tailscaled \| grep portmapper` on bg-proxmox) → SOAP `WANIPConnection:1#GetStatusInfo` at its `controlURL` → `NewConnectionStatus`, `NewUptime` (s since the WAN came up). A uuid change in that log marks a router reboot |
 
 **From `bnu-proxmox-linux` (`10.1.1.23`) the bnu devices above answer directly** — no
 hop, use the address as is (`curl http://10.1.1.132/`). Checked 2026-12-19: Frigate,
@@ -1256,7 +1257,9 @@ only where the key is authorized.
 | `bnu-proxmox-linux` | no (itself) | **yes** | no (Eduardo's Mac: yes) |
 | `mia-proxmox-runner` | no → `devtool.py guest mia 103` | no → same | yes |
 | `bnu-frigate` | no → `devtool.py guest bnu 105` | no → same | no (no `authorized_keys`) |
-| bg, fln (all devices) | not checked: sites offline | not checked | not checked |
+| `bg-proxmox-docker` | not checked | **no** — key rejected (2026-12-21, `devtool.py test bg`); reach it with `devtool.py guest bg 104` | no |
+| bg (other devices) | not checked | `devtool.py test bg` OK on 2026-12-21 for bg-proxmox, -raspberrypi, -glkvm, -homeassistant (key or password, not told apart); bg-win11 key rejected | — |
+| fln (all devices) | not checked: site offline | not checked | not checked |
 
 Keys: `bnu-proxmox-linux` = `SHA256:TE2BOfJN…`; mia-desktop = `SHA256:6XWdkUVx…`
 (comment `netoverview-deploy`); cenci-surface9 = `SHA256:3K+ZE532…`. The
@@ -1873,6 +1876,21 @@ before it is relied upon.
 - **fln has been offline since 2026-09-28** (still dark 2026-12-04: all five fln tailnet nodes "last seen
   67d ago"; `devtool.py test all` aborts on the first unreachable fln host — test sites one at a time with
   `test <region>`). Needs a Claro-app modem reboot or an on-site power-cycle; excluded from fleet waves.
+- **bg was offline from 18/12/2026 10:20 to 21/12/2026 ~14:38 (BRT), about 3 days 4 h.** Nothing at
+  bg rebooted (Pi and bg-proxmox up 16 days). bg-proxmox (static `.120`) kept its link and kept
+  seeing the router's UPnP the whole time. Its traffic first timed out, then the router answered
+  "network is unreachable", so **the Claro WAN (cable) side died while the router stayed up on the
+  LAN**. The Pi (DHCP) also lost its IPv4 lease for part of the outage (`Rebind; defIf=""`), so the
+  router's DHCP was not answering either. Recovery: the router's UPnP uuid changed at 14:27 and again
+  at 14:37 (two router boots). The Pi got 60 s leases at 14:27–14:30 and then a normal one, and
+  `GetStatusInfo` reported WAN uptime from ~14:38. Most likely an on-site or Claro-side router restart
+  ended it. The router's own RF log was not read (behind its login, see the bg router row in §2).
+  **To date a bg outage, read bg-proxmox's journal, not the Pi's**: the Pi keeps only ~14 h, because
+  tailscaled floods 74 MB with `derp-11 does not know about peer` lines. bg-proxmox keeps its
+  journal much longer, but its clock is **US Eastern**, so use `TZ=America/Sao_Paulo journalctl -o short-iso`.
+  Separately, **bg-raspberrypi reports under-voltage ~1,000–1,500 times a day** (`/var/lib/rpi-health/events`,
+  since at least 13/12; `get_throttled=0x50000`). That rate did not change during the outage, so it is
+  not the cause, but the Pi's power supply needs replacing.
 - **JuicePassProxy (bnu HA add-on) crash-loops**: it resolves `juicenet-udp-prod3-usa.enelx.com`, which is
   NXDOMAIN since the EnelX JuiceNet cloud shut down → add-on state `error` (seen 2026-12-04 on 0.5.1.13 and
   0.5.1.17). Needs local-only config or retirement.
