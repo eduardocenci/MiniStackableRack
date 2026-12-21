@@ -330,10 +330,12 @@ Each address below is a `static-mapping` **and** an `exclude` of the pool:
 | Eduardo's iPhone 17 Pro Max — HA presence `device_tracker.duda` | `10.1.1.112` | private Wi-Fi MAC, see the router (`bnu-iphone-cenci`) |
 | Jorge's iPhone — HA presence `device_tracker.jorge` | `10.1.1.113` | private Wi-Fi MAC, see the router (`bnu-iphone-jorge`) |
 | Silvana's iPhone — HA presence `device_tracker.silvana` (2026-12-21; netoverview nickname `iPhone (Silvana)`, DHCP hostname `iPhone`) | `10.1.1.134` | private Wi-Fi MAC `9a:ed:39:58:f4:00` (`bnu-iphone-silvana`) |
+| Ivani's phone — **Android, not an iPhone** (no lockdown port 62078, no mDNS, no DHCP hostname); HA presence `device_tracker.ivani` (2026-12-21; netoverview `Celular Android (Ivani)`) | `10.1.1.140` | private Wi-Fi MAC `a2:c9:e9:04:69:02` (`bnu-phone-ivani`) |
+| Sueli's phone — another employee, not tracked in HA (2026-12-21; DHCP hostname `Sueli`, netoverview `Celular (Sueli)`; drops off the Wi-Fi every few minutes while asleep) | `10.1.1.130` | private Wi-Fi MAC `c6:88:c0:b7:9f:ab` (`bnu-phone-sueli`) |
 
 Config before each change, on the router: `/config/config.boot.pre-reservas-20261215` (rack),
 `…pre-tomada-boiler-20261215` (boiler plug), `…pre-boiler-20261215` (boiler controller),
-`…pre-silvana-20261221` (Silvana's iPhone).
+`…pre-silvana-20261221` (Silvana's iPhone), `…pre-ivani-sueli-20261221` (Ivani's and Sueli's phones).
 
 ### bnu rack — safe power off / on (desligar o rack)
 
@@ -720,11 +722,19 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
 - **Presence at bnu** (presença, quem está em casa; 2026-12-15): `iphonedetect` entries
   Duda `.112`, Jorge `.113` and Silvana `.134` (all three reserved on the EdgeRouter; Silvana's
   since 2026-12-21 — identified by netoverview's nickname on MAC `9a:ed:39:58:f4:00` and by her
-  tracker going `not_home` with the family's that morning) and Ivani `.250` = a parked, unused address outside the DHCP pool: Ivani's phone
-  had lost `.112` to Eduardo's and was not in the lease list, so "Ivani chegou/saiu" is
-  silent until the entry gets that phone's real address. Change an address with the entry's
+  tracker going `not_home` with the family's that morning) and Ivani `.140` (reserved 2026-12-21;
+  until then the entry sat on a parked `.250`). **Ivani's phone is an Android**: `iphonedetect`
+  still works for it (it only reads the router's ARP table after a UDP probe), and the phone
+  answered every 30-s ARP ping from 12:03 on 2026-12-21 without a drop. To find a person's phone, list the weekday-only
+  devices in netoverview's `device_events` (`docker exec -i netoverview python3 -` on
+  bnu-raspberrypi, `/data/devices.db`) and probe TCP 62078 — open on an iPhone, closed on Android.
+  Simultaneous `offline` rows for several devices there are scanner misses, not departures.
+  **Before repointing an entry while the person is home, turn its notify toggle off**
+  (`input_boolean.notify_ivani_presence`): the not_home→home edge would post a late
+  "chegou" to the group. Change an address with the entry's
   **Reconfigure** (the options form only has `consider_home`); two entries cannot share one.
-  A reservation holds only while the iPhone's *Private Wi-Fi Address* is Fixed or Off.
+  A reservation holds only while the phone keeps its per-network MAC (iPhone: *Private Wi-Fi
+  Address* Fixed or Off; Android: *Randomized MAC* per network, not per connection).
 - **Presence at mia** (2026-09-05): HACS **`mudape/iphonedetect` 2.5.0** ("iPhone
   Device Tracker", the same integration bnu/bg/fln use — polls a fixed LAN IP with
   UDP-5353 probes + the ARP table) with one entry **Duda** = Eduardo's iPhone 17 Pro
@@ -1091,7 +1101,7 @@ at every site** — `.20` is always the Proxmox host, `.21` always the HA VM.
 | `.10–.19` | Rack | `.10` Pi · `.11` GL KVM · `.12` Zigbee gateway · `.15` NAS · `.16` NAS VM |
 | `.20–.29` | Proxmox | `.20` host (static) · `.21` HA VM · `.22` win11 VM · `.23+` LXCs |
 | `.30–.39` | Computers | desktops, laptops (`.30` desktop wired, `.31` its Wi-Fi NIC) |
-| `.40–.49` | Cellphones | phones, watches, e-readers — reserve the SSID's *private* (per-network) MAC; it is stable unless the phone's *Rotate Wi-Fi Address* is on (mia `.40`–`.44` are reserved this way). HA presence (`iphonedetect`, every site) targets these fixed IPs: mia Duda `.40`; bnu Jorge `.113`, Duda `.112`, Silvana `.134` (all three reserved on the EdgeRouter), Ivani `.250` (parked, phone not identified); bg Duda `.48`, Jorge `.126`, Silvana `.125`; fln Duda `.142` (`device_tracker.my_iphone`) — the non-mia ones are pre-plan pool addresses to move into this block when each site is renumbered (reconfigure flow: `POST /api/config/config_entries/flow {"handler":"iphonedetect","entry_id":…}` → `{"ip_address":…}`) |
+| `.40–.49` | Cellphones | phones, watches, e-readers — reserve the SSID's *private* (per-network) MAC; it is stable unless the phone's *Rotate Wi-Fi Address* is on (mia `.40`–`.44` are reserved this way). HA presence (`iphonedetect`, every site) targets these fixed IPs: mia Duda `.40`; bnu Jorge `.113`, Duda `.112`, Silvana `.134`, Ivani `.140` (Android) (all four reserved on the EdgeRouter); bg Duda `.48`, Jorge `.126`, Silvana `.125`; fln Duda `.142` (`device_tracker.my_iphone`) — the non-mia ones are pre-plan pool addresses to move into this block when each site is renumbered (reconfigure flow: `POST /api/config/config_entries/flow {"handler":"iphonedetect","entry_id":…}` → `{"ip_address":…}`) |
 | `.50–.59` | IoT power control | HS300s, Tapo P316M |
 | `.60–.69` | IoT lights | WLED, bulbs, LED strips |
 | `.70–.79` | IoT other | thermostat, sensors, printer, robot, 3D printer |
