@@ -45,7 +45,7 @@ at every site (`.20` Proxmox, `.21` HA… REMOTE_ACCESS.md *IP plan*).
 | `192.168.1.0/24` | mia ISP side (behind the UCG) **and ara** LAN (Starlink router `.1`) | the most common home range |
 | `192.168.202.0/24` | mia UniFi Teleport (moved off the default) | |
 | `10.25.37.0/24` | mia-raspberrypi `wg0` (WireGuard) | |
-| `192.168.86.0/24` | **advertised on the tailnet by mia-raspberrypi**, which is not on it (its LAN is `192.168.2.10`) | stale route from before the UCG (seen 21/12/2026) |
+| ~~`192.168.86.0/24`~~ | was advertised on the tailnet by mia-raspberrypi, which is not on it (its LAN is `192.168.2.10`) | stale route from before the UCG, **removed 21/12/2026** (`tailscale set --advertise-routes=`) |
 | `192.168.0.0/24` | **bg** LAN (HUMAX `.1`) | collides with bnu's modem side and fln |
 | `192.168.0.0/24` | **fln** LAN (HUMAX `.1`), offline since 2026-09-28 | earlier plan was `192.168.3.0/24` |
 | `192.168.100.1` | cable-modem / Starlink-dish management (bg, fln, ara) | never use `192.168.100.0/24` |
