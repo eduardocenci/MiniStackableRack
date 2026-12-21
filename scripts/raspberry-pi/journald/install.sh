@@ -10,9 +10,17 @@ cd "$(dirname "$0")"
 install -d /etc/systemd/system/tailscaled.service.d /etc/systemd/journald.conf.d
 install -m 0644 tailscaled-namespace.conf /etc/systemd/system/tailscaled.service.d/10-journal-namespace.conf
 install -m 0644 journald@tailscale.conf /etc/systemd/journald@tailscale.conf
-install -m 0644 60-persistent.conf /etc/systemd/journald.conf.d/60-persistent.conf
-install -d -m 2755 -g systemd-journal /var/log/journal
-systemd-tmpfiles --create --prefix /var/log/journal >/dev/null 2>&1 || true
+# Persistent system journal only where the journal is still volatile (Pi OS
+# default) or already ours. A Pi that keeps a persistent journal of its own
+# (mia: 2.9 GB since 2026-08, plus rsyslog) is left alone, so that a 200 MB cap
+# never deletes history.
+if [[ -e /etc/systemd/journald.conf.d/60-persistent.conf ]] || ! compgen -G "/var/log/journal/*/system*.journal" >/dev/null; then
+    install -m 0644 60-persistent.conf /etc/systemd/journald.conf.d/60-persistent.conf
+    install -d -m 2755 -g systemd-journal /var/log/journal
+    systemd-tmpfiles --create --prefix /var/log/journal >/dev/null 2>&1 || true
+else
+    echo "system journal already persistent ($(du -sh /var/log/journal | cut -f1)) — left as is, only tailscaled moved"
+fi
 systemctl daemon-reload
 systemctl restart systemd-journald
 journalctl --flush

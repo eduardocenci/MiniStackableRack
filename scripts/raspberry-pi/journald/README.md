@@ -29,11 +29,17 @@ journalctl --list-boots                      # survives reboots now
 ```
 
 **Deploy:** `python scripts/raspberry-pi/journald/deploy.py <site>…` (rack Pis
-via devtool).
+via devtool; `ara` = ara-raspberrypi2 by key, `ara-spare` = ara-raspberrypi by
+`RASPBERRYPI_PW`). `install.sh` only makes the system journal persistent where it
+is still volatile; a Pi that already keeps one (mia) just gets the tailscaled move.
 
 ## Rollout
 
 | Pi | Date | Result |
 |---|---|---|
 | bg-raspberrypi | 2026-12-21 | done: system journal 68 MB on SD, tailscale journal 2 MB; tailnet back after the restart |
-| bnu, mia, fln, ara | — | not yet |
+| bnu-raspberrypi | 2026-12-21 | done: 82 MB persistent, tailscale 2 MB |
+| mia-raspberrypi | 2026-12-21 | **namespace only**: its system journal was already persistent (2.9 GB since 2026-08, plus rsyslog), left as is so nothing is deleted |
+| ara-raspberrypi2 (main) | 2026-12-21 | done (`deploy.py ara`, plain ssh with the key) |
+| ara-raspberrypi (spare) | 2026-12-21 | done (`deploy.py ara-spare`: **password** login, this machine's key is not authorized there). It was on bnu's Wi-Fi (`10.1.1.187`) that day |
+| fln-raspberrypi | — | offline since 2026-09-28 |
