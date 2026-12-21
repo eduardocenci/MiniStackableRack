@@ -1096,9 +1096,16 @@ at every site** — `.20` is always the Proxmox host, `.21` always the HA VM.
 |---|---|---|---|
 | bnu | `10.1.1.0/24` | `.2` EdgeRouter (`.1` unused) | stays; rack devices **reserved at their current addresses** 2026-12-15, not moved into the blocks |
 | mia | `192.168.2.0/24` | `.1` UCG Max | **cut over 2026-09-04** — reservations on the UCG |
-| bg | `192.168.0.0/24` | `.1` Claro HUMAX | stays; blocks not applied yet |
-| fln | `192.168.0.0/24` → `192.168.3.0/24` | `.1` Claro HUMAX | to do — check the modem can hold reservations, else a router behind it in bridge mode |
+| bg | `192.168.0.0/24` → **`10.1.3.0/24`** | `.1` Claro HUMAX → `.1` UniFi Dream Router | **planned at the UDR cutover** (HUMAX in bridge); fixed IP list in `scripts/unifi/bg-udr/README.md` |
+| fln | `192.168.0.0/24` → **`10.1.4.0/24`** (was planned `192.168.3.0/24`) | `.1` Claro HUMAX → `.1` UniFi Dream Router (bought 2026-12-21) | to do, same plan as bg; site offline since 2026-09-28 |
 | ara | `192.168.1.0/24` | `.1` Starlink | fixed (Starlink subnet not configurable) |
+
+**Fleet range for tailnet subnet routes (proposed 2026-12-21):** `10.1.0.0/16`, third octet =
+site number in the usual order (bnu 1, mia 2, bg 3, fln 4; ara 5 if it ever gets its own router).
+Each site's LAN must be unique **and** unlikely on networks a laptop roams onto. `192.168.0.x`/`1.x`
+fail both: bnu's modem side (NVR `192.168.0.22`), bg and fln all use `192.168.0.0/24`, and ara and
+mia's ISP side use `192.168.1.0/24`. UniFi Teleport per site = `192.168.20<n>.0/24` (mia `.202`). Full
+table of ranges in use: `scripts/unifi/bg-udr/README.md` → *Fleet IP ranges*.
 
 | Block | Category | Fixed slots |
 |---|---|---|
