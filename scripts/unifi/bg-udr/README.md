@@ -144,14 +144,20 @@ box in *Settings*.
 
 ### C. On site — 2. HUMAX to bridge (house offline from here, ~20 min)
 
-9. Laptop on a **cable** into a HUMAX LAN port, because the next step turns off its Wi-Fi.
-   Open **`http://192.168.0.1`** → log in (`BG_ROUTER_ADMIN_USER` /
-   `BG_ROUTER_ADMIN_PASSWORD`). Write down the HUMAX's **SSID and Wi-Fi
-   password** if you don't have them (`BG_ROUTER_WIFI_PW`).
-10. **Wi-Fi → Rádio**: turn **off 2.4 GHz and 5 GHz** → save.
+No computer with a cable needed: a phone or laptop on Wi-Fi does every step.
+The order is what matters. Switch to bridge **first** (over the HUMAX's own
+Wi-Fi). Turn the HUMAX Wi-Fi off **later** (step 15a), from the UDR side,
+because turning it off first would cut the Wi-Fi you are using.
+
+9. Phone or laptop on the **HUMAX Wi-Fi** → **`http://192.168.0.1`** → log in
+   (`BG_ROUTER_ADMIN_USER` / `BG_ROUTER_ADMIN_PASSWORD`). Write down the HUMAX's
+   **SSID and Wi-Fi password** if you don't have them (`BG_ROUTER_WIFI_PW`).
+10. *(Only if you are on a cable:* **Wi-Fi → Rádio**: turn **off 2.4 GHz and
+    5 GHz** → save. *On Wi-Fi, skip this; it is step 15a.)*
 11. **Rede → Configurações Básicas → "Tipo de conexão WAN" → `Bridge`** → **Aplicar
-    Ajustes** → **OK** on the "requires a reboot" message. It reboots as a plain modem;
-    its admin page is now **`http://192.168.100.1`**.
+    Ajustes** → **OK** on the "requires a reboot" message. It reboots as a plain modem
+    and your Wi-Fi connection to it drops; that is expected. Its admin page is now
+    **`http://192.168.100.1`**. From here on, use the UDR's `bg-setup` Wi-Fi.
 
 ### D. On site — 3. cables (~10 min)
 
@@ -170,12 +176,24 @@ box in *Settings*.
     - **`192.168.100.x`** = it took the modem's own fallback address → step 14
       again (longer off).
 
+15a. **HUMAX Wi-Fi off** (if you skipped step 10). On `bg-setup`, open
+    **`http://192.168.100.1`**: the UDR routes it to the modem →
+    log in → **Wi-Fi → Rádio**: **off 2.4 GHz and 5 GHz** → save. Then check with
+    the phone's Wi-Fi list that the HUMAX's SSID is **gone**.
+    - If `192.168.100.1` does not open from behind the UDR, plug the phone or
+      laptop straight into a HUMAX LAN port with a USB-Ethernet adapter, or do it
+      on a later day; until then **leave step 16 undone**.
+    - I could not confirm what this model does with its Wi-Fi left on in bridge
+      mode (off, or a bridged hotspot); either way it must be off before step 16.
+
 ### E. On site — 4. Wi-Fi and Proxmox (~15 min)
 
-16. **Settings → WiFi → `bg-setup`**: rename to **the HUMAX's old SSID**,
+16. **Only once the HUMAX's SSID is gone** (step 15a): two radios with the same
+    name would let phones and IoT latch onto the modem and get no proper address.
+    **Settings → WiFi → `bg-setup`**: rename to **the HUMAX's old SSID**,
     password = the old one, *Security* **WPA2 Personal** (not WPA3-only), bands
     2.4 + 5 GHz. Phones, TV, Daikin and sensors reconnect on their own.
-17. Laptop/phone on that Wi-Fi → **`https://10.1.3.20:8006`** → log in `root`
+17. Laptop/phone on the UDR Wi-Fi → **`https://10.1.3.20:8006`** → log in `root`
     (`PROXMOX_PW`, realm *Linux PAM*) → **bg-proxmox → Shell** → type
     **`bash /root/bg-cutover.sh`**. It moves the host to `10.1.3.20` (gateway
     `10.1.3.1`), moves the WhatsApp relay (`waha-proxy`), renews HA, Win11 and
@@ -216,8 +234,8 @@ box in *Settings*.
 ### Rollback (any time on site)
 
 - **Proxmox:** Shell → `bash /root/bg-rollback.sh` (back to `192.168.0.120`).
-- **HUMAX back to router:** `http://192.168.100.1` → *Rede → Configurações
-  Básicas → Router → Aplicar Ajustes* (or the reset pin), Wi-Fi back on.
+- **HUMAX back to router:** `http://192.168.100.1` (from the UDR Wi-Fi) → *Rede →
+  Configurações Básicas → Router → Aplicar Ajustes* (or the reset pin), Wi-Fi back on.
 - **Cables:** everything back into the HUMAX, UDR unplugged.
 
 ## Modem power-cycle (religamento automático do modem)
