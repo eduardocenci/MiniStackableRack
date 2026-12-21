@@ -25,14 +25,16 @@ sed -i '/bg-udr staging/d' /etc/network/interfaces
 sed -i "s#address $OLD/24#address $NEW/24#; s#gateway 192.168.0.1\$#gateway $GW#" /etc/network/interfaces
 sed -i "s#^$OLD\b#$NEW#" /etc/hosts
 printf 'search lan\nnameserver %s\n' "$GW" > /etc/resolv.pre-tailscale-backup.conf
-for u in $(grep -l "bind=$OLD" /etc/systemd/system/*.service 2>/dev/null); do
-    cp -a "$u" "$u.pre-udr"; sed -i "s#bind=$OLD#bind=$NEW#" "$u"; echo "socat relay: $u now binds $NEW"
+# LAN relays bound to the host IP: waha-proxy.service (socat bind=, :3001 WhatsApp)
+# and canteiro-tv-proxy.socket (ListenStream=, :1984 canteiro cast to the TV).
+for u in $(grep -lE "bind=$OLD|ListenStream=$OLD" /etc/systemd/system/*.service /etc/systemd/system/*.socket 2>/dev/null); do
+    cp -a "$u" "$u.pre-udr"; sed -i "s#bind=$OLD#bind=$NEW#; s#ListenStream=$OLD#ListenStream=$NEW#" "$u"; echo "LAN relay: $u now on $NEW"
 done
 systemctl daemon-reload
 # ifupdown2 keeps 10.1.3.20 (now the configured address, already present from
 # staging) and purges 192.168.0.120, so the Shell's connection survives.
 ifreload -a
-for u in $(grep -l "bind=$NEW" /etc/systemd/system/*.service 2>/dev/null); do systemctl restart "$(basename "$u")"; done
+for u in $(grep -lE "bind=$NEW|ListenStream=$NEW" /etc/systemd/system/*.service /etc/systemd/system/*.socket 2>/dev/null); do systemctl restart "$(basename "$u")"; done
 systemctl restart tailscaled
 echo "--- host"; ip -br -4 addr show dev vmbr0; ip -4 route | head -2
 echo "--- guests: renew DHCP"
