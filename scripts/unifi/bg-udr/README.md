@@ -44,6 +44,8 @@ at every site (`.20` Proxmox, `.21` HA… REMOTE_ACCESS.md *IP plan*).
 | `192.168.2.0/24` | **mia** LAN, UCG Max `.1` | since 2026-09-04 |
 | `192.168.1.0/24` | mia ISP side (behind the UCG) **and ara** LAN (Starlink router `.1`) | the most common home range |
 | `192.168.202.0/24` | mia UniFi Teleport (moved off the default) | |
+| `10.25.37.0/24` | mia-raspberrypi `wg0` (WireGuard) | |
+| `192.168.86.0/24` | **advertised on the tailnet by mia-raspberrypi**, which is not on it (its LAN is `192.168.2.10`) | stale route from before the UCG (seen 21/12/2026) |
 | `192.168.0.0/24` | **bg** LAN (HUMAX `.1`) | collides with bnu's modem side and fln |
 | `192.168.0.0/24` | **fln** LAN (HUMAX `.1`), offline since 2026-09-28 | earlier plan was `192.168.3.0/24` |
 | `192.168.100.1` | cable-modem / Starlink-dish management (bg, fln, ara) | never use `192.168.100.0/24` |
@@ -119,6 +121,12 @@ box in *Settings*.
    `/root/bg-rollback.sh` on the host. On cutover day your laptop on the new LAN
    then reaches Proxmox at `https://10.1.3.20:8006`.
 4. Take an HA backup of bg and save the device list.
+
+**Steps 3 and 4 were done on 21/12/2026:**
+- bg-proxmox `vmbr0` now has `192.168.0.120/24` **and** `10.1.3.20/24`. The `post-up` line is marked `# bg-udr staging`.
+- The scripts are in `/root/`; the interfaces file from before staging is kept at `/root/bg-udr/interfaces.before-stage`.
+- Afterwards Proxmox, the WhatsApp and TV relays, and all VMs and LXCs stayed normal.
+- The HA backup and the address inventory are in `ha-migration.md`.
 
 ### B. On site — 1. set the UDR up (house still online, ~30 min)
 
@@ -196,14 +204,16 @@ because turning it off first would cut the Wi-Fi you are using.
 17. Laptop/phone on the UDR Wi-Fi → **`https://10.1.3.20:8006`** → log in `root`
     (`PROXMOX_PW`, realm *Linux PAM*) → **bg-proxmox → Shell** → type
     **`bash /root/bg-cutover.sh`**. It moves the host to `10.1.3.20` (gateway
-    `10.1.3.1`), moves the WhatsApp relay (`waha-proxy`), renews HA, Win11 and
+    `10.1.3.1`), moves the WhatsApp relay (`waha-proxy`) and the canteiro-on-TV
+    relay (`canteiro-tv-proxy`), renews HA, Win11 and
     Ubuntu over the guest agent, and reboots the Plex and Docker LXCs. Log:
     `/root/bg-cutover.log`. If the page freezes, reload it.
 18. Tell Claude **"bg cutover done"**.
 
 ### F. Claude (remote, as soon as bg-proxmox is back on the tailnet)
 
-19. **Reservations** from the table above via the UDR API (needs `BG_UNIFI_*`),
+19. Work through **`ha-migration.md`**: every `192.168.0.x` found on bg on 21/12/2026, with its new value.
+    **Reservations** from the table above via the UDR API (needs `BG_UNIFI_*`),
     then renew the rest: Pi (`nmcli`), GL KVM, SLZB-06 (restart), phones (rejoin).
     Without `BG_UNIFI_*`, do it in the app instead: **Client Devices → the device
     → Settings (⚙) → Fixed IP Address → the IP from the table**. Then unplug and
@@ -299,8 +309,9 @@ once it is back.
 | File | Runs on | What |
 |---|---|---|
 | `proxmox-stage.sh` | bg-proxmox, before the trip | second address `10.1.3.20`, drops the two scripts into `/root` |
-| `proxmox-cutover.sh` → `/root/bg-cutover.sh` | bg-proxmox, step 17 | host → `10.1.3.20`/gw `10.1.3.1`, `waha-proxy` bind, DNS backup → UDR, renew guests (detached, log `/root/bg-cutover.log`) |
+| `proxmox-cutover.sh` → `/root/bg-cutover.sh` | bg-proxmox, step 17 | host → `10.1.3.20`/gw `10.1.3.1`, `waha-proxy` and `canteiro-tv-proxy` binds, DNS backup → UDR, renew guests (detached, log `/root/bg-cutover.log`) |
 | `proxmox-rollback.sh` → `/root/bg-rollback.sh` | bg-proxmox | puts the `*.pre-udr` copies back |
+| `ha-migration.md` | — | inventory of every old address in HA, add-ons and bg-proxmox, with the backup taken before the cutover |
 
 ## Sources (research 21/12/2026)
 
