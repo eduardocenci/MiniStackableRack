@@ -4,7 +4,14 @@
 # systemd too. No catch-up for missed captures (a late sun event is useless);
 # the upload's catch-up lives in entrypoint.sh.
 0 5 * * * timelapse-capture sunrise
-40 16 * * * timelapse-capture sunset
+# 03/12/2026 (OK Eduardo): o pôr do sol sobe logo depois da sequência (que termina com `luminancia`,
+# lida no outbox local), e não mais às 20:00 — o envio único das 20:00 levava 28–44 min desde a 3ª
+# lente (28/11) e as fotos chegavam ao Drive depois da montagem (20:10) e do pacote do diário (20:15).
+40 16 * * * timelapse-capture sunset; rclone move /var/lib/timelapse/outbox ceuazul:Timelapse --log-level INFO
 */15 7-17 * * * timelapse-capture trabalho
 0 18 * * * timelapse-capture trabalho
+# Os quadros de trabalho sobem a cada 15 min ao longo do dia (só as pastas trabalho*: o pôr do sol
+# não pode sair do outbox antes da `luminancia`). supercronic não sobrepõe execuções da mesma linha.
+*/15 7-18 * * * rclone move /var/lib/timelapse/outbox ceuazul:Timelapse --include "/trabalho*/**" --min-age 1m --log-level INFO
+# Rede de segurança: o que sobrar (nascer do sol, falha de rede) sai às 20:00, como antes.
 0 20 * * * rclone move /var/lib/timelapse/outbox ceuazul:Timelapse --min-age 1m --log-level INFO

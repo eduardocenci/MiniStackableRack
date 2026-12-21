@@ -11,10 +11,10 @@ people (TV, `/live`, watchdog frame). The substreams are still pulled here
 directly:
 
 ```
-rtsp://ara-raspberrypi2:8554/canteiro ─────tailnet (1 copy)──▶ canteiro-hls path canteiro      ──▶ go2rtc `canteiro`      (127.0.0.1:8555/canteiro)
-rtsp://ara-raspberrypi2:8554/canteiro-alt ─tailnet (1 copy)──▶ canteiro-hls path canteiro-fixa ──▶ go2rtc `canteiro_fixa` (127.0.0.1:8555/canteiro-fixa)
-rtsp://ara-raspberrypi2:8554/canteiro-sub ──tailnet (1 copy)──────────────────▶ go2rtc `canteiro_sub`
-rtsp://ara-raspberrypi2:8554/canteiro-alt-sub ──tailnet (1 copy, 2026-11-04)──▶ go2rtc `canteiro_fixa_sub` (fixed lens, 640×480)
+rtsp://127.0.0.1:18554/canteiro ─────tailnet (1 copy)──▶ canteiro-hls path canteiro      ──▶ go2rtc `canteiro`      (127.0.0.1:8555/canteiro)
+rtsp://127.0.0.1:18554/canteiro-alt ─tailnet (1 copy)──▶ canteiro-hls path canteiro-fixa ──▶ go2rtc `canteiro_fixa` (127.0.0.1:8555/canteiro-fixa)
+rtsp://127.0.0.1:18554/canteiro-sub ──tailnet (1 copy)──────────────────▶ go2rtc `canteiro_sub`
+rtsp://127.0.0.1:18554/canteiro-alt-sub ──tailnet (1 copy, 2026-11-04)──▶ go2rtc `canteiro_fixa_sub` (fixed lens, 640×480)
 go2rtc on bnu-raspberrypi
   ├─ rtsp://10.1.1.123:8554/canteiro + canteiro_sub → bnu Frigate LXC 105 (record + person/vehicle detect, 2026-08-26)
   ├─ rtsp://10.1.1.123:8554/canteiro_fixa_sub + canteiro_fixa → bnu Frigate camera `canteiro_fixa` (detect 5 fps on the sub since 2026-11-04; record on the HEVC main since 2026-11-05)
@@ -73,6 +73,9 @@ transcode on this Pi.
 | `…:1984/api/stream.mp4?src=canteiro_mosaico` | **the TV cast** since 2026-11-14 — the mosaic `[fixed lens \| PT lens]`, H.264 2560×720 15 fps (any device decodes it). Still frame: `…:1984/api/frame.jpeg?src=canteiro_mosaico` (the watchdog's "last frame"; the HEVC `frame.jpeg?src=canteiro` was answering HTTP 500) |
 | `…:1984/api/stream.mp4?src=canteiro` · `…?src=canteiro_fixa` | one lens alone, HEVC passthrough (2304×1296) — `canteiro` was the TV cast until 2026-11-13 |
 | `https://bnu-raspberrypi.woodpecker-shark.ts.net/live` | **browser live view — THE bookmark**; plays the mosaic (`/hls/mosaico`) since 2026-11-14, `…/live?src=canteiro` or `…/live?src=canteiro-fixa` plays one lens alone; verified in Chrome 2026-11-14 (2560×720 playing) ([`canteiro-live.html`](canteiro-live.html), hls.js over the **mediamtx `/hls` endpoint** ([`../docker/canteiro-hls/`](../docker/canteiro-hls/)) — 4 s segments, ~35 s window riding out Starlink/DERP jitter; native HLS on iOS; served by `tailscale serve --set-path=/live`). Until 2026-08-29 it used go2rtc's own HLS, whose ~1 s window caused constant interruptions. |
+| `https://…ts.net/painel/painel.png` | the live data band (`canteiro-painel` `:8557` via `tailscale serve --set-path=/painel`) — since 2026-11-15 `/live` shows it under the mosaic video, together 16:9 (`…/live?painel=0` = video only); the TV gets the same band burned into `mosaico-tv` (1920×1080) by `canteiro-mosaico`. See [`../../canteiro-painel/`](../../canteiro-painel/) |
+| `https://…ts.net/painel/det.json`, `/painel/det/<id>.gif`, `/painel/det/<id>.mp4` | the last 3 Frigate detections of each lens (list, preview GIF, recording) served by `canteiro-painel` — since 2026-11-23 `/live` lays them over the video, bottom right of each lens; `…/live?det=0` hides them |
+| `https://…ts.net/painel/zonas.json` | hover rectangles of the current `painel.png` (PNG pixels) with the full text behind each title of the VENCIMENTOS card (guidance + the sheet's Observações) — since 2026-11-24 `/live` shows it in a tooltip when the mouse is over the title (tap on a phone) |
 | `https://…ts.net/hls/mosaico/index.m3u8?cookieCheck=1` | the HLS endpoint itself — also `/hls/canteiro/…` (PT lens) and `/hls/canteiro-fixa/…` (fixed lens), HEVC (mediamtx via `tailscale serve --set-path=/hls`; the query param dodges a redirect that escapes the mount — see [`../docker/canteiro-hls/README.md`](../docker/canteiro-hls/README.md)) |
 | `…:1984/stream.html?src=canteiro&mode=hls` | go2rtc's own HLS page — diagnostics only: ~1 s live window (2 fake-0.5 s segments), collapses on any hiccup; also **Safari/iOS only** (desktop Chrome has no native HLS) |
 | `…:1984/stream.html?src=canteiro&mode=mse` | low-latency view (~1 s behind live, but stutters on every network hiccup — HEVC via MSE) |
@@ -102,7 +105,7 @@ upgrade). The `:1984` HTTP endpoints remain for LAN/IP consumers (the TV
 cast uses `http://10.1.1.123:1984/...` — IPs are not HSTS'd).
 
 Consumed by the **bnu HA script `script.canteiro_na_tv`** ("Canteiro na
-TV"), which casts the mosaic at 1920x540 as **HLS from canteiro-hls** —
+TV do escritório"; the living-room 60" has its own, see the findings below), which casts the mosaic at 1920x540 as **HLS from canteiro-hls** —
 `http://10.1.1.123:8888/mosaico-tv/index.m3u8?cookieCheck=1`, content type
 `application/x-mpegURL`, `extra: {stream_type: LIVE, media_info: {hlsVideoSegmentFormat: fmp4}}`
 — since 2026-11-14 (the HEVC passthrough `stream.mp4?src=canteiro` until then) — to the 55" Neo QLED (`media_player.qn85f1443`, Samsung's 2026
@@ -125,15 +128,34 @@ answers 302 + a `Secure` cookie the receiver cannot keep) and has NO `/hls`
 prefix on `:8888` (that prefix exists only behind `tailscale serve`). When the composer restarts, the HLS muxer is recreated and the TV keeps
 flipping `buffering`/`playing` every ~11 s until the cast is started again —
 `automation.canteiro_na_tv_retomar_apos_travar` (bnu HA, id `canteiro_na_tv_retomar`,
-created through the config API 2026-11-14) reruns `script.canteiro_na_tv` after 8 s
-straight in `buffering` (seen firing 21:26). It does not retry: if the mosaic is
-still down when it fires, the TV ends `idle` until someone presses the button.
+created through the config API 2026-11-14) puts the cast back. Rewritten three
+times in the night test of 2026-11-17 (the TV was watched for 12 h, bytes pulled
+from `:8888` included, because HA's `media_position` does not move while playing):
+triggers = the TV enters `buffering`, or sits 10 s in `idle` — both only while the
+receiver still has `mosaico-tv` loaded (stopping the cast closes the app and clears
+the content id; a TV switched off is `off` and never triggers). Action = wait up to
+30 s for 20 s of steady `playing` (a healthy rebuffer passes here and nothing
+happens); otherwise rerun `script.canteiro_na_tv` and wait again (40 s), up to 40
+times, giving up when the TV goes `off` or shows something else. Why each piece:
+03:17 the single retry fired 7 s before the mosaic was back and the TV ended
+`idle`; 06:19 the TV went `playing` → `idle` with no `buffering` at all; 06:47,
+07:28 and 07:59 the player flipped `buffering`/`playing` for 5 min pulling only
+the playlist (18 kB/10 s) and then switched itself `off`, never adding up 8 s of
+`buffering` — that mode follows a canteiro-hls restart (the watchdog heal, which
+is what brings the mosaic back: see its README). The final version recovered the
+09:34 drop by itself (8 recasts, playing 26 s after the mosaic returned). Not covered: the TV going `off` on its own
+(01:36, stream healthy, cause unknown — Samsung auto power-off or a person).
+Previous versions: `C:/Users/eduar/wt/tv-noite/retomar-antes-1117*.json` (mia-desktop).
 Do NOT restart `canteiro-mosaico` repeatedly to test: two restarts within
 minutes made the canteiro-watchdog auto-heal restart go2rtc + canteiro-hls twice
 (🔧 🔧 🚨 on WhatsApp), after which the composer sat alive without publishing
 until a manual `systemctl restart canteiro-mosaico`. bg still casts
 `stream.mp4?src=canteiro_mosaico_tv` through its go2rtc proxy (no HLS proxy
 there). Backup: `scripts.yaml.bak-20261114c`.
+**mia casts it too (since 2026-11-28):** mia HA `script.canteiro_na_tv` plays the same
+`mosaico-tv` HLS on the Miami TV (`media_player.qn90f9745`) through the `:8888` forward on
+mia-proxmox (`canteiro-tv-proxy.socket`, `http://192.168.2.20:8888/mosaico-tv/index.m3u8?cookieCheck=1`) —
+[`../../../../proxmox/mia-proxmox/README.md`](../../../../proxmox/mia-proxmox/README.md). It reads canteiro-hls, not this go2rtc.
 The other findings below are from the HEVC stream.
 
 The **bg twin** (2026-10-29) is bg HA `script.canteiro_na_tv` → the
@@ -170,10 +192,18 @@ Findings from the 2026-08-24 test session (what works and what doesn't):
 - 55" via Cast + go2rtc **HLS**: the Default Media Receiver launches but
   never fetches segments (CORS headers were present; the receiver just
   rejects this HLS flavor). mediamtx's HLS (fMP4, H.264) DOES play — see above.
-- 60" AU8000 via **DLNA** (`media_player.samsung_au8000_60_tv`): accepts
+- 60" AU8000 via **DLNA** (`media_player.samsung_au8000_60_tv`, living room): accepts
   the push, flashes "playing", then drops to idle without fetching video —
-  for both MP4 and HLS. Samsung's DMR does not play endless live streams;
-  the 60" is a dead end for this feed (its script was removed).
+  for both MP4 and HLS (HLS: HTTP 500 from the DLNA integration). **But MPEG-TS works**
+  (2026-12-13): `http://10.1.1.123:1984/api/stream.ts?src=canteiro_mosaico_tv`,
+  content type `video/mp2t` — played 11 min unattended, then stop/start by script.
+  Since then bnu HA has `script.canteiro_na_tv_sala` / `script.canteiro_na_tv_sala_parar`
+  (Eduardo: "ambas opções, na TV do escritório e na TV da sala"); the office 55" keeps
+  `script.canteiro_na_tv` (alias now "Canteiro na TV do escritório") and gained
+  `script.canteiro_na_tv_parar`. Repo copy of the four scripts:
+  [`canteiro_na_tv.scripts.yaml`](../../../../proxmox/homeassistant/bnu-homeassistant/canteiro_na_tv.scripts.yaml).
+  Not covered for the 60": no auto-resume (`canteiro_na_tv_retomar` watches only the 55"),
+  and its go2rtc consumer is a live transcode-free remux (no extra Pi load).
 - Cold power-on of the 55" over the network requires the TV setting
   **"Power On with Mobile"** — in deep standby the Cast entity is
   `unavailable` and `media_player.turn_on` has nothing to talk to.
@@ -191,7 +221,7 @@ stay on the Pi for one wave as rollback).
 
 | File | Purpose |
 |---|---|
-| `~/go2rtc/compose.yml` | copy of [`compose.yml`](compose.yml) — image `alexxit/go2rtc:1.9.14` (pinned), host network, `/dev/video10-12` + `video` group for v4l2m2m encode |
+| `~/go2rtc/compose.yml` | copy of [`compose.yml`](compose.yml) — image `alexxit/go2rtc:1.9.14` (pinned), host network, `/dev/video10-12` + `video` group for v4l2m2m encode, DNS pinned to MagicDNS since 2026-12-16 (a start before tailscaled left it unable to find `ara-raspberrypi2` after a power cut) |
 | `~/go2rtc/go2rtc.yaml` | copy of [`go2rtc.yaml`](go2rtc.yaml), ro-mounted at `/config/go2rtc.yaml` |
 | `/usr/local/share/canteiro-live/index.html` | copy of [`canteiro-live.html`](canteiro-live.html) — the `/live` page, served as a static file by `tailscale serve` (independent of the container) |
 | `~/go2rtc/go2rtc.yaml.bak-20261114` · `/usr/local/share/canteiro-live/index.html.bak-20261114` | pre-mosaic copies (rollback together with `~/canteiro-hls/mediamtx.yml.bak-20261114`) |

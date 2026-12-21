@@ -1,0 +1,53 @@
+# Canteiro na TV (mia) — casts the ARA canteiro (obra / construction site) camera mosaic
+# to the entertainment-room TV. Twin of bnu HA script.canteiro_na_tv
+# (scripts/raspberry-pi/bnu-raspberrypi/docker/go2rtc/README.md) and of the bg package.
+#
+#   ara canteiro-relay ─tailnet (the one Starlink copy of each lens)─▶ bnu: canteiro-hls + canteiro-mosaico
+#     ─▶ canteiro-hls on bnu-raspberrypi (100.91.64.62:8888, path mosaico-tv: H.264 1920x1080 =
+#        mosaic [fixed lens | PT lens] over the canteiro-painel data band)
+#     ─tailnet─▶ mia-proxmox canteiro-tv-proxy (192.168.2.20:8888, socket-activated; scripts/proxmox/mia-proxmox/)
+#     ─rack LAN─▶ Samsung QN90F 75" native Google Cast receiver — media_player.qn90f9745, 192.168.2.81
+#
+# Same media as bnu: mediamtx HLS (fMP4), not go2rtc's progressive stream.mp4 (rebuffers every
+# 5-10 s on a Samsung receiver) and not the 2560 px wide `mosaico` (the receiver stays idle).
+# `?cookieCheck=1` is mandatory (without it mediamtx answers 302 + a Secure cookie). The URL is
+# an IP because Cast receivers cannot resolve tailnet names. A mia viewer adds NO load on ara's
+# Starlink: the TV reads the copy that already exists at bnu.
+#
+# The TV must be ON and on Wi-Fi `Cenci`: when it is off it leaves the network and the Cast
+# entity is `unavailable` (media_player.turn_on below is a no-op then).
+# Stop: script.canteiro_na_tv_parar (closes the Cast app; the TV stays on).
+script:
+  canteiro_na_tv:
+    alias: "Canteiro na TV"
+    icon: mdi:cctv
+    mode: restart
+    sequence:
+      - action: media_player.turn_on
+        target:
+          entity_id: media_player.qn90f9745
+        continue_on_error: true
+      - wait_template: "{{ states('media_player.qn90f9745') != 'unavailable' }}"
+        timeout:
+          seconds: 20
+        continue_on_timeout: true
+      - action: media_player.play_media
+        target:
+          entity_id: media_player.qn90f9745
+        data:
+          media_content_id: "http://192.168.2.20:8888/mosaico-tv/index.m3u8?cookieCheck=1"
+          media_content_type: "application/x-mpegURL"
+          extra:
+            stream_type: LIVE
+            media_info:
+              hlsVideoSegmentFormat: fmp4
+
+  canteiro_na_tv_parar:
+    alias: "Canteiro na TV (parar)"
+    icon: mdi:cctv-off
+    mode: single
+    sequence:
+      - action: media_player.turn_off
+        target:
+          entity_id: media_player.qn90f9745
+        continue_on_error: true

@@ -22,6 +22,8 @@ services:
     env_file: env/canteiro-watchdog.env
     environment:
       STATE_DIRECTORY: /var/lib/canteiro-watchdog
+      # the two canteiro Pis, tested directly (the forwarder accepts even with both down)
+      ARA_HOST: "100.65.218.33,100.66.255.82"
     group_add:
       - "984"   # host 'docker' group — the /live auto-heal restarts
                 # go2rtc + canteiro-hls through the socket below
@@ -30,6 +32,9 @@ services:
       # survive the migration, and rollback to the timer needs no re-seed
       - /var/lib/canteiro-watchdog:/var/lib/canteiro-watchdog
       - /var/run/docker.sock:/var/run/docker.sock
+      - /home/eduardocenci/canteiro-jobs/canteiro-watchdog.py:/app/canteiro-watchdog.py:ro
+      # canteiro.relogio (home-ara) for the recording-clock check — the host copy, like canteiro-diario
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     # the script stays a oneshot; the 60 s cadence of the old timer lives here
     command: ["/bin/sh", "-c", "while true; do python3 /app/canteiro-watchdog.py; sleep 60; done"]
 
@@ -43,6 +48,8 @@ services:
     env_file: env/canteiro-presenca.env
     environment:
       TZ: America/Sao_Paulo   # supercronic schedules in this zone
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ARA_NTO_URL: http://127.0.0.1:15000
     command: ["supercronic", "-passthrough-logs", "/app/crontab-presenca"]
 
   canteiro-sunset-compare:
@@ -80,6 +87,8 @@ services:
       RCLONE_CONFIG: /config/rclone/rclone.conf
       GSA_KEYFILE: /config/gsa.json
       STATE_DIR: /var/lib/canteiro-diario
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ARA_NTO_URL: http://127.0.0.1:15000
       # uid 1000 has no passwd entry in the image → Docker sets HOME=/ (read-only for it) and
       # Chromium headless dies with "Failed to create headless user data directory container"
       # (1st automatic publish, 09/09/2026). /tmp is writable; the render also passes an
@@ -93,13 +102,19 @@ services:
       # canteiro-diario/README.md). cups.sock is srw-rw-rw- on the host — no group needed.
       - /run/cups:/run/cups
       - /var/lib/canteiro-diario:/var/lib/canteiro-diario
+      # vehicle photo archive (10/12/2026): the register's log and photos (read-only), and the code
+      # mounted until the next image build copies it in
+      - /var/lib/canteiro-alertas:/alertas:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro-diario.py:/app/canteiro-diario.py:ro
+      - /home/eduardocenci/canteiro-jobs/crontab-diario:/app/crontab-diario:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     command: ["supercronic", "-passthrough-logs", "/app/crontab-diario"]
 
   canteiro-alertas:
     # Truck alerts from the canteiro camera → WhatsApp obra group "Cenci Céu Azul Casa-Hangar"
     # (home-ara decision 0010, phase 2; decisão Eduardo 09/10/2026, obra group since 13/10/2026;
     # unknown-vehicle alerts stay in "Casa Céu Azul"). Polls Frigate, asks the OpenAI Decisions API, runs the
-    # episode engine from homes/ara/canteiro/ (copied into the image). MODE in the env file:
+    # episode engine from homes/ara/canteiro/ (mounted from ~/canteiro-jobs/canteiro, below). MODE in the env file:
     # log (no sends) → shadow (SmokeTests) → live — each step only with Eduardo's OK.
     image: canteiro-jobs:local
     container_name: canteiro-alertas
@@ -112,6 +127,215 @@ services:
       TZ: America/Sao_Paulo
       PYTHONUNBUFFERED: "1"
       STATE_DIR: /var/lib/canteiro-alertas
+      # Saída OBSERVADA ao vivo (home-ara regras 2g + 2h; OK do Eduardo 22/11/2026): a trilha "saindo"
+      # passa pelos vetos e o aviso só vai ao grupo 10 min depois, se a câmera não viu mais o caminhão.
+      # Rollback = tirar as duas linhas e recriar o container.
+      SAIDA_REGRA: v1
+      SAIDA_ESPERA_S: "600"
+      # Foto do alerta = o quadro com o caminhão INTEIRO + perguntas V4 (adendo 0010 de 20/11/2026), em
+      # sombra de 20/11 a 04/12/2026 e ao vivo desde 04/12/2026 (OK do Eduardo, "implementar qualquer
+      # sombra pendente"). Rollback = QUADRO_CRITERIO: perto + QUESTIONS: v3 e recriar o container.
+      QUADRO_CRITERIO: enquadramento
+      QUESTIONS: v4
+      # Trilha × gravação (home-ara decisão 0011, adendo 08/12/2026; OK do Eduardo 08/12/2026): quadros e
+      # fotos dos caminhões e recorte dos carros/vans fora da parede/porta BANHEIRO e buscados em
+      # ts − atraso medido no evento; carro/van tenta até 3 instantes. Rollback = tirar as duas linhas,
+      # recriar o container (o código é montado de ~/canteiro-jobs desde 21/12/2026).
+      QUADRO_ALINHADO: "1"
+      RECORTE_TRAVESSIA: v2
+      # Ponto de vista e vaga (home-ara decisão 0011, adendo 08/12/2026 (2); OK do Eduardo 08/12/2026):
+      # a galeria compara com fotos do mesmo ponto de vista; o carro parado é o mesmo até sair da vaga.
+      # Rollback = tirar as duas linhas e recriar o container.
+      # GALERIA_DUPLA (adendo 0011, 08/12/2026 (3)): a galeria pergunta nas duas ordens e vale a média.
+      VISTAS: "1"
+      VAGA: "1"
+      GALERIA_DUPLA: "1"
+      # A vaga na cerca (adendo 0011, 15/12/2026 (7); OK do Eduardo 15/12/2026): o carro parado na cerca pega
+      # o nome da trilha que terminou ali. Ligada por padrão no código junto com VAGA; desligar =
+      # FIO_CERCA: "0" aqui.
+      # A pergunta rigorosa antes de dar um nome (adendo 0011, 15/12/2026 (8)): ligada por padrão no código;
+      # desligar = GALERIA_RIGOR: "0" aqui.
+      # Caminhões no cadastro (adendo 0011, 10/12/2026; pedido Eduardo): cada caminhão alertado é comparado
+      # com os já cadastrados e a leitura vai ao veiculos.jsonl - o texto do alerta não muda. Ligado por
+      # padrão no código (com canteiro/caminhoes.py); desligar =
+      # CAMINHOES_CADASTRO: "0" aqui.
     volumes:
       - /var/lib/canteiro-alertas:/var/lib/canteiro-alertas
+      # Code mounted, not baked (21/12/2026, like canteiro-painel and canteiro-diario): the image dates
+      # from 01/12 and the later code lived only in the container by `docker cp` - a recreate would have
+      # put the 01/12 truck alerts back. Deploy = push the script (and home-ara's canteiro/ into
+      # ~/canteiro-jobs/canteiro) + `up -d --force-recreate --no-deps canteiro-alertas`; no image build.
+      - /home/eduardocenci/canteiro-jobs/canteiro-alertas.py:/app/canteiro-alertas.py:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     command: ["python3", "/app/canteiro-alertas.py"]
+
+  canteiro-alertas-sombra2:
+    # SHADOW twin (Eduardo's OK 28/11/2026): the PT lens of the SECOND iM9 (`canteiro2_pt`,
+    # parked on the access behind the site shed) as a third lens of the truck alerts. Same code,
+    # env file, questions and rules as the LIVE container - the only difference is the extra
+    # lens, so its alertas.jsonl against the live one shows what that lens adds (trucks only it
+    # sees) and costs (duplicates of a truck the other lenses already alerted). Everything goes
+    # to Casa SmokeTests marked "SOMBRA PT2"; nothing to the obra group. Going live = add
+    # canteiro2_pt to FRIGATE_CAMERAS in env/canteiro-alertas.env and remove this service.
+    # Kept in shadow on 04/12/2026 (Eduardo): 30/11 it invented a 2nd carroceria (the Versátil seen
+    # again behind the shed) and 04/12 it sent the pump's exit as "betoneira saindo". Until 04/12 it
+    # ran without the live exit rules (2g/2h) - the four keys below keep it in step with the live one.
+    image: canteiro-jobs:local
+    container_name: canteiro-alertas-sombra2
+    network_mode: host
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    env_file: env/canteiro-alertas.env
+    environment:
+      TZ: America/Sao_Paulo
+      PYTHONUNBUFFERED: "1"
+      STATE_DIR: /var/lib/canteiro-alertas-sombra2
+      MODE: shadow
+      SOMBRA_MARCA: "SOMBRA PT2"
+      # no PT lens of camera 1 since 04/12/2026 (rule Eduardo: never in a vehicle notification)
+      FRIGATE_CAMERAS: "canteiro_fixa=1,canteiro2_pt=1"
+      SAIDA_REGRA: v1
+      SAIDA_ESPERA_S: "600"
+      QUADRO_CRITERIO: enquadramento
+      QUESTIONS: v4
+      APRENDER_VEICULOS: "0"
+      DESCONHECIDOS: "0"
+    volumes:
+      - /var/lib/canteiro-alertas-sombra2:/var/lib/canteiro-alertas-sombra2
+      # Same code as the live container, mounted from the same files (21/12/2026): until then it ran the
+      # 03/12 code that was docker-cp'd in when it was created on 04/12 and never updated.
+      - /home/eduardocenci/canteiro-jobs/canteiro-alertas.py:/app/canteiro-alertas.py:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
+    command: ["python3", "/app/canteiro-alertas.py"]
+
+  canteiro-betoneiras:
+    # Betoneiras at the concrete pump (home-ara canteiro/betoneiras.py, pedido Eduardo 01/12/2026): every
+    # BET_POLL_S a frame of the 2nd camera's PT lens (canteiro2_pt, where the boom pump parks) goes to the
+    # Decisions API; each betoneira that docks at the pump hopper → "🚧 *Nª betoneira na bomba* — HH:MM"
+    # in the obra group, and when the pump leaves (gone from the PT2 for 20 min AND the fixa lens of
+    # camera 1 saw it pass - class `bomba` in canteiro-alertas' alertas.jsonl) "🏗️ *Concretagem — N
+    # betoneiras na bomba*" pour by pour + the project volumes (canteiro/concretagens.yaml).
+    # Ran by hand inside canteiro-alertas-sombra2 from 01/12 to 04/12/2026 (provisional); its own
+    # service since 04/12/2026. Evidence, never state - the real volume is the O.S. (decision 0009).
+    # Code mounted: the whole home-ara canteiro/ package from ~/canteiro-jobs/canteiro, like canteiro-alertas
+    # and canteiro-diario (21/12/2026; until then only betoneiras.py and concretagens.yaml, the rest of the
+    # package being the 01/12 image's). A new pour = edit concretagens.yaml in home-ara and push it there.
+    # PAUSED since 16/12/2026 (OK Eduardo): it asks the API every 20 s all day, pour or no pour (~92 % of
+    # December's Decisions calls), and the project hit its spend limit. The profile keeps a plain
+    # `docker compose up -d` from starting it. On a pour day:
+    #   docker compose up -d canteiro-betoneiras     ... after the pour: docker compose stop canteiro-betoneiras
+    profiles: ["concretagem"]
+    image: canteiro-jobs:local
+    container_name: canteiro-betoneiras
+    network_mode: host
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    env_file: env/canteiro-alertas.env
+    environment:
+      TZ: America/Sao_Paulo
+      PYTHONUNBUFFERED: "1"
+      BET_MODE: live
+      BET_STATE_DIR: /var/lib/canteiro-betoneiras
+      BET_VERBOSO: "1"
+      BET_ALERTAS_JSONL: /var/lib/canteiro-alertas/alertas.jsonl,/var/lib/canteiro-alertas-sombra2/alertas.jsonl
+      HOME: /tmp
+    volumes:
+      - /var/lib/canteiro-betoneiras:/var/lib/canteiro-betoneiras
+      - /var/lib/canteiro-alertas:/var/lib/canteiro-alertas:ro
+      - /var/lib/canteiro-alertas-sombra2:/var/lib/canteiro-alertas-sombra2:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
+    working_dir: /app
+    command: ["python3", "-m", "canteiro.betoneiras", "loop"]
+
+  canteiro-painel:
+    # Live data band shown under the canteiro mosaic (pedido Eduardo 15/11/2026): Wi-Fi devices,
+    # gate tags, deliveries, week plan -> PNG 1920x720 on :8557 (clients: localhost = tailscale
+    # serve /painel for the /live page; 10.1.1.160 = canteiro-mosaico in the Frigate LXC, which
+    # stacks it under the TV output). Reads the same sources as canteiro-diario, hence its env file.
+    image: canteiro-jobs:local
+    container_name: canteiro-painel
+    network_mode: host
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    env_file: env/canteiro-diario.env
+    environment:
+      TZ: America/Sao_Paulo
+      PYTHONUNBUFFERED: "1"
+      RCLONE_CONFIG: /config/rclone/rclone.conf
+      GSA_KEYFILE: /config/gsa.json
+      STATE_DIR: /var/lib/canteiro-painel
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ARA_NTO_URL: http://127.0.0.1:15000
+      ARA_UPS_URL: http://127.0.0.1:18795
+      ARA_ANT_URL: http://127.0.0.1:18796
+      # the outage record tests the Pis directly (the forwarder accepts even with both down)
+      LINK_HOSTS: "ara-raspberrypi2:8554,ara-raspberrypi2:8795,ara-raspberrypi:8554"
+      # supplier-on-the-network notice: off | teste (Casa SmokeTests) | live (obra group).
+      # live since 2026-11-15 (Eduardo: "ligar sem a Ariane" - the daily crew does not announce).
+      REDE_AVISO: live
+      REDE_AVISO_FORA: "Eduardo,Jorge,Ênio,Ariane"
+      # 🚗 supplier-vehicle notice (03/12/2026): follows REDE_AVISO unless set; never these companies
+      VEIC_AVISO_FORA: "Ariane,Arquipolis,EBC,Condomínio"
+      # three-lens mosaic since 2026-11-28 (layout A): the band is 1920x720 and the last
+      # detections come from the three lenses on screen, left to right.
+      PAINEL_H: "720"
+      DET_CAMERAS: "canteiro_fixa,canteiro,canteiro2_fixa"
+      HOME: /tmp
+    volumes:
+      - /home/eduardocenci/.config/rclone:/config/rclone
+      - /home/eduardocenci/canteiro-jobs/env/gsa.json:/config/gsa.json:ro
+      - /var/lib/canteiro-painel:/var/lib/canteiro-painel
+      # VEÍCULOS NA OBRA card (30/11/2026): the day's vehicles as canteiro-alertas knows them
+      # (veiculos/veiculos.jsonl + crops, alertas.jsonl, caminhoes/ photos) - read-only
+      - /var/lib/canteiro-alertas:/alertas:ro
+      # "AO VIVO · PT2" also from the lens service (15/12/2026): only its public folder (pt2.json),
+      # never the whole state dir - the PTZ key lives there
+      - /var/lib/canteiro-enquadra/publico:/enquadra:ro
+      # The script is mounted, not baked (21/12/2026): the image was last built on 01/12 and the
+      # painel's later code reached the container by `docker cp`, which a recreate throws away -
+      # on 20/12 a `compose up -d` for new env vars put the 01/12 band back on /live for a day.
+      # Mounted, a deploy is push + `up -d --force-recreate canteiro-painel`, no image build.
+      - /home/eduardocenci/canteiro-jobs/canteiro-painel.py:/app/canteiro-painel.py:ro
+    command: ["python3", "/app/canteiro-painel.py"]
+
+  canteiro-enquadra:
+    # Automatic framing of the 2nd camera's PT lens (canteiro2_pt, the brita access behind the shed)
+    # - pedido Eduardo 01/12/2026: while a vehicle is in the lens (Frigate event, or the Decisions API
+    # sees one), move the lens until it fits; re-check at most every 5 min; back home after ENQ_CASA_S
+    # (2 min, pedido Eduardo 03/12/2026) without a Frigate vehicle - home = preset 1 stored in the
+    # camera (Dahua RPC2), hard-stop sweep as fallback. A session opened by the API alone that ends
+    # with the API saying "no vehicle" locks API-only sessions for ENQ_TRAVA_S (2 h). At most one
+    # return home per ENQ_CASA_INTERVALO_S (15 min, 14/12/2026): seven preset returns (= RPC2 logins)
+    # in 46 min left camera 2 answering "Busy Here" to every login until it was restarted.
+    # Code: homes/ara/canteiro/enquadra.py (mounted until the next image build copies it in).
+    # Moves go over SSH to ara-raspberrypi2 with a key whose authorized_keys line can only run
+    # `move`/`stop`/`casa`/`marca-casa` on camera 2 (scripts/raspberry-pi/ara-raspberrypi/ptz/canteiro-ptz2-guard).
+    # MODE: sombra (decide + log, no move) | live (moves). The Decisions API key is the one
+    # canteiro-alertas uses (its env file) - the OpenAI account only accepts calls from this host.
+    image: canteiro-jobs:local
+    container_name: canteiro-enquadra
+    network_mode: host
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    env_file: env/canteiro-alertas.env
+    environment:
+      TZ: America/Sao_Paulo
+      PYTHONUNBUFFERED: "1"
+      MODE: live
+      STATE_DIR: /var/lib/canteiro-enquadra
+      PTZ_HOST: ara-raspberrypi2
+      PTZ_USER: eduardocenci
+      ENQ_CASA_S: "120"
+      ENQ_CASA_INTERVALO_S: "900"
+      ENQ_TRAVA_S: "7200"
+      ENQ_CASA_MODO: preset
+      HOME: /tmp
+    volumes:
+      - /var/lib/canteiro-enquadra:/var/lib/canteiro-enquadra
+      - /home/eduardocenci/canteiro-jobs/canteiro/enquadra.py:/app/canteiro/enquadra.py:ro
+    working_dir: /app
+    command: ["python3", "-m", "canteiro.enquadra", "loop"]

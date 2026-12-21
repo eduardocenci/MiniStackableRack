@@ -31,11 +31,15 @@ services:
       UPS_DEV: /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_BHAFb149907-if00-port0
       PORT: "8795"
       STATE_DIR: /var/lib/ups-monitor
-      POLL_S: "2"
+      POLL_S: "0.5"                    # was 2 until 2026-11-23; a Q round trip measures ~147 ms
       ALERT_AFTER_S: "10"              # shorter transfers to battery are counted, not messaged
       RESTORE_CONFIRM_S: "10"
       LOW_BATTERY_PCT: "20"
       DASHBOARD_URL: http://bnu-raspberrypi:5001
+      # When the battery runs out the volta says so (bnu-proxmox and the router are on this
+      # nobreak too: on 05/12/2026 they rebooted with the Pi at 15:20).
+      DARK_OFF: "o rack ficou desligado"
+      DARK_IMPACT: "internet, Home Assistant e câmeras fora do ar"
     volumes:
       - /var/lib/ups-monitor:/var/lib/ups-monitor          # ups.db (episodes, outbox, samples)
       - /usr/share/zoneinfo:/usr/share/zoneinfo:ro

@@ -1,0 +1,21 @@
+# Private image registry of the fleet (decisão Eduardo 05/12/2026) — twin of the
+# one at the other site. Deployed at /opt/registry inside the docker LXC.
+# Listens on loopback only; Tailscale Serve publishes it on the tailnet as
+#   https://<site>-proxmox-docker.woodpecker-shark.ts.net/
+# (valid Let's Encrypt certificate, nothing open to the internet).
+# registry:3, not :2 — the garbage collector of 2.x deletes the per-platform
+# manifests of a multi-arch image when run with --delete-untagged.
+services:
+  registry:
+    container_name: registry
+    image: registry:3
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - ./config.yml:/etc/distribution/config.yml:ro
+      - registry-data:/var/lib/registry
+    mem_limit: 256m
+
+volumes:
+  registry-data:

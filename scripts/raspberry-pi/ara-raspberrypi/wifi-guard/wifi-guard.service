@@ -1,0 +1,10 @@
+# Authoritative copy: scripts/raspberry-pi/ara-raspberrypi/wifi-guard/
+[Unit]
+Description=Restore a lost site Wi-Fi profile; reconnect a Wi-Fi link that carries no traffic
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wifi-guard
+TimeoutStartSec=180

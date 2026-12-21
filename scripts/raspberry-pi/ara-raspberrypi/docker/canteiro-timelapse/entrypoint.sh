@@ -21,7 +21,7 @@ case "$SEQ" in
   sunrise|sunset)
     echo "sequencia '$SEQ' em andamento: quadros solares de hoje ficam no outbox e a sequencia e retomada"
     rclone move /var/lib/timelapse/outbox ceuazul:Timelapse --min-age 1m --log-level INFO \
-      --exclude "/posicao*/*/${TODAY}_*.jpg" --exclude "/lentefixa/*/${TODAY}_*.jpg" \
+      --exclude "/posicao*/*/${TODAY}_*.jpg" --exclude "/lentefixa*/*/${TODAY}_*.jpg" \
       || echo "start-time upload failed (next try: the 20:00 cron)"
     ( timelapse-capture "$SEQ" --resume & )
     ;;

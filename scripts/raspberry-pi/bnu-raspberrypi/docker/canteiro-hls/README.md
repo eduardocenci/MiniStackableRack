@@ -13,8 +13,8 @@ Docker container since 2026-08-29 (was a systemd unit + hand-downloaded
 binary), image pinned to the same mediamtx version.
 
 ```
-rtsp://ara-raspberrypi2:8554/canteiro ─────tailnet (1 copy)──▶ path canteiro       (PT lens, HEVC 2304×1296)
-rtsp://ara-raspberrypi2:8554/canteiro-alt ─tailnet (1 copy)──▶ path canteiro-fixa  (fixed lens, HEVC 2304×1296)
+rtsp://127.0.0.1:18554/canteiro ─────tailnet (1 copy)──▶ path canteiro       (PT lens, HEVC 2304×1296)
+rtsp://127.0.0.1:18554/canteiro-alt ─tailnet (1 copy)──▶ path canteiro-fixa  (fixed lens, HEVC 2304×1296)
                                                                 │  both: alwaysAvailable — offline.mp4 fills any gap
                                                                 ├─ :8888/<path>/index.m3u8 (fMP4 HLS, 4 s segments, ≈ 35 s window)
                                                                 └─ rtsp://127.0.0.1:8555/<path> ─▶ go2rtc `canteiro` / `canteiro_fixa`
@@ -29,8 +29,8 @@ canteiro-mosaico (LXC 105, 10.1.1.160) ──publishes rtsp://10.1.1.123:8555/mo
 
 | Path | Source | Notes |
 |---|---|---|
-| `canteiro` | pulls `rtsp://ara-raspberrypi2:8554/canteiro` | PT lens main; `alwaysAvailable` with `offline.mp4` |
-| `canteiro-fixa` | pulls `rtsp://ara-raspberrypi2:8554/canteiro-alt` | fixed lens main — pulled here since 2026-11-14 (go2rtc pulled the relay directly before); same tracks as the PT lens, so the same card. `alwaysAvailable` matters here: the mosaic's `hstack` stalls when one input stops |
+| `canteiro` | pulls `rtsp://127.0.0.1:18554/canteiro` (canteiro-forwarder → the canteiro Pi that is working) | PT lens main; `alwaysAvailable` with `offline.mp4` |
+| `canteiro-fixa` | pulls `rtsp://127.0.0.1:18554/canteiro-alt` (canteiro-forwarder) | fixed lens main — pulled here since 2026-11-14 (go2rtc pulled the relay directly before); same tracks as the PT lens, so the same card. `alwaysAvailable` matters here: the mosaic's `hstack` stalls when one input stops |
 | `mosaico` | **publisher** — `canteiro-mosaico.service` in the bnu Frigate LXC 105 ([`../../../../proxmox/frigate/bnu-frigate/`](../../../../proxmox/frigate/bnu-frigate/)) | H.264 2560×720 15 fps ~3 Mbps, no audio. No `alwaysAvailable`: both inputs of the composer already carry the card, and a publisher that dies is a clean EOF for the readers (they reconnect), not a timestamp jump |
 
 - **RTSP listener `:8555`, LAN-exposed** (was `127.0.0.1:8555` until
@@ -41,6 +41,16 @@ canteiro-mosaico (LXC 105, 10.1.1.160) ──publishes rtsp://10.1.1.123:8555/mo
 - HLS: `/hls/mosaico/index.m3u8?cookieCheck=1` (what `/live` plays),
   `/hls/canteiro/…` and `/hls/canteiro-fixa/…` (one lens alone —
   `/live?src=canteiro` / `/live?src=canteiro-fixa`).
+- **TV consumers of `:8888/mosaico-tv/index.m3u8?cookieCheck=1`** (Canteiro na TV): the bnu TV
+  directly on the LAN (`http://10.1.1.123:8888/…`, bnu HA `script.canteiro_na_tv`) and, since
+  2026-11-28, the mia TV over the tailnet through mia-proxmox `canteiro-tv-proxy.socket`
+  (`http://192.168.2.20:8888/…`, mia HA `script.canteiro_na_tv` —
+  [`../../../../proxmox/mia-proxmox/README.md`](../../../../proxmox/mia-proxmox/README.md)).
+  Both read the muxer that is already hot: no extra pull from ara.
+- **RTSP reader of `:8555/mosaico-tv` from mia** (since 2026-11-28): mia HA `camera.canteiro`,
+  through mia-proxmox `canteiro-rtsp-proxy.socket` — the HomeKit camera the mia Apple TV shows
+  (câmera do canteiro / obra na Apple TV). It arrives from the tailnet (`100.86.13.113`), TCP, only
+  while someone is watching.
 - The watchdog's auto-heal watches the `mosaico` playlist (see
   [`../../canteiro-watchdog/`](../../canteiro-watchdog/)). No `mosaico`
   playlist with the two lens playlists healthy = look at the composer:
@@ -131,6 +141,12 @@ diagnostics.
 
 ## Gotchas
 
+- **Canteiro cameras down after a power cut or reboot at bnu** (câmeras fora do
+  ar; `lookup ara-raspberrypi2 on 10.1.1.2:53: no such host` in the log): the
+  container had started before tailscaled and kept the router as its DNS. The
+  compose file pins MagicDNS (`dns` + `dns_search`) since 2026-12-16; before that
+  only a restart cured it. The offline card keeps the paths "ready" meanwhile, so
+  the mosaic state file says `live` — trust the log, or Frigate's `camera_fps`.
 - **`?cookieCheck=1` must be in the entry URL.** mediamtx (≥ v1.20) answers
   a bare `index.m3u8` request with a 302 to `/<path>/index.m3u8?cookieCheck=1`
   — an absolute path that escapes the `/hls` mount, because `tailscale

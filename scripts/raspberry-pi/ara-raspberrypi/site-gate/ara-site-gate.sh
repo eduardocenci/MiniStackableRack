@@ -8,7 +8,7 @@
 # all day for a camera that isn't there. At boot and every 2 min
 # (ara-site-gate.timer) this checks for the ara LAN — a default route via
 # 192.168.1.1 AND a Starlink gRPC port answering (router 192.168.1.1:9000 or
-# dish 192.168.100.1:9200) — and only then: brings the six stacks up, installs
+# dish 192.168.100.1:9200) — and only then: brings the stacks up, installs
 # the fleet netoverview update cron, re-seeds the hand-set netoverview
 # nicknames, writes the armed marker, disables its own timer and posts one
 # line to Casa SmokeTests. From then on the containers' restart policies
@@ -28,14 +28,18 @@ MARK=/var/lib/ara-site/armed
 H=/home/eduardocenci
 # start order: relay first (the timelapse grabs from it), netoverview before
 # starlink-names (names are written through its API)
-STACKS="canteiro-relay dvrip-bridge starlink-proxy router-proxy netoverview starlink-names canteiro-timelapse"
+STACKS="canteiro-relay dvrip-bridge starlink-proxy router-proxy netoverview starlink-names canteiro-timelapse ups-monitor"
 # fleet standard line (scripts/raspberry-pi/README.md) — installed only on
 # arming, so its `up -d` can never start netoverview off-site
-CRON='*/5 * * * * cd ~/netoverview && docker compose pull -q && docker compose up -d && docker image prune -f >/dev/null'
+# Since 2026-12-05: the updater of scripts/fleet-image/ (private tailnet
+# registries, bnu first) — /usr/local/bin/fleet-image-update and
+# /etc/fleet-image.conf must be on the unit (scripts/fleet-image/README.md).
+CRON='*/5 * * * * /usr/local/bin/fleet-image-update netoverview /home/eduardocenci/netoverview netoverview'
 # hand-set nicknames that died with the old Pi's netoverview DB (REMOTE_ACCESS.md
 # ARA section, starlink-names/README.md); starlink-names re-derives the rest
 NICKNAMES="74:24:9f:c5:b2:5f|Roteador Starlink
 54:ba:d9:bd:34:e3|Câmera do canteiro (iM9)
+54:ba:d9:41:c5:3a|Câmera do canteiro 2 (iM9)
 22:17:94:50:d1:b3|iPhone (Jorge)"
 
 log() { echo "ara-site-gate: $*"; }
@@ -89,7 +93,7 @@ for s in $STACKS; do
     docker compose -f "$f" up -d || failed="$failed $s"
 done
 
-if ! crontab -u eduardocenci -l 2>/dev/null | grep -qF 'cd ~/netoverview'; then
+if ! crontab -u eduardocenci -l 2>/dev/null | grep -qF 'fleet-image-update netoverview'; then
     { crontab -u eduardocenci -l 2>/dev/null; echo "$CRON"; } | crontab -u eduardocenci -
     log "netoverview update cron installed"
 fi

@@ -15,7 +15,42 @@ Rules and their consumers:
 | Rule | Matches (obra group) | Consumer |
 |---|---|---|
 | `finance` | Eduardo's "Casa, financeiro" wake word | `notify_url` → `scripts/finance_trigger.py` on bnu-win11 (headless `finance-hangar`) |
-| `caminhao` | every truck alert `canteiro-alertas` posts (`🚚 *… no canteiro* — HH:MM`) | **polled** by mia-desktop: `python -m canteiro.claudinho loop` (home-ara, decision 0016) answers with the Claudinho 🫡 delivery/pickup guess — no `notify_url`, LXC 101 cannot reach the tailnet (since 2026-10-30) |
+| `caminhao` | every truck alert `canteiro-alertas` posts (`🚚 *… no canteiro* — HH:MM`) | **polled** by mia-desktop: `python -m canteiro.claudinho loop` (home-ara, decision 0016) answers with the Claudinho 🫡 delivery/pickup guess — no `notify_url`: the desktop **long-polls** `GET /pending?rule=caminhao&wait=50`, which returns the moment a job is queued (since 2026-12-05; a plain 30 s poll is the fallback) |
+| `pergunta` | a question about the build put to the group by **Eduardo or Jorge** as "Claudinho, …" (`senders:` — anyone else, and the services posting from Eduardo's account, never match; nothing is said back) | not a job: the rule has `queue: perguntas`, so the text (without the trigger) enters the **question queue** below with `origem: whatsapp`, `audiencia: grupo` |
+
+Besides the rules, `GET /messages` is read every minute by `canteiro-painel` (bnu-raspberrypi): the 🚚/🚧 truck alerts and Claudinho's 🫡 answers of the day become the HOJE rows of the ENTREGAS card (`scripts/raspberry-pi/bnu-raspberrypi/canteiro-painel/`). It depends on the wording of those messages.
+
+`/veredictos` (since 2026-11-30, home-ara decision 0016, addendum of 30/11): when someone on the
+obra group says what a truck came to do, Claudinho (mia-desktop) reopens the case and publishes
+the day's CONFIRMED verdicts with `PUT /veredictos/<YYYY-MM-DD>` (the whole day, idempotent);
+`canteiro-painel` reads `GET /veredictos?dia=` every minute and draws those trucks with a green ✓
+and "confirmado · Ênio 11:41". The listener only stores what it is given — who may confirm is
+decided in Claudinho.
+
+`/rodada` and the long-poll on `/messages` (since 2026-12-05, home-ara decision 0023 — rodadas
+automáticas do /atualiza): the **watcher** on mia-desktop (`python -m finance.atualiza_auto loop`,
+scheduled task `AtualizaAuto`) holds `GET /messages?chat=…&since=…&wait=50` open and is answered the
+moment a message of the obra group is archived — that is how a new message starts the 10-minute
+quiet count without polling. It publishes what it is doing with `PUT /rodada`; `house-sync`
+(bnu-raspberrypi) reads `GET /rodada` every 30 s and hands it to the cockpit `/house/ara`
+("aguardando · rodada em andamento"). Plumbing only: the listener stores what it is given.
+
+`/perguntas` — the **question queue** (perguntar · pergunta · resposta · fila; since 2026-12-05,
+home-ara decision 0024, plan "Cockpit ARA" step 6): one place where questions about the build wait
+and their answers land. Two ways in: the **Perguntar** box of the cockpit `/house/ara` (globalnet
+`POST /api/house/ara/perguntas` → `POST /perguntas`, audience `cockpit`) and the `pergunta` rule
+above (audience `grupo`). One consumer: the runner on mia-desktop, `python -m canteiro.perguntas
+loop` (home-ara, logon task `ClaudinhoPerguntas`), which long-polls `GET
+/perguntas?status=fila&wait=50&runner=1`, answers each question in a read-only headless session
+(`claude-opus-5-5`) and writes the answer back with `PUT /perguntas/<id>` — text, cited ids, model,
+cost, duration, how recent the data was. The listener only stores: it never answers, and it sends
+nothing to WhatsApp (the runner does, with 🫡, to the obra group since 2026-12-05, `PERGUNTAS_MODO=live`; to Casa SmokeTests with `sombra`).
+Limits live here because both doors pass through: `PERGUNTAS_MAX_HORA` (20) and `PERGUNTAS_MAX_DIA`
+(60) — over them a question is stored as `recusada` and nothing runs. A second rule, `pergunta-teste`, opens the same door in **Casa
+SmokeTests** for Eduardo alone (to try a question without writing in the obra group); it carries
+`archive: false` — the listener matches the rule on that chat without archiving its messages or
+media — and its answers always go back to Casa SmokeTests. Runbook: globalnet
+`docs/runbooks/perguntar.md`.
 
 ## Where it runs
 
@@ -111,6 +146,9 @@ image as `latest` and `docker compose up -d`.
 `BNU_WAHA_LISTENER_TOKEN`) and `FINANCE_NOTIFY_URL` (the PC trigger URL,
 repo `.env`: `ARA_FIN_PC_TRIGGER_URL`).
 
+**Down since 2026-12-19: bnu-win11 is stopped**, so "Casa, financeiro" reaches nothing until the
+trigger runs somewhere else (not moved to bnu-proxmox-linux — Eduardo, 2026-12-17).
+
 `FINANCE_NOTIFY_URL` is **`http://10.1.1.127:8799/`** — the finance trigger on
 bnu-win11 (set 2026-07-30, replacing a dead `10.1.1.48` that had been silently
 severing the real-time trigger). It must stay a **LAN IP**: this LXC is not a
@@ -137,9 +175,28 @@ Media knobs (code defaults; the compose sets none): `MEDIA_BACKFILL_DAYS`
 |---|---|
 | `POST /webhook?token=` | WAHA events in (auth via query token) |
 | `GET /health` | liveness + loaded rule names + media counters since start (`saved`, `failed`, `last_error`) |
-| `GET /pending?rule=finance` | queued jobs |
+| `GET /pending?rule=finance[&wait=N]` | queued jobs; with `wait` (seconds, capped at 55) an empty queue holds the request open until a job for that rule is queued or the time runs out (long-poll, 2026-12-05) |
 | `POST /ack/{rule}/{job_id}` | mark job done (moves to processed/) |
 | `GET /messages?chat=<jid>&since=<unix_ts>&limit=` | archived messages |
+| `GET /veredictos?dia=YYYY-MM-DD` | the truck verdicts the group confirmed that day (`{dia, veredictos: [...], atualizado}`; empty list when none) |
+| `PUT /veredictos/YYYY-MM-DD` | replace that day's list — body `{"veredictos": [{"alerta_id": …, …}]}`, ≤ 256 KB (Claudinho only) |
+| `GET /correcoes?dia=YYYY-MM-DD` | what Eduardo said in the ARA cockpit the day's vehicles were (home-ara decision 0016, addendum 07/12/2026 — "Dizer o que é"): `{dia, correcoes: [the record that holds per vehicle], historico: [every record]}` — read every minute by `canteiro-painel`, and by the cockpit through globalnet |
+| `POST /correcoes/YYYY-MM-DD` | a new record `{alvo: c:<alert msg id> \| v:<card key>, tipo: obra \| dono \| nada, status: confirmada \| proposta \| desfeita, motivo (nada: rua · vizinho · deteccao · outro), empresa, contrato, operacao, conteudo, contato, texto, quem…}` — append-only, the newest per `alvo` holds; globalnet stamps `quem: Eduardo (cockpit)`; `proposta` only from the CLI (`python -m canteiro.correcoes propor`) |
+| `GET /rodada` | **no token** — state of the automatic /atualiza rounds as the watcher last published it: `estado` (idle · aguardando_silencio · aguardando_intervalo · fora_da_janela · ocupado · rodando · desligado), per-channel counts, `rodando_desde`, `ultima` (last round), `observador_epoch`. Counts, times and states only, never content |
+| `PUT /rodada` | replace that state — body `{"estado": …, …}`, ≤ 16 KB (the watcher only) |
+| `GET /perguntas?status=&limit=&wait=&runner=1` | the question queue, newest first (`status=fila` = oldest first, what waits); `wait` long-polls like `/pending`; `runner=1` marks the caller as the answering runner; with `acoes=1` it also wakes on confirmed conversation actions (`acoes_confirmadas`). Returns `{perguntas, runner: {visto_epoch}, limites}` |
+| `GET /perguntas/<id>` | one question (`P-YYYYMMDD-HHMMSS-xxxx`) with its answer |
+| `POST /perguntas` | queue a question from the cockpit — body `{"texto": …, "quem": …, "anexos": [{"nome", "b64"}]}`, ≤ 600 chars; files optional since 2026-12-06: images (PNG, JPEG, WebP, GIF) and PDF by their first bytes, at most 3, 8 MB each, 12 MB together, else 413 / 415; always audience `cockpit`; 429 + a `recusada` record over the hourly/daily limit |
+| `GET /perguntas/<id>/anexos/<n>` | one file attached to a cockpit question (anexo, arquivo, imagem, PDF) — the runner downloads it, the cockpit shows it; 410 once it expired |
+| `PUT /perguntas/<id>` | the runner's update (status `rodando` · `respondida` · `erro`, `resposta`, `citados`, `modelo`, `custo_usd`, `dur_s`, `dados`, `envio`…) — only those fields are accepted |
+| `GET /conversas?entidade=&limit=` | conversations of the ARA cockpit (home-ara decision 0026), most recently active first: id, entity, title, turn count, status of the last turn, actions by status, decision recorded |
+| `POST /conversas` | start a conversation on an entity — `{"entidade": "<class>:<id>", "texto", "modo"?: conversa \| decidir}`; turn 1 enters the question queue with `conversa`/`entidade`/`turno`/`modo`; turns ≤ 2000 chars, own limit 60/h · 200/day (429 + `recusada`) |
+| `GET /conversas/<CV>` | one conversation with its turns (the questions), actions and decision draft |
+| `POST /conversas/<CV>/turnos` | the next turn — 409 while a turn still runs or past 40 turns; empty text in `decidir` = "Rascunhe a decisão." |
+| `POST /conversas/<CV>/decisao` | the cockpit's draft form = Eduardo's confirmation: `{texto (his words), status, falta?, alvo?, contratos/nodes/contatos/supera, resumo, opcoes, evidencias, quem}` → an already `confirmada` action `registrar_decisao` |
+| `POST /conversas/<CV>/acoes/<n>` | the cockpit confirms or discards a `proposta` action: `{op: confirmar \| descartar, quem}` |
+| `PUT /conversas/<CV>` | the runner after a turn: `{turno, titulo?, rascunho?, propor: [...]}` (proposals checked against the closed list) |
+| `GET /acoes?status=confirmada` · `PUT /conversas/<CV>/acoes/<n>` | the runner's side of actions: what waits, and its progress (`rodando` · `pr` · `feita` · `falhou`, `pr`, `etapa`, `visivel`); never moves a `proposta` |
 | `GET /media/{msg_id}` | the media file — `Content-Type` from WhatsApp, `Content-Disposition: attachment; filename*=UTF-8''<name>; filename="<ascii>"` (RFC 6266; the ASCII fallback comes LAST so a naive "text after the last `filename=`" parser still works); one rescue try if not archived yet, else 404 with the reason |
 | `GET /media` | archive health: files stored, media not archived yet (`_failed/` records), last repair pass |
 | `POST /media/backfill?days=30&force=false` | start a repair pass now (409 while one runs) |
@@ -159,6 +216,12 @@ The access log masks the webhook `?token=` and drops the dashboard's
 
 ```
 data/chats/<jid>/messages.jsonl    message archive
+data/veredictos/<YYYY-MM-DD>.json  confirmed truck verdicts of the day (PUT /veredictos)
+data/correcoes/<YYYY-MM-DD>.json   what Eduardo said a vehicle of the day was (POST /correcoes, append-only)
+data/rodada.json                   state of the automatic /atualiza rounds (PUT /rodada)
+data/perguntas/P-<ts>-<rnd>.json    one question and its answer (the question queue)
+data/perguntas/anexos/<id>/<n>.<ext> files attached to a cockpit question, kept PERGUNTAS_ANEXOS_DIAS (30) days
+data/conversas/CV-<ts>-<rnd>.json   one cockpit conversation: entity, turn ids, proposed actions and their life, decision draft (decision 0026)
 data/media/<msg_id>.<ext>          media files
 data/media/_meta/<msg_id>.json     sidecar: served filename, mimetype, size, sha256, source
 data/media/_failed/<msg_id>.json   not archived yet: passes, last error

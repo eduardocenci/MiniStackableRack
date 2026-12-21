@@ -1,0 +1,15 @@
+# Authoritative copy: scripts/proxmox/pve-mem-health/ (MiniStackableRack repo)
+# Live copy:          /etc/systemd/system/pve-mem-health.service
+# See pve-mem-health.sh for what it samples and why it is a host service.
+[Unit]
+Description=pve-mem-health - LXC/container memory-pressure counters for node-exporter
+After=prometheus-node-exporter.service
+
+[Service]
+ExecStart=/usr/local/sbin/pve-mem-health
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

@@ -81,17 +81,73 @@ go2rtc + canteiro-hls não a traz de volta — o remédio aí é o serviço
 (`python scripts/devtool.py run bnu-proxmox "pct exec 105 -- systemctl
 status canteiro-mosaico"`; ver
 [`../../../proxmox/frigate/bnu-frigate/README.md`](../../../proxmox/frigate/bnu-frigate/README.md)).
+O caso que este watchdog não cura nem vê — a GPU do host travada, com `ffmpeg`
+empilhando em estado D (17/11/2026, `/live` ~16 h sem mosaico) — tem vigia
+próprio no host desde 18/11/2026:
+[`gpu-vigia`](../../../proxmox/bnu-proxmox/gpu-vigia/README.md).
 
 Notas de heal/escalação vão a `HEAL_JID` (**Casa SmokeTests** — a família
 não vê nada disso; vazio = só stdout). Tunáveis no env: `GO2RTC_FRAME`, `HLS_URL`,
 `HLS_FAILS_TO_HEAL` (2), `MAX_HEAL_ATTEMPTS` (2), `HEAL_CONTAINERS`
 (`go2rtc,canteiro-hls`), `DOCKER_SOCK`.
 
+**Não aumentar `HLS_FAILS_TO_HEAL`** (testado em 17/11/2026, 5 ticks por ~45 min,
+revertido). Quando o feed do canteiro tem um buraco, o `canteiro-hls` derruba o
+mosaico e o compositor (`canteiro-mosaico`, LXC do Frigate) passa a reiniciar a
+cada ~70 s sem conseguir publicar — na queda das 09:34 foram 4 ciclos, e o mosaico
+só voltou 16 s depois de o heal reiniciar go2rtc + canteiro-hls. Com 5 ticks a
+tela ficou ~5 min fora; com 2, as quedas da mesma manhã duraram de 1 a 4,5 min. O heal é
+o remédio também para o mosaico, não um agravante. O journal do compositor na
+queda das 10:33 (17/11/2026) mostra por que ele não publica nesses ciclos: o
+ffmpeg sobe, não recebe nenhum quadro das entradas (`canteiro_fixa`/`canteiro`
+no go2rtc do Frigate) — "No filtered frames for output stream", 1 s de CPU em
+65 s — e o próprio script o encerra por "0 of 2 publisher connections". Ou seja,
+o mosaico depende de as duas lentes voltarem a entregar quadros; segurar o último
+quadro (ou o painel sozinho) durante o buraco seria uma mudança de desenho do
+compositor, não feita.
+
+**Essa mudança de desenho foi feita em 18/11/2026** (`canteiro-mosaico.py`: um
+alimentador por lente, uma bomba de 15 fps que repete o último quadro e um
+codificador sem entrada de rede — ver "holds the last frame" em
+[`../../../proxmox/frigate/bnu-frigate/README.md`](../../../proxmox/frigate/bnu-frigate/README.md)).
+Com ela no ar, um buraco no feed deixa a metade parada e marcada "SEM SINAL ·
+último quadro HH:MM:SS" e o mosaico segue sendo publicado: a playlist vigiada não
+some, e o heal deixa de ser o remédio do mosaico (continua sendo o do go2rtc e do
+canteiro-hls). Os parágrafos acima descrevem o compositor de processo único que
+rodou até essa troca.
+
 Heal manual (o remédio do runbook em um comando):
 
 ```bash
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-watchdog python3 /app/canteiro-watchdog.py --heal-now"
 ```
+
+## Relógio da gravação (2026-12-21)
+
+A cada 10 min (`RELOGIO_INTERVALO_S`) o watchdog lê, nas quatro lentes do
+Frigate (`RELOGIO_LENTES` = `canteiro,canteiro_fixa,canteiro2_pt,canteiro2_fixa`),
+o relógio que a câmera escreve no quadro do segmento gravado mais novo
+(até 30 min; a lente que só grava com movimento e não gravou nada fica sem
+leitura) e compara com o instante pedido — `canteiro.relogio` do home-ara,
+montado do host (`~/canteiro-jobs/canteiro` → `/app/canteiro:ro`, como no
+`canteiro-diario`). Desvio ≥ 4 s em 2 leituras seguidas → **⏱️ Gravação da
+lente X atrasada N s** no `HEAL_JID` (SmokeTests) com o remédio; abaixo de 2 s
+de novo → ✅. Estado em `state.json` → `relogio`; a linha `relógio da
+gravação: {…}` sai no `docker logs canteiro-watchdog` a cada leitura.
+
+**Remédio** (o watchdog não mexe no Frigate): matar o ffmpeg de GRAVAÇÃO da
+lente no LXC 105 — o Frigate o recria em segundos:
+
+```bash
+python scripts/devtool.py guest bnu 105 "pgrep -af 'ffmpeg.*8554/canteiro_fixa'"   # o de gravação tem -f segment
+python scripts/devtool.py guest bnu 105 "kill <pid>"
+```
+
+Precedente: 21/12/2026, a gravação da 1ª câmera ~9 s atrasada desde a troca
+de caminhão do stream (canteiro-forwarder, 20/12); o caminhão de carroceria das
+08:17 não foi avisado no grupo. Os alertas de caminhão se corrigem sozinhos
+(`canteiro-alertas`, chave `RELOGIO`), mas o diário, o vigia e as fotos
+guardadas não — por isso o aviso. Decisão 0011, adendo 21/12/2026 (9), no home-ara.
 
 ## Por que não é uma automação no Home Assistant
 
@@ -110,6 +166,7 @@ rollback por uma onda, depois somem.
 |---|---|
 | [`canteiro-watchdog.py`](canteiro-watchdog.py) | `~/canteiro-jobs/canteiro-watchdog.py` (COPY no build da imagem) |
 | estado | `/var/lib/canteiro-watchdog/` (bind mount — o mesmo dir da era systemd) |
+| `canteiro.relogio` | `~/canteiro-jobs/canteiro/` (bind mount `:ro`, a mesma cópia do `canteiro-diario`) |
 | credenciais | `~/canteiro-jobs/env/canteiro-watchdog.env` (600 — WAHA_URL/KEY/SESSION, GROUP_JID, ARA_HOST/PORT, FAILS_TO_ALERT, HEAL_JID; espelho do `.env` `BNU_WAHA_*` + `SMOKETESTS_WHATSAPP_GROUP_JID`) |
 
 ## Operar

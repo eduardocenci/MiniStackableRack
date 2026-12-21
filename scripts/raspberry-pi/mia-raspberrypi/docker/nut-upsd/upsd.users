@@ -1,0 +1,10 @@
+# The read-only account. No "actions", no "instcmds". The ONLY other account,
+# rackpower (shutdown.return + shutdown.stop, for rack-power at the end of an outage),
+# is added by entrypoint.sh from nut-upsd.env — its password is not in git.
+#
+# monuser / secret is not a secret: it is the fixed account every Synology DSM uses
+# when its UPS type is "Synology UPS server" (it cannot be changed in the DSM UI).
+# It only allows reading the status and registering as a monitoring client.
+[monuser]
+  password = secret
+  upsmon secondary

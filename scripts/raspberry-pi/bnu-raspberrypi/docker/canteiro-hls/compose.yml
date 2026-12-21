@@ -14,6 +14,16 @@ services:
     network_mode: host   # :8888 must stay where `tailscale serve /hls` points;
                          # go2rtc reads the main stream from 127.0.0.1:8555
     restart: unless-stopped
+    # Pin the resolver to Tailscale MagicDNS. Docker copies the host's resolv.conf
+    # when the container starts; after a power cut it can start BEFORE tailscaled
+    # rewrites that file, and the container is left with the router (10.1.1.2),
+    # which does not know `ara-raspberrypi2` — every canteiro lens stays down until
+    # a restart (2026-12-16). Only MagicDNS here: a second nameserver would answer
+    # "no such host" first.
+    dns:
+      - 100.100.100.100
+    dns_search:
+      - woodpecker-shark.ts.net
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
       - ./offline.mp4:/offline.mp4:ro   # alwaysAvailable card (make-offline-card.sh)

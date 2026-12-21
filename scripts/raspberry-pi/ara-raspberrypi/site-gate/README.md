@@ -1,5 +1,7 @@
 # site-gate — the ara stack stays dormant until the Pi is on the ara LAN
 
+Only on `ara-raspberrypi2`. The spare (`ara-raspberrypi`) uses [`../standby/`](../standby/) instead.
+
 Added 2026-09-28 for the replacement unit (`ara-raspberrypi2`: OS hostname
 and tailnet name), staged on the **mia** LAN after the
 original ara Pi died (offline since ~2026-09-21). Every image is
@@ -26,9 +28,9 @@ No other site uses `192.168.1.0/24` with a Starlink kit (fleet IP plan).
 
 On arming it:
 
-1. runs `docker compose up -d` for the six stacks, in this order:
+1. runs `docker compose up -d` for the stacks, in this order:
    canteiro-relay, dvrip-bridge, starlink-proxy, netoverview,
-   starlink-names, canteiro-timelapse;
+   starlink-names, canteiro-timelapse, ups-monitor (the last one since 2026-11-24);
 2. installs the fleet netoverview update cron from `../../README.md`
    (installed only now, so the cron's `up -d` can't start netoverview
    off-site);

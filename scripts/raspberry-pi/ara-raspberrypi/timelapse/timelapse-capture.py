@@ -13,6 +13,12 @@ library of the shed's pillar). Eduardo re-aimed the two lenses so that,
 side by side, they cover "almost 180°":
 
   canteiro-alt  = fixed lens (channel 2) — looks LEFT, to the street
+  canteiro2-alt = fixed lens of the SECOND iM9 (installed 28/11/2026) —
+                  looks at the works; third frame of the mosaic, on the
+                  right. Captured since 28/11/2026 (pedido Eduardo: "vai ser
+                  melhor para timelapse do progresso da obra"). OPTIONAL: a
+                  failed grab of this lens is logged and alerted, but never
+                  holds back or fails the two lenses of camera 1.
   canteiro      = PT lens    (channel 1) — parked at its rest position,
                   looking RIGHT. Auto-tracking is still the firmware's: it
                   follows a person/vehicle and returns to the rest position
@@ -33,10 +39,15 @@ Drive/outbox layout:
                                           folder keeps its name: until
                                           13/11/2026 it held the PT lens at
                                           the old guard framing)
+  lentefixa2/<janela>/...                 fixed lens of camera 2 (the works) —
+                                          same windows, same file stamp,
+                                          since 28/11/2026
   trabalho/YYYY-MM/...                    presence log (PT lens), every
                                           15 min 07:00-18:00
   trabalho-fixa/YYYY-MM/...               same instants, fixed lens (street/
                                           entrance) — since 14/11/2026
+  trabalho-fixa2/YYYY-MM/...              same instants, fixed lens of camera 2
+                                          (the works) — since 28/11/2026
   <pos>/Luminancia125/YYYY-MM-DD_HHMM.jpg copy of the sunset window whose
                                           posicao1 luminance is closest to
                                           125 (chosen at the end of `sunset`;
@@ -49,21 +60,25 @@ and por-do-sol-menos-20min / -menos-10min / por-do-sol / -mais-10min /
 -mais-20min.
 
 Subcommands
-  trabalho   one frame of each lens -> outbox/trabalho/YYYY-MM/ (PT) and
-             outbox/trabalho-fixa/YYYY-MM/ (fixed)
+  trabalho   one frame of each lens -> outbox/trabalho/YYYY-MM/ (PT),
+             outbox/trabalho-fixa/YYYY-MM/ (fixed) and
+             outbox/trabalho-fixa2/YYYY-MM/ (fixed, camera 2)
   sunset     today's sunset windows T-20 T-10 T T+10 T+20 (NOAA, coords of
              the Céu Azul aerodrome 26°33'41"S 48°41'46"W, UTC-3 fixed);
-             per window: lentefixa + posicao1, shot together. The 16:40
+             per window: lentefixa + posicao1 + lentefixa2, shot together. The 16:40
              start covers the earliest T-20 (17:09, June). Ends with
              `luminancia`.
   luminancia [--day YYYY-MM-DD] [--root DIR]
-             picks, among today's sunset windows, the one whose posicao1
+             picks, among today's sunset windows T-20 T-10 T (T+10/T+20
+             left out since 04/12/2026), the one whose posicao1
              frame has mean luminance closest to 125 and copies that window's
-             frame of both lenses into <pos>/Luminancia125/ (same file
-             name) — on the local outbox, so the 20:00 upload carries it.
-  luminancia --backfill YYYY-MM-DD YYYY-MM-DD
+             frame of every lens into <pos>/Luminancia125/ (same file
+             name) — on the local outbox, so the upload carries it.
+  luminancia --backfill YYYY-MM-DD YYYY-MM-DD [--refazer]
              same, retroactively and directly on the Drive (server-side
-             copies); skips days already present in posicao1/Luminancia125.
+             copies); skips days already present in posicao1/Luminancia125,
+             unless --refazer: then re-picks them and replaces the day's
+             Luminancia125 frames when the choice changed.
   sunrise    same for the sunrise windows T T+10 T+20; the 05:00 start
              covers the earliest sunrise of the year (~05:15, December).
   sunrise/sunset --resume
@@ -140,6 +155,12 @@ SUNSET_CRON_MIN = 16 * 60 + 40       # 40 16 * * *
 SEQ_TAIL_MIN = 5                     # T+20 + grabs (com retries) + luminancia
 RELAY_PT = "rtsp://127.0.0.1:8554/canteiro"
 RELAY_FIXA = "rtsp://127.0.0.1:8554/canteiro-alt"
+# Lente fixa da 2a iM9 (192.168.1.106, relay desde 28/11/2026), olhando a obra.
+# Sempre fotografada POR ULTIMO e com menos tentativas: uma queda da camera 2
+# nao pode atrasar nem derrubar as fotos da camera 1 (as grades de bnu e o
+# criterio da Luminancia125 dependem so de lentefixa/posicao1).
+RELAY_FIXA2 = "rtsp://127.0.0.1:8554/canteiro2-alt"
+FIXA2_TRIES = 3
 
 # Tentativas por foto. A câmera some da LAN por ~40 s várias vezes ao dia
 # (relay: "dial tcp 192.168.1.56:554: no route to host"; 3 quedas em
@@ -181,8 +202,13 @@ SUNRISE_WINDOWS = [
 # T-10 ou T); em T fixo variava de 100 a 128.
 LUM_TARGET = 125.0
 LUM_FOLDER = "Luminancia125"
-LUM_POSITIONS = ["lentefixa", "posicao1"]   # as duas metades do mosaico
+LUM_POSITIONS = ["lentefixa", "posicao1", "lentefixa2"]   # os quadros do mosaico
 LUM_BORDER_PX = 100
+# Candidatas so ate o por do sol (pedido Eduardo 04/12/2026): T+10 e T+20 saem
+# das alternativas das grades Dia/Semana/Mes de Trabalho. Continuam sendo
+# fotografadas e vao ao Drive nas pastas proprias; so nao entram na escolha.
+# Ate aqui 27 dos 83 dias da Luminancia125 tinham caido em T+10 (21) ou T+20 (6).
+LUM_WINDOWS = [w for off, w in SUNSET_WINDOWS if off <= 0]
 
 
 
@@ -287,10 +313,11 @@ def _day_files(root, pos, window, day_str):
 
 
 def select_lum_window(root, day_str):
-    """Entre as janelas do por do sol com foto de pos1 em `root`, a de L mais
-    perto de LUM_TARGET. Devolve (janela, L) ou None."""
+    """Entre as janelas candidatas (LUM_WINDOWS: T-20, T-10, T) com foto de
+    pos1 em `root`, a de L mais perto de LUM_TARGET. Devolve (janela, L) ou
+    None."""
     best = None
-    for _off, w in SUNSET_WINDOWS:
+    for w in LUM_WINDOWS:
         fs = _day_files(root, "posicao1", w, day_str)
         if not fs:
             continue
@@ -330,11 +357,14 @@ def cmd_luminancia(day_str=None, root=None):
     return 0
 
 
-def cmd_luminancia_backfill(day_from, day_to):
+def cmd_luminancia_backfill(day_from, day_to, refazer=False):
     """Retroativo, direto no Drive: baixa as pos1 do por do sol do intervalo
     para medir, escolhe a janela de cada dia e copia server-side (rclone
-    copyto) as duas lentes para <pos>/Luminancia125/. Idempotente: pula os
-    dias que ja tem pos1 na pasta."""
+    copyto) as lentes para <pos>/Luminancia125/. Idempotente: pula os
+    dias que ja tem pos1 na pasta. Com `refazer`, reavalia tambem esses dias
+    e, quando a escolha muda (ex.: era T+10/T+20 antes de 04/12/2026), apaga
+    a foto antiga do dia em <pos>/Luminancia125/ e copia a nova; o original
+    segue na pasta da janela."""
     import tempfile
     from datetime import timedelta
     remote = "ceuazul:Timelapse"
@@ -347,15 +377,17 @@ def cmd_luminancia_backfill(day_from, day_to):
         d += timedelta(days=1)
     done = subprocess.run(["rclone", "lsf", f"{remote}/posicao1/{LUM_FOLDER}"],
                           capture_output=True, text=True).stdout.split()
-    done_days = {f[:10] for f in done}
-    todo = [x for x in days if x not in done_days]
-    print(f"luminancia backfill {day_from}..{day_to}: {len(todo)} dias a fazer, "
-          f"{len(days) - len(todo)} ja feitos")
+    done_by_day = {}
+    for f in done:
+        done_by_day.setdefault(f[:10], []).append(f)
+    todo = days if refazer else [x for x in days if x not in done_by_day]
+    print(f"luminancia backfill {day_from}..{day_to}: {len(todo)} dias a "
+          f"{'reavaliar' if refazer else 'fazer'}, {len(days) - len(todo)} ja feitos")
     if not todo:
         return 0
     rc = 0
     with tempfile.TemporaryDirectory(prefix="lum-") as tmp:
-        for _off, w in SUNSET_WINDOWS:
+        for w in LUM_WINDOWS:
             args = ["rclone", "copy", f"{remote}/posicao1/{w}",
                     os.path.join(tmp, "posicao1", w), "-q"]
             for x in todo:
@@ -367,7 +399,21 @@ def cmd_luminancia_backfill(day_from, day_to):
                 print(f"luminancia {ds}: sem pos1 no Drive, pulando", file=sys.stderr)
                 continue
             w, lum = best
-            print(f"luminancia {ds}: escolhida {w} (L={lum:.0f})")
+            new_name = os.path.basename(_day_files(tmp, "posicao1", w, ds)[-1])
+            old = done_by_day.get(ds, [])
+            if old and old == [new_name]:
+                print(f"luminancia {ds}: {w} (L={lum:.0f}) ja e a escolhida, mantida")
+                continue
+            print(f"luminancia {ds}: escolhida {w} (L={lum:.0f})"
+                  + (f", substitui {', '.join(old)}" if old else ""))
+            if old:
+                for pos in LUM_POSITIONS:
+                    r = subprocess.run(["rclone", "delete", f"{remote}/{pos}/{LUM_FOLDER}",
+                                        "--include", f"{ds}_*.jpg"],
+                                       capture_output=True, text=True)
+                    if r.returncode != 0:
+                        fail(f"luminancia {ds}: delete {pos} falhou: {r.stderr[-200:]}")
+                        rc = 1
             for pos in LUM_POSITIONS:
                 names = subprocess.run(["rclone", "lsf", f"{remote}/{pos}/{w}",
                                         "--include", f"{ds}_*.jpg"],
@@ -396,8 +442,10 @@ def cmd_trabalho():
     # as duas lentes, mesmo carimbo (pedido Eduardo 14/11/2026): a PT em repouso segue em
     # trabalho/ (consumidores antigos intactos), a fixa (rua/entrada) vai em trabalho-fixa/
     ok = True
-    for url, pasta in ((RELAY_PT, "trabalho"), (RELAY_FIXA, "trabalho-fixa")):
-        if not grab(url, f"{pasta}/{now.strftime('%Y-%m')}/{stamp}.jpg"):
+    for url, pasta, tries in ((RELAY_PT, "trabalho", GRAB_TRIES),
+                              (RELAY_FIXA, "trabalho-fixa", GRAB_TRIES),
+                              (RELAY_FIXA2, "trabalho-fixa2", FIXA2_TRIES)):
+        if not grab(url, f"{pasta}/{now.strftime('%Y-%m')}/{stamp}.jpg", tries):
             fail(f"{pasta} {stamp}: grab falhou")
             ok = False
     return 0 if ok else 1
@@ -464,9 +512,11 @@ def run_windows(T, windows, label, resume=False):
             failures += 1
             continue
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
-        # as duas metades do mosaico, mesmo carimbo de arquivo
-        for url, pos in ((RELAY_FIXA, "lentefixa"), (RELAY_PT, "posicao1")):
-            if not grab(url, f"{pos}/{folder}/{stamp}.jpg"):
+        # os quadros do mosaico, mesmo carimbo de arquivo
+        for url, pos, tries in ((RELAY_FIXA, "lentefixa", GRAB_TRIES),
+                                (RELAY_PT, "posicao1", GRAB_TRIES),
+                                (RELAY_FIXA2, "lentefixa2", FIXA2_TRIES)):
+            if not grab(url, f"{pos}/{folder}/{stamp}.jpg", tries):
                 fail(f"{pos} {folder}: grab falhou")
                 failures += 1
     return 0 if failures == 0 else 1
@@ -485,7 +535,7 @@ def main():
     if cmd == "luminancia":
         args = sys.argv[2:]
         if args[:1] == ["--backfill"] and len(args) >= 3:
-            return cmd_luminancia_backfill(args[1], args[2])
+            return cmd_luminancia_backfill(args[1], args[2], "--refazer" in args[3:])
         day = args[args.index("--day") + 1] if "--day" in args else None
         root = args[args.index("--root") + 1] if "--root" in args else None
         return cmd_luminancia(day, root)

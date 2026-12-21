@@ -16,14 +16,62 @@ what the cameras show, who was there, what came in, what the group said.
                  .claude/skills/diario-de-obra) reads the pack, writes docs/diario/<D>.md + .json
                  in home-ara and Drive Diario/<D>/diario.json
  20:50→ bnu-pi   canteiro-diario publish (every 10 min): render resumo/completo (Chromium),
-                 upload, WhatsApp image → obra group (Cenci Céu Azul Casa-Hangar); no BNU print; marker sent.json
+                 upload, WhatsApp TEXT (`mensagem_texto`) → Casa SmokeTests (since 03/12/2026, pedido Eduardo; obra group until then);
+                 no BNU print; marker sent.json
  21:00→ mia-pi   canteiro-diario-print: lp resumo.pdf → HP OfficeJet 6970 (MIA); marker printed-<host>.json
  Fridays         diario.json carries a `semana` block (home-ara skill §7): the renderer adds a one-page
                  "Resumo da semana" — semana.jpg goes to the group as a 2nd image, resumo.pdf becomes
                  daily + weekly (2 pages, both printed in MIA), the completo gets it as last page
 ```
 
-Weekdays only (`1-5` in every crontab). A weekday holiday still produces a page;
+**Short message instead of the image (decisão Eduardo 30/11/2026):** the group no longer gets
+the resumo JPG. The routine writes a `mensagem` block (trabalho antes × depois in ≤ 2 sentences,
+visitas, clima = rain intensity read from the cameras per period, trabalhadores per company from
+the Wi-Fi devices, amanhã); home-ara `scripts/diario_mensagem.py` renders it and
+`scripts/diario_public.py` stamps the text into the public `diario.json` as `mensagem_texto`.
+`publish` sends that text with `sendText` (`sent.json` → `whatsapp.modo: "texto"`); a JSON without
+it falls back to the resumo image (`modo: "imagem"`). The PDF is still rendered, uploaded and
+printed in MIA; the Friday `semana.jpg` still goes as an image.
+
+**Second iM9 in the pack (pedido Eduardo 30/11/2026):** the fixed lens of the 2nd camera, which
+looks at the building, comes in as `frames_fixa2/` + `frames_fixa2_sheet.jpg` (from
+`Timelapse/trabalho-fixa2/`, every 15 min) and `sunset_fixa2.jpg`; the detections of its PT lens
+(`canteiro2_pt`, the gravel access behind the shed) come in as `events_pt2.json`,
+`hist15_pt2.json`, `sheets_pt2/hour_HH.jpg`, `vehicles_sheet_pt2.jpg` and `people_sheet_pt2.jpg`,
+with the snapshots in the same `snaps.zip`. Since 04/12/2026 the fixed lens of the 1st iM9
+(`canteiro_fixa`, the entrance — the only lens of the vehicle alerts) comes in the same way with the
+suffix `_fixa`. More lenses: `FRIGATE_EXTRA=camera:suffix,…`; empty = the main lens only.
+
+**Vehicle sheets (pedido Eduardo 04/12/2026).** `vehicles_sheet[_sfx].jpg` (+ `_p2`, `_p3`… when
+long) shows EVERY car/truck the lens identified — no minimum duration — one row per vehicle (one
+Frigate event = one tracked vehicle): a frame at the first identification, one 5 s later, then one
+every 20 s while it moves, with a yellow ring on the tracked vehicle (Frigate `path_data`). A vehicle
+standing still (Frigate's own lifecycle: `stationary` → `active`, `/api/timeline?source_id=<event>`,
+stops shorter than 60 s ignored) gets one frame when it stops (`V3 07:53:00 parado`) and then one
+every 15 min; when it moves again, a frame at that instant and the 20 s cycle restarts — today's
+concrete pump, parked 54 min, went from 182 frames to 11 (`VEH_PARADO_S`, `VEH_PARADO_MIN_S`). Tiles: `V3 12:44:22 car` (first, yellow), `V3 +25s 12:44:47`; `·sub` = taken
+from the lens's continuous sub-stream twin `<lens>_reserva` (640×480, kept 1 day) because the main
+recording has no segment at that instant; `·sem gravação` = neither. `vehicles[_sfx].json` lists
+each vehicle with its event id, start/end, frames and pages. Knobs: `VEH_LABELS`, `VEH_PRIMEIRO_S`,
+`VEH_CICLO_S`, `VEH_MAX_FRAMES` (safety cap per vehicle). Until 04/12/2026 the main lens kept only
+car events ≥ 20 s, one snapshot each.
+
+**Vehicle photo archive (pedido Eduardo 10/12/2026) — `veiculos`, every day 00:40, weekends too.**
+Frigate forgets a vehicle after ~10 days and the pack only keeps 320×180 tiles, so the photos of every
+car/bus/truck of the day just ended go to Drive in **full resolution (2304×1296)**: lenses `fixa1`
+(entrance), `pt1`, `pt2` (PTZ lens of the 2nd iM9, behind the shed) and `fixa2`, at most 12 photos per
+vehicle — the instants in which it shows whole (home-ara `canteiro.quadros`, with the measured
+track × recording offset) plus the instants of the vehicles sheet. Folder
+`CeuAzulInterno/Veiculos/<YYYY-MM>/<D>/` in Eduardo's Drive: `HHMMSS_<lens>[_V-NNN]_<event>.jpg` +
+`indice.json` (every event, its photos and the source of each: `rec` full resolution · `sub` 640×480 twin
+when the main recording has no segment · `snap` Frigate's own picture). `cadastro/cadastro-<YYYY-MM>.tar` beside it, rewritten
+every night, is the only backup of the vehicle register's photos (`/var/lib/canteiro-alertas/veiculos/{refs,crops,painel}`).
+**Private on purpose**: `CeuAzul/` is shared with the family and with Arquipolis, and these frames show
+plates and faces — never move this folder into it, never `rclone link` it, nothing goes to a group. A day
+is done when its `indice.json` is in Drive; without `--date` the job makes up for the last `ARQ_DIAS` (8)
+days. Deleting is by hand (~40–80 MB a day). Knobs: `ARQ_REMOTE`, `ARQ_CAMERAS`, `ARQ_MAX`, `ARQ_DIAS`.
+
+The Diário itself runs on weekdays only (`1-5` in its crontab lines). A weekday holiday still produces a page;
 the routine marks it "sem atividade" and `publish` skips WhatsApp/print when the
 day has no person events.
 
@@ -36,7 +84,7 @@ group commentary on the one-pager; the one-pager is exactly one A4 page.
 
 | File | Role |
 |---|---|
-| `canteiro-diario.py` | `collect` / `publish` / `print` sub-commands (see module docstring) |
+| `canteiro-diario.py` | `collect` / `publish` / `print` / `veiculos` sub-commands (see module docstring) |
 | `diario_render.py` | diario.json + pack → resumo.html/pdf/jpg, completo.html/pdf (Chromium + poppler); Fridays also semana.html/pdf/jpg (`semana` block) |
 | `canteiro-diario.env.example` | env template (live: `~/canteiro-jobs/env/canteiro-diario.env`) |
 | `../docker/canteiro-jobs/{Dockerfile,compose.yml,crontab-diario}` | container packaging (bnu) |
@@ -70,9 +118,10 @@ One-time: `env/canteiro-diario.env` (from the example + root `.env`), `env/gsa.j
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-diario python3 /app/canteiro-diario.py collect --date 2026-09-08 --force"
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-diario python3 /app/canteiro-diario.py publish --date 2026-09-08 --test --force"
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-diario python3 /app/canteiro-diario.py alerttest"
+python scripts/devtool.py run bnu-raspberrypi "docker exec -d canteiro-diario python3 /app/canteiro-diario.py veiculos --date 2026-12-09 --force"
 ```
 
-`--test` sends the image to `TEST_JID`; `--force` ignores weekday/marker checks.
+`--test` sends the message (or image) to `TEST_JID`; `--force` ignores weekday/marker checks.
 Logs: `docker logs canteiro-diario`. Local state: `/var/lib/canteiro-diario/collect-<D>.json`
 (manifest links). Failures → SmokeTests (`ALERT_JID`) with the reason, rc≠0.
 

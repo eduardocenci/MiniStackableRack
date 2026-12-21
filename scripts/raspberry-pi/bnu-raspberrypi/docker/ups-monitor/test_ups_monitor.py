@@ -113,6 +113,15 @@ class RuleTest(Base):
         self.assertIsNotNone(ep["fall_alert_ts"])
         self.assertAlmostEqual(ep["fall_alert_ts"] - ep["start_ts"], 10.0)  # ALERT_AFTER_S
 
+    def test_low_battery_eta_uses_recent_rate(self):
+        # 05/12/2026: 100 % for 26 min, then ~1.5 %/10 s; the old whole-outage average said ~10 min
+        seq = [(outage(100), 156)]                                   # 26 min flat, 10 s polls
+        seq += [(outage(98 - i * 1.5), 1) for i in range(53)]       # 98 → 20 in ~9 min
+        seq += [(outage(19), 1)]
+        self.run_seq(seq, step=10.0)
+        low = self.texts()[1]
+        self.assertIn("~2 min até esgotar", low)
+
     def test_flapping_grid_is_one_episode(self):
         self.run_seq([(outage(), 10), (GRID, 3), (outage(), 5), (GRID, 3), (outage(), 2), (GRID, 8)])
         self.assertEqual(len(self.store.episodes()), 1)
@@ -157,6 +166,68 @@ class RuleTest(Base):
         self.assertEqual([k for k, _, _ in self.sent()], ["fall", "restore"])
         self.assertIn("horário aproximado", self.texts()[-1])
         self.assertEqual(len(self.store.episodes()), 1)
+
+    # ── dark: the nobreak ran dry and the host rebooted (bnu, 05/12/2026) ──────────
+    def _ran_dry(self, boot_after_s=720, monitor_after_s=180, env=None):
+        if env:
+            self.cfg = um.Config({**self.env, **env})
+            self.eng = um.Engine(self.cfg, self.store)
+        # 44 min on battery, 10 s polls (every poll is a sample), 100 % → ~1 %
+        t = self.run_seq([(outage(100 - i * 0.375), 1) for i in range(264)], step=10.0)
+        last = t - 10.0
+        boot = last + boot_after_s
+        self.eng = um.Engine(self.cfg, self.store, boot_ts=boot)   # the Pi came back up
+        self.assertTrue(self.eng.resumed)
+        self.run_seq([(GRID, 3)], start=boot + monitor_after_s, step=10.0)
+        return last, boot
+
+    def test_dark_after_battery_ran_out(self):
+        last, boot = self._ran_dry()
+        self.assertEqual([k for k, _, _ in self.sent()], ["fall", "low", "restore"])
+        volta = self.texts()[-1]
+        self.assertIn("Energia voltou* por volta de 14:49", volta)        # host boot, not monitor start
+        self.assertIn("A bateria do nobreak acabou às 14:37", volta)
+        self.assertIn("o rack ficou desligado por ~12 min.", volta)
+        self.assertIn("segurou 43 min na bateria (desde 13:53)", volta)
+        self.assertNotIn("aproximado", volta)
+        ep = self.store.episodes()[0]
+        self.assertEqual((ep["dark_from"], ep["dark_to"], ep["end_ts"]), (last, boot, boot))
+        view = um.episode_view(ep, boot + 300)
+        self.assertEqual(view["dark_s"], 720.0)
+
+    def test_dark_names_what_went_down(self):
+        self._ran_dry(env={"DARK_OFF": "câmeras e Pi ficaram desligados", "DARK_IMPACT": "sem alertas"})
+        self.assertIn("e câmeras e Pi ficaram desligados por ~12 min (sem alertas).", self.texts()[-1])
+
+    def test_host_rebooted_on_battery_then_grid(self):
+        t = self.run_seq([(outage(98), 30)], step=10.0)                    # battery still fine
+        boot = t - 10.0 + 120
+        self.eng = um.Engine(self.cfg, self.store, boot_ts=boot)
+        t = self.run_seq([(outage(97), 30)], start=boot + 60, step=10.0)   # still on battery
+        self.run_seq([(GRID, 3)], start=t, step=10.0)
+        volta = self.texts()[-1]
+        self.assertIn("Energia voltou* às", volta)
+        self.assertIn("O rack ficou desligado das 13:58 às 14:00 (~2 min).", volta)
+        self.assertNotIn("bateria do nobreak acabou", volta)
+
+    def test_monitor_restart_without_reboot_keeps_old_note(self):
+        t = self.run_seq([(outage(), 10)])
+        self.eng = um.Engine(self.cfg, self.store, boot_ts=T0 - 86400)     # host up since yesterday
+        self.run_seq([(GRID, 8)], start=t + 60)
+        self.assertIn("horário aproximado", self.texts()[-1])
+        self.assertIsNone(self.store.episodes()[0]["dark_from"])
+
+    def test_old_database_gets_dark_columns(self):
+        import sqlite3
+        path = os.path.join(tempfile.mkdtemp(), "old.db")
+        db = sqlite3.connect(path)
+        db.executescript(um.SCHEMA)          # SCHEMA itself has no dark columns
+        db.execute("INSERT INTO episodes(start_ts, end_ts) VALUES (1, 2)")
+        db.commit()
+        db.close()
+        store = um.Store(path)
+        self.assertIsNone(store.episodes()[0]["dark_from"])
+        store.new_episode(T0, 100, 10, 0)
 
     def test_restart_still_on_battery_no_duplicate(self):
         t = self.run_seq([(outage(), 10)])

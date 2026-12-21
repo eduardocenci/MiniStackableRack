@@ -8,7 +8,7 @@ device, different RPCs.
 
 Consumer: **canteiro-vigia** on bnu-raspberrypi
 (`scripts/raspberry-pi/bnu-raspberrypi/canteiro-vigia/`, env `ROUTER_GRPC=
-ara-raspberrypi2:9000`). One `wifi_get_clients` call lists every associated
+127.0.0.1:19000`, through canteiro-forwarder). One `wifi_get_clients` call lists every associated
 Wi-Fi client with `name`, `ipAddress`, a MAC masked to the OUI
 (`54:ba:d9:XX:XX:XX` — firmware apiVersion ≥ 131, see
 [`../../starlink-names/`](../../starlink-names/)) and **`associatedTimeS`** —

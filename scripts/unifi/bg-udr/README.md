@@ -1,0 +1,327 @@
+# bg-udr — UniFi Dream Router at bg (plan + step-by-step guide)
+
+Status: **PLAN**. Nothing is installed yet. This README becomes the record after the cutover.
+
+Eduardo bought a **UniFi Dream Router (UDR, the Wi-Fi 6 AX3000 model, not the
+UDR7)** for bg and another for fln (21/12/2026). It takes routing, DHCP and Wi-Fi
+off the Claro HUMAX. **Why now:** bg was offline 18/12 10:20 → 21/12 14:38. The
+cable WAN died, the HUMAX's DHCP stopped too, and only Jorge power-cycling the
+modem by hand brought it back (REMOTE_ACCESS.md §7).
+
+## Decisions (21/12/2026)
+
+- **Topology:** Claro HUMAX in **bridge mode** → UDR **WAN** port; one UDR LAN
+  port → **switch** (everything wired). The **SLZB-06 goes on a UDR PoE port**
+  (it is PoE-powered, unless the switch gives PoE).
+- **bg moves to `10.1.3.0/24`** (decided 21/12/2026) at the cutover, gateway `10.1.3.1` = UDR. See
+  *Fleet IP ranges*: bg's `192.168.0.0/24` collides with bnu (its modem side,
+  where the NVR lives) and fln, and with most hotel and home networks, so it
+  can never be advertised on the tailnet. The cutover already re-addresses every
+  device, so this is the moment.
+- **Same Wi-Fi SSID and password as the HUMAX has today.** Phones, TV, Daikin,
+  sensors rejoin on their own, and each iPhone keeps its private MAC (it is tied to the
+  SSID name), so presence keeps working.
+- **One network, no IoT VLAN** for now: HA must discover the TV, Cast and DLNA.
+- **Modem power-cycle:** a **Zigbee** plug on the HUMAX, driven by bg's HA
+  (section at the end).
+
+## Fleet IP ranges — today and proposed
+
+For "reach every device of every site over the tailnet" (Tailscale **subnet
+routes**: one always-on node per site advertises its LAN), every site LAN must be
+unique in the fleet. It should also be unlikely on any network a laptop or phone
+roams onto, or that remote client loses its local LAN. Hence one `/16` for the
+fleet, `10.1.0.0/16`, with **third octet = site number** in the order the docs
+always list the sites (bnu, mia, bg, fln). The last octet keeps meaning the same thing
+at every site (`.20` Proxmox, `.21` HA… REMOTE_ACCESS.md *IP plan*).
+
+**In use today** (checked live 21/12/2026):
+
+| Range | Where | Note |
+|---|---|---|
+| `10.1.1.0/24` | **bnu** LAN, EdgeRouter `.2` | already in the scheme |
+| `192.168.0.0/24` | bnu **modem side** (ZTE + Hikvision NVR `.22`, routed through `10.1.1.2`) | not a LAN of ours, but bnu routes to it |
+| `192.168.2.0/24` | **mia** LAN, UCG Max `.1` | since 2026-09-04 |
+| `192.168.1.0/24` | mia ISP side (behind the UCG) **and ara** LAN (Starlink router `.1`) | the most common home range |
+| `192.168.202.0/24` | mia UniFi Teleport (moved off the default) | |
+| `10.25.37.0/24` | mia-raspberrypi `wg0` (WireGuard) | |
+| `192.168.86.0/24` | **advertised on the tailnet by mia-raspberrypi**, which is not on it (its LAN is `192.168.2.10`) | stale route from before the UCG (seen 21/12/2026) |
+| `192.168.0.0/24` | **bg** LAN (HUMAX `.1`) | collides with bnu's modem side and fln |
+| `192.168.0.0/24` | **fln** LAN (HUMAX `.1`), offline since 2026-09-28 | earlier plan was `192.168.3.0/24` |
+| `192.168.100.1` | cable-modem / Starlink-dish management (bg, fln, ara) | never use `192.168.100.0/24` |
+| `10.42.77.0/24` | ara spare↔main rescue cable | point-to-point only |
+| `172.16.0.0/12` | Docker bridges on every host | never use |
+| `100.64.0.0/10`, `fd7a:115c:a1e0::/48` | the tailnet itself | never use |
+
+**Decided** (Eduardo, 21/12/2026). `10.1.x` was preferred to `192.168.3`/`.4`:
+- one `/16` covers the fleet in a single Tailscale ACL or route;
+- `192.168.4.1` is the setup hotspot of ESP devices (WLED, Tasmota, ESPHome), so a laptop sits on that range while configuring one;
+- `192.168.3.1` is a common consumer-router default (Huawei).
+
+
+| Site | LAN | Gateway | Teleport | When |
+|---|---|---|---|---|
+| bnu | `10.1.1.0/24` | `.2` EdgeRouter | — | unchanged |
+| mia | `192.168.2.0/24` (later `10.1.2.0/24`) | `.1` UCG Max | `192.168.202.0/24` | no change needed now: no overlap |
+| **bg** | **`10.1.3.0/24`** | `.1` UDR | **`192.168.203.0/24`** | this cutover |
+| **fln** | **`10.1.4.0/24`** (instead of `192.168.3.0/24`) | `.1` UDR | **`192.168.204.0/24`** | its own cutover |
+| ara | `192.168.1.0/24` (Starlink, fixed) → `10.1.5.0/24` if it ever gets a router | `.1` Starlink | — | if needed, Tailscale **4via6** can publish an overlapping range |
+
+How the routes would be used later: bg-proxmox runs `tailscale set
+--advertise-routes=10.1.3.0/24`, the route is approved in the Tailscale admin
+console, and remote clients turn on *Use Tailscale subnets* (`--accept-routes`).
+**Do not turn `--accept-routes` on for Linux nodes that sit on the same LAN**:
+Linux then sends its own LAN through the tailnet.
+
+## bg fixed IP list (UDR reservations, `10.1.3.0/24`)
+
+DHCP pool `10.1.3.100–10.1.3.199`; everything below is outside it.
+
+| IP | Device | MAC | Today | Note |
+|---|---|---|---|---|
+| `.1` | **UDR** (gateway, DNS) | — | — | |
+| `.2` | switch | its MAC | — | only if it is a managed switch (UniFi switches adopt and get it) |
+| `.10` | `bg-raspberrypi` (Pi 4, netoverview) | `2c:cf:67:55:7d:3f` | `.114` | |
+| `.11` | `bg-glkvm` (GL KVM) | `94:83:c4:bb:2c:d3` | `.113` | |
+| `.12` | **SLZB-06** Zigbee gateway | `00:4b:12:95:b0:e0` | `.116` | HA ZHA `socket://…:6638` + smlight follow |
+| `.20` | **`bg-proxmox`** | `e8:ff:1e:df:2f:24` | `.120` | **static on the host** (cutover script); reserved too, so DHCP never hands it out |
+| `.21` | HA VM 100 | `02:b3:e1:7a:2e:20` | `.115` | |
+| `.22` | Win11 VM 103 | `bc:24:11:5b:d0:39` | `.119` | |
+| `.23` | Ubuntu VM 101 (`myrouter`) | `02:78:d9:1c:ff:df` | `.128` | |
+| `.24` | Plex LXC 102 | `bc:24:11:82:b5:7c` | `.131` | |
+| `.25` | Docker LXC 104 `bg-proxmox-docker` | `bc:24:11:39:ac:a8` | `.134` | |
+| `.30` | Desktop `DESKTOP-DQ83EFQ` | `5c:cd:5b:fe:20:8b` | `.38` | |
+| `.40` | Duda iPhone | (its bg private MAC, when it joins) | `.48` | HA `iphonedetect` Duda |
+| `.41` | Jorge iPhone | `0e:8d:ac:f2:df:d7` | `.126` | HA `iphonedetect` Jorge |
+| `.42` | Silvana iPhone | `22:c3:8f:55:95:36` | `.125` | HA `iphonedetect` Silvana |
+| `.70` | Daikin **reiri** controller | `00:01:29:af:d2:43` | `.60` | |
+| `.71` | Apollo TEMP-1 (ESPHome) | `90:e5:b1:5f:a9:50` | `.117` | |
+| `.80` | Samsung 50" QLED (QN50Q7FA) | `28:07:08:02:db:c1` | `.111` | HA `samsungtv` |
+| pool | phone `fa:b5:e6:be:cb:33` (private MAC) | | `.42` | unknown; name it in the UniFi app when seen |
+
+The Zigbee plug has no IP (it talks Zigbee to the SLZB-06).
+
+## Step-by-step
+
+UniFi menu names below are as of UniFi Network 9/10. If one moved, use the search
+box in *Settings*.
+
+### A. Before the trip
+
+**Eduardo:**
+1. Buy the **Zigbee plug** for the modem ("tomada inteligente **Zigbee**",
+   Brazilian pins), and a switch if the one at bg cannot be reused.
+2. Find out (Jorge can look) **how many cables go into the HUMAX** and whether a switch
+   is already there. Decide **where the UDR sits**: it is the only Wi-Fi in the
+   house, so central beats rack.
+
+**Claude (remote), on your go:**
+3. Stage bg-proxmox: `scripts/unifi/bg-udr/proxmox-stage.sh`. It adds `10.1.3.20`
+   as a **second** address (harmless today) and puts `/root/bg-cutover.sh` and
+   `/root/bg-rollback.sh` on the host. On cutover day your laptop on the new LAN
+   then reaches Proxmox at `https://10.1.3.20:8006`.
+4. Take an HA backup of bg and save the device list.
+
+**Steps 3 and 4 were done on 21/12/2026:**
+- bg-proxmox `vmbr0` now has `192.168.0.120/24` **and** `10.1.3.20/24`. The `post-up` line is marked `# bg-udr staging`.
+- The scripts are in `/root/`; the interfaces file from before staging is kept at `/root/bg-udr/interfaces.before-stage`.
+- Afterwards Proxmox, the WhatsApp and TV relays, and all VMs and LXCs stayed normal.
+- The HA backup and the address inventory are in `ha-migration.md`.
+
+### B. On site — 1. set the UDR up (house still online, ~30 min)
+
+5. Plug the **UDR WAN** port into a free **HUMAX** LAN port, power it on.
+6. **UniFi app** on the phone → *+* / set up a new console (Bluetooth) → sign in
+   with your UI account (the same as mia's UCG Max) → name **`bg`**. Let it
+   **update the firmware**.
+7. In the setup wizard, Wi-Fi: SSID **`bg-setup`** (temporary), any password.
+8. Open the UDR's settings (app, or on a laptop joined to `bg-setup`:
+   **`https://10.1.3.1` after the next step**; until then the wizard's default
+   `https://192.168.1.1`):
+   - **Settings → Networks → Default**: *Gateway IP/Subnet* **`10.1.3.1/24`**;
+     *DHCP Range* **`10.1.3.100` – `10.1.3.199`**; DHCP DNS = *Auto* (the UDR
+     itself). Apply. Rejoin `bg-setup`; the UDR is now `https://10.1.3.1`.
+   - **Settings → VPN → Teleport** (if shown): subnet **`192.168.203.0/24`**.
+     The default `192.168.2.x` collides with mia.
+   - **Settings → Internet → Primary (WAN1)**: *IPv4* **DHCP** (Claro uses no
+     PPPoE); *IPv6* **DHCPv6**, *Prefix Delegation Size* **64**.
+   - **UniFi OS → Settings → Admins & Users → Add admin**: *Restrict to local
+     access only*, role **Super Admin / Full**, user `claude-bg`. Put it in `.env`
+     as `BG_UNIFI_URL=https://10.1.3.1`, `BG_UNIFI_USER`, `BG_UNIFI_PASSWORD` (+
+     `.env.example`). At mia a view-only user got `403 NoPermission`.
+
+### C. On site — 2. HUMAX to bridge (house offline from here, ~20 min)
+
+No computer with a cable needed: a phone or laptop on Wi-Fi does every step.
+The order is what matters. Switch to bridge **first** (over the HUMAX's own
+Wi-Fi). Turn the HUMAX Wi-Fi off **later** (step 15a), from the UDR side,
+because turning it off first would cut the Wi-Fi you are using.
+
+9. Phone or laptop on the **HUMAX Wi-Fi** → **`http://192.168.0.1`** → log in
+   (`BG_ROUTER_ADMIN_USER` / `BG_ROUTER_ADMIN_PASSWORD`). Write down the HUMAX's
+   **SSID and Wi-Fi password** if you don't have them (`BG_ROUTER_WIFI_PW`).
+10. *(Only if you are on a cable:* **Wi-Fi → Rádio**: turn **off 2.4 GHz and
+    5 GHz** → save. *On Wi-Fi, skip this; it is step 15a.)*
+11. **Rede → Configurações Básicas → "Tipo de conexão WAN" → `Bridge`** → **Aplicar
+    Ajustes** → **OK** on the "requires a reboot" message. It reboots as a plain modem
+    and your Wi-Fi connection to it drops; that is expected. Its admin page is now
+    **`http://192.168.100.1`**. From here on, use the UDR's `bg-setup` Wi-Fi.
+
+### D. On site — 3. cables (~10 min)
+
+12. **HUMAX LAN port 1 → UDR WAN port** (the one marked Internet/WAN). Nothing
+    else on the HUMAX.
+13. **UDR LAN port → switch.** **SLZB-06 → a UDR port with the PoE mark.**
+    Proxmox, Pi, GL KVM, desktop, everything else wired → switch.
+14. **Unplug the HUMAX's power for 5 minutes**, plug it back, wait ~5 min for the
+    online light. Cable modems keep the first router's MAC; a short reboot often
+    leaves the new router with no IP.
+15. UniFi app → the `bg` console → **Internet**: connected, and look at the **WAN IP**:
+    - a normal public address → fine;
+    - **`100.64.x.x`–`100.127.x.x`** = CGNAT. Everything here still works
+      (Tailscale does not care). For Plex remote access or Site Magic, call
+      **Claro 10621** and ask to "remover o CGNAT / IP público dinâmico";
+    - **`192.168.100.x`** = it took the modem's own fallback address → step 14
+      again (longer off).
+
+15a. **HUMAX Wi-Fi off** (if you skipped step 10). On `bg-setup`, open
+    **`http://192.168.100.1`**: the UDR routes it to the modem →
+    log in → **Wi-Fi → Rádio**: **off 2.4 GHz and 5 GHz** → save. Then check with
+    the phone's Wi-Fi list that the HUMAX's SSID is **gone**.
+    - If `192.168.100.1` does not open from behind the UDR, plug the phone or
+      laptop straight into a HUMAX LAN port with a USB-Ethernet adapter, or do it
+      on a later day; until then **leave step 16 undone**.
+    - I could not confirm what this model does with its Wi-Fi left on in bridge
+      mode (off, or a bridged hotspot); either way it must be off before step 16.
+
+### E. On site — 4. Wi-Fi and Proxmox (~15 min)
+
+16. **Only once the HUMAX's SSID is gone** (step 15a): two radios with the same
+    name would let phones and IoT latch onto the modem and get no proper address.
+    **Settings → WiFi → `bg-setup`**: rename to **the HUMAX's old SSID**,
+    password = the old one, *Security* **WPA2 Personal** (not WPA3-only), bands
+    2.4 + 5 GHz. Phones, TV, Daikin and sensors reconnect on their own.
+17. Laptop/phone on the UDR Wi-Fi → **`https://10.1.3.20:8006`** → log in `root`
+    (`PROXMOX_PW`, realm *Linux PAM*) → **bg-proxmox → Shell** → type
+    **`bash /root/bg-cutover.sh`**. It moves the host to `10.1.3.20` (gateway
+    `10.1.3.1`), moves the WhatsApp relay (`waha-proxy`) and the canteiro-on-TV
+    relay (`canteiro-tv-proxy`), renews HA, Win11 and
+    Ubuntu over the guest agent, and reboots the Plex and Docker LXCs. Log:
+    `/root/bg-cutover.log`. If the page freezes, reload it.
+18. Tell Claude **"bg cutover done"**.
+
+### F. Claude (remote, as soon as bg-proxmox is back on the tailnet)
+
+19. Work through **`ha-migration.md`**: every `192.168.0.x` found on bg on 21/12/2026, with its new value.
+    **Reservations** from the table above via the UDR API (needs `BG_UNIFI_*`),
+    then renew the rest: Pi (`nmcli`), GL KVM, SLZB-06 (restart), phones (rejoin).
+    Without `BG_UNIFI_*`, do it in the app instead: **Client Devices → the device
+    → Settings (⚙) → Fixed IP Address → the IP from the table**. Then unplug and
+    replug that device's cable (or Wi-Fi off/on).
+20. **HA (bg):**
+    - ZHA path → `socket://10.1.3.12:6638`, smlight host `10.1.3.12`;
+    - `iphonedetect` Duda/Jorge/Silvana → `.40/.41/.42` (reconfigure flow);
+    - `samsungtv` → `.80`;
+    - `packages/whatsapp.yaml` → `http://10.1.3.20:3001`;
+    - remove the `upnp` "Broadcom 7145" entry and add the **UniFi Network**
+      integration.
+21. **Plex**: with a public IP, port forward `32400` → `10.1.3.24` (Settings →
+    Routing/Firewall → Port Forwarding). UPnP on the UDR stays off.
+22. **Checks**:
+    - `python scripts/devtool.py test bg`, `tailscale status | grep bg`;
+    - globalnet bg card green; netoverview speedtest;
+    - HA: ZHA up, presence right;
+    - `cd globalnet && make fleet`.
+23. **Docs, same PR** (CLAUDE.md checklists):
+    - `globalnet/architecture.yaml` (`bg_gw` → UDR + bridged modem, `bg_zb` IP,
+      `bg_docker` LAN IP);
+    - REMOTE_ACCESS.md: IP plan table, bg router row, bg iPhone IPs, SLZB table,
+      a *bg UniFi API* note;
+    - `scripts/proxmox/docker/bg-docker/README.md`;
+    - `systemarchitecture.excalidraw`;
+    - this README → record.
+
+### Rollback (any time on site)
+
+- **Proxmox:** Shell → `bash /root/bg-rollback.sh` (back to `192.168.0.120`).
+- **HUMAX back to router:** `http://192.168.100.1` (from the UDR Wi-Fi) → *Rede →
+  Configurações Básicas → Router → Aplicar Ajustes* (or the reset pin), Wi-Fi back on.
+- **Cables:** everything back into the HUMAX, UDR unplugged.
+
+## Modem power-cycle (religamento automático do modem)
+
+**The HUMAX cannot be rebooted remotely** (checked 21/12/2026):
+- **UPnP:** its IGD offers only status, port mappings, `ForceTermination` and
+  `RequestConnection`. Those touch its IP session, not the cable side, and in
+  bridge mode the IGD is gone.
+- **SNMP:** `docsDevResetNow` is locked by operators.
+- **Web UI:** the reboot sits behind the CryptoJS login, and it was dead anyway on
+  18/12 (even DHCP had stopped).
+
+Only cutting power fixes a hung modem.
+
+**About bnu's "Tomada Boiler"**: until 21/12/2026 bnu's HA drove it through
+the **official `tuya` integration, which sends every command through the Tuya
+cloud**, so with the internet down HA could neither switch it nor read its real
+state. On 16/12 HA showed "on" while it was off. Since 21/12/2026 it is
+**local**: Tuya Local (`make-all/tuya-local`) on TCP 6668, with the `local_key`
+read once from the cloud. The off → on test passed with the cloud entry
+disabled. The method, if bg ever uses a Tuya plug, is in
+`scripts/proxmox/homeassistant/TUYA_LOCAL.md`. Caveat for a **modem** plug: the
+Tuya Local README warns that many Tuya devices stop answering locally after a
+long time without reaching the Tuya servers, which is exactly the state a hung
+modem causes. This was not tested at bnu.
+
+**For bg, recommended: a Zigbee plug on bg's ZHA (SLZB-06), driven by HA.**
+- It needs no cloud and no `local_key`, and no Wi-Fi.
+- It does need bg-proxmox, HA and the SLZB-06 up; all three stayed up through
+  18–21/12.
+- In ZHA, set *power-on state* = **on**, so a power cut never leaves the modem off.
+
+The automation `bg-homeassistant/packages/modem_religamento.yaml`
+(Claude writes it once the plug is paired):
+- **Trigger:** no ping to `1.1.1.1` **and** `8.8.8.8` for 10 min, and the UniFi
+  integration says the UDR is up but its WAN is down.
+- **Action:** plug **off 60 s → on**.
+- **Re-arming:** waits 30 min before trying again, at most 6 a day, and "ensure on"
+  at HA start and every 5 min.
+- **Report:** one WhatsApp message to Casa BG after the internet is back. The
+  wording needs Eduardo's OK first.
+
+A Wi-Fi Tuya plug run through **Tuya Local** would also work. Zigbee is preferred
+because it does not depend on the UDR's Wi-Fi.
+
+Not recommended:
+- **Shelly's on-device "Router Watchdog":** no Shelly plug comes with Brazilian
+  pins, so it means wiring a relay box.
+- **Powering the HUMAX from a UDR PoE port through a 12 V splitter:** ≤15.4 W,
+  likely too little for the modem, and the modem would drop at every UDR reboot.
+
+## fln
+
+Same plan with **`10.1.4.0/24`** and Teleport `192.168.204.0/24`. fln has been
+offline since 2026-09-28, so it needs someone on site first. Check that its modem
+is also an HGB10R-02, and build its fixed IP list from what netoverview sees
+once it is back.
+
+## Files here
+
+| File | Runs on | What |
+|---|---|---|
+| `proxmox-stage.sh` | bg-proxmox, before the trip | second address `10.1.3.20`, drops the two scripts into `/root` |
+| `proxmox-cutover.sh` → `/root/bg-cutover.sh` | bg-proxmox, step 17 | host → `10.1.3.20`/gw `10.1.3.1`, `waha-proxy` and `canteiro-tv-proxy` binds, DNS backup → UDR, renew guests (detached, log `/root/bg-cutover.log`) |
+| `proxmox-rollback.sh` → `/root/bg-rollback.sh` | bg-proxmox | puts the `*.pre-udr` copies back |
+| `ha-migration.md` | — | inventory of every old address in HA, add-ons and bg-proxmox, with the backup taken before the cutover |
+
+## Sources (research 21/12/2026)
+
+- UDR specs: https://techspecs.ui.com/unifi/cloud-gateways/udr, https://dl.ui.com/ds/udr_ds.pdf
+- HGB10R-02 bridge by the customer: https://tecnoblog.net/comunidade/t/modem-da-operadora-no-modo-bridge/35188,
+  https://forum.netgate.com/topic/155340/. The screen and option names above
+  come from the modem's own page code (`basic_settings.js`: "Tipo de conexão WAN",
+  Router/Bridge, "Aplicar Ajustes").
+- Claro CGNAT removal: https://natchecker.com/pt/blog/claro-cgnat
+- `docsDevResetNow`: https://mibs.observium.org/object/DOCS-CABLE-DEVICE-MIB/docsDevResetNow
+- Shelly Router Watchdog: https://github.com/ALLTERCO/shelly-script-examples/blob/main/networking/router-watchdog.shelly.js
+- UniFi HA integration: https://www.home-assistant.io/integrations/unifi
+- Tailscale subnet routers / 4via6: https://tailscale.com/kb/1019/subnets, https://tailscale.com/kb/1201/4via6-subnets
