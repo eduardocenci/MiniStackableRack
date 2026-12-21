@@ -11,9 +11,14 @@ from it to `ara-raspberrypi2`; nothing to type.
 3. It logs in with a dedicated key and installs [`../wifi-guard/`](../wifi-guard/) and the obra
    Wi-Fi settings there.
 
-**First time**: `ara-raspberrypi2` accepts SSH keys only and does not know this key yet, so step 3
-is refused and retried every minute while step 2 keeps it online. `bnu-proxmox-linux`, whose key
-it trusts, then installs wifi-guard and authorizes the rescue key over the tailnet.
+**First time**: until 2026-12-21 `ara-raspberrypi2` did not know this key, so step 3
+was refused and retried every minute while step 2 kept it online; `bnu-proxmox-linux`, whose key
+it trusts, was to install wifi-guard and authorize the rescue key over the tailnet.
+
+**Since 2026-12-21** both are done on `ara-raspberrypi2`: wifi-guard is installed and the rescue
+key is in its `authorized_keys`, limited to `from="10.42.77.1"` (the spare's end of the cable) and
+with no forwarding (REMOTE_ACCESS §3 *Which key opens what*). A cable rescue now goes through on its
+own. Not yet tried with the two real Pis.
 
 Sharing needs an exception in Docker's firewall (its forward policy drops everything); it is opened
 for this cable only and removed with the sharing profile, which is never saved to disk. Tested
