@@ -1224,7 +1224,9 @@ def _iso_ts(s: str) -> float:
         return 0.0
 
 
-SOURCES = {"rede": src_rede, "tags": src_tags, "venc": src_venc, "diario": src_diario, "plano": src_plano,
+# "diario" before "venc": src_venc reads the Diário's open deliveries from the cache (the date of AGUARDANDO
+# ENTREGA/NF); in the other order a restart drew the sheet mark's stale date for 15 min (21/12/2026).
+SOURCES = {"rede": src_rede, "tags": src_tags, "diario": src_diario, "venc": src_venc, "plano": src_plano,
            "hoje": src_hoje}
 if ARA_UPS_URL:
     SOURCES["ups"] = src_ups
