@@ -281,6 +281,11 @@ services:
       # "AO VIVO · PT2" also from the lens service (15/12/2026): only its public folder (pt2.json),
       # never the whole state dir - the PTZ key lives there
       - /var/lib/canteiro-enquadra/publico:/enquadra:ro
+      # The script is mounted, not baked (21/12/2026): the image was last built on 01/12 and the
+      # painel's later code reached the container by `docker cp`, which a recreate throws away -
+      # on 20/12 a `compose up -d` for new env vars put the 01/12 band back on /live for a day.
+      # Mounted, a deploy is push + `up -d --force-recreate canteiro-painel`, no image build.
+      - /home/eduardocenci/canteiro-jobs/canteiro-painel.py:/app/canteiro-painel.py:ro
     command: ["python3", "/app/canteiro-painel.py"]
 
   canteiro-enquadra:
