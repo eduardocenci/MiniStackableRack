@@ -552,8 +552,16 @@ FC = {"id": 0, "fornecedor": 3, "descricao": 5, "parcela": 9, "data_nf": 10, "nu
 # `aguardando` - its own kind, "aguardando entrega/NF": never overdue, never "pagar", after the dated
 # titles. A row without the mark stays out (contract parcels "por medição" / "na entrega" would flood
 # the card); home-ara scripts/pendencias.py lists those with a payment code in T for the round to mark.
-# Expected date: "entrega / prevista / chega DD/MM" in the mark (then the note), else the first open
-# delivery of the last Diário for the same contract, else none ("sem data").
+# Expected date (21/12/2026, pedido Eduardo): the first still-open delivery of the same contract in the
+# last Diário WINS - the Diário is rewritten every night from the group and follows each reschedule;
+# the "entrega / prevista / chega DD/MM" written in the mark (then the note) is only the fallback when
+# the Diário has no open delivery for that contract. Until then the mark won: CON-092 Tupi Guarani was
+# marked on 07/12 with "entrega qua 16/12", the delivery moved to 17/12 and then to 11/01/2027 (Diário
+# "remarcada 11/01") and the card showed "entrega qua 16/12 · aguardando NF" right next to FORNECEDORES
+# NA OBRA saying 11/01. The date is shown once, in front of the line: the mark's own date segments are
+# taken out of the text drawn (`sem_data`), and when the mark disagrees with the Diário the row carries
+# `previsto_marca` (+ `previsto_conflito`) in /painel.json - home-ara scripts/pendencias.py asks the
+# round to rewrite such a mark.
 PREVISTO_RE = re.compile(r"(?:entrega|entregue|previst[oa]|chega(?:da)?|despacho)\D{0,14}?(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?",
                          re.I)
 VALOR_RE = re.compile(r"R\$\s*([\d.]+,\d{2})")
@@ -596,16 +604,23 @@ def previsto_de(textos: list[str], hoje: dt.date) -> dt.date | None:
     return None
 
 
-def previsto_diario(cid: str, dj: dict | None, hoje: dt.date) -> dt.date | None:
-    """The expected date of the first delivery of contract `cid` the last Diário has still open."""
+def previsto_diario(cid: str, dj: dict | None, hoje: dt.date) -> tuple[bool, dt.date | None]:
+    """(the last Diário has an open delivery of contract `cid`, its expected date or None when the
+    Diário says "a definir" / gives no date). The first open delivery of the contract counts."""
     for e in (dj or {}).get("entregas") or []:
         m = re.search(r"CON-0*(\d+[A-Z]?)", e.get("contrato") or "")
         if not m or m.group(1).lstrip("0") != cid.lstrip("0") or e.get("status") == "ok":
             continue
-        mp = re.search(r"(\d{1,2})/(\d{1,2})", e.get("previsto") or "")
-        if mp:
-            return previsto_de([f"entrega {mp.group(1)}/{mp.group(2)}"], hoje)
-    return None
+        mp = re.search(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", e.get("previsto") or "")
+        return True, (previsto_de([f"entrega {mp.group(0)}"], hoje) if mp else None)
+    return False, None
+
+
+def sem_data(txt: str) -> str:
+    """The mark's text without its " · "-separated date segments ("entrega qua 16/12"): the card
+    draws the expected date once, in front of the line, from the Diário when it has one."""
+    partes = [p for p in (txt or "").split(" · ") if not PREVISTO_RE.search(p)]
+    return " · ".join(partes)
 
 
 def _money(s: str) -> float:
@@ -699,17 +714,20 @@ def src_venc() -> dict:
                 if not v:
                     mv = VALOR_RE.search(desc) or VALOR_RE.search(nota)
                     v = _money(mv.group(1)) if mv else 0.0
-                prev = previsto_de([desc, nota], hoje)
-                fonte = "observação" if prev else ""
-                if not prev:
-                    prev = previsto_diario(cid, dj, hoje)
-                    fonte = "diário" if prev else ""
+                marca = previsto_de([desc, nota], hoje)
+                no_diario, prev = previsto_diario(cid, dj, hoje)
+                if no_diario:
+                    fonte = "diário" if prev else "diário (a definir)"
+                else:
+                    prev, fonte = marca, ("observação" if marca else "")
                 num = r[FC["numero"]].strip().lstrip("0")
                 espera.append({"quem": _vendor(forn), "contrato": cid,
                                "o_que": ("NF " + num if num else "parcela " + parcela if parcela else "pedido"),
                                "descricao": " ".join(r[FC["descricao"]].split())[:160], "valor": round(v, 2),
                                "previsto": prev.isoformat() if prev else None, "previsto_fonte": fonte,
-                               "pagar": pagar, "desc": desc, "obs": nota,
+                               "previsto_marca": marca.isoformat() if marca else None,
+                               "previsto_conflito": bool(no_diario and marca and marca != prev),
+                               "pagar": pagar, "desc": desc, "desc_card": sem_data(desc), "obs": nota,
                                "pix": r[FC["pagamento"]].strip().startswith("000201"),
                                "codigo": bool(r[FC["pagamento"]].strip())})
             continue
@@ -1616,18 +1634,20 @@ def render() -> Image.Image:
                 dr.text((xa, y), fit(dr, t["quem"], fb, int(xb - xa - vw - 14)), font=fb, fill=FG)
                 y += LN
                 pv = dt.date.fromisoformat(t["previsto"]) if t.get("previsto") else None
-                st = "aguardando entrega" if pv and pv >= hoje else "aguardando NF"
+                # an open delivery in the Diário = not delivered yet, whatever its date (late or "a definir")
+                st = ("aguardando entrega" if (pv and pv >= hoje) or (t.get("previsto_fonte") or "").startswith("diário")
+                      else "aguardando NF")
                 sw = dr.textlength(st, font=fbs)
                 dr.ellipse((xb - sw - 20, y + 5, xb - sw - 10, y + 15) if cv else (xb - sw - 22, y + 6, xb - sw - 10, y + 18),
                            fill=BLUE)
                 dr.text((xb - sw, y), st, font=fbs, fill=BLUE)
                 quando = f"entrega {WD_PT[pv.weekday()]} {pv:%d/%m}" if pv else "sem data"
-                sobre = t.get("desc") or t.get("descricao") or t["o_que"]
+                sobre = t.get("desc_card") or t.get("descricao") or t["o_que"]
                 dr.text((xa, y), fit(dr, f"{quando} · {sobre}", fbs, int(xb - xa - sw - 34)), font=fbs, fill=DIM)
                 y += LS
                 zonas.append({"x": int(xa), "y": int(y0), "w": int(xb - xa), "h": int(y - y0),
                               "titulo": f"{t['quem']} · R$ {brl(t['valor'])} · {quando} · aguardando entrega/NF",
-                              "pagar": f"AGUARDANDO — {t['desc']}" if t.get("desc") else "",
+                              "pagar": f"AGUARDANDO — {t['desc_card']}" if t.get("desc_card") else "",
                               "texto": t.get("obs", "")})
             y += 4
         # The room the tall panel leaves (28/11/2026): the open titles OLDER than the window, one
