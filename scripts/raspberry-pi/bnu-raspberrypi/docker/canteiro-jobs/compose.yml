@@ -203,6 +203,10 @@ services:
       DESCONHECIDOS: "0"
     volumes:
       - /var/lib/canteiro-alertas-sombra2:/var/lib/canteiro-alertas-sombra2
+      # Same code as the live container, mounted from the same files (21/12/2026): until then it ran the
+      # 03/12 code that was docker-cp'd in when it was created on 04/12 and never updated.
+      - /home/eduardocenci/canteiro-jobs/canteiro-alertas.py:/app/canteiro-alertas.py:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     command: ["python3", "/app/canteiro-alertas.py"]
 
   canteiro-betoneiras:
@@ -214,7 +218,9 @@ services:
     # betoneiras na bomba*" pour by pour + the project volumes (canteiro/concretagens.yaml).
     # Ran by hand inside canteiro-alertas-sombra2 from 01/12 to 04/12/2026 (provisional); its own
     # service since 04/12/2026. Evidence, never state - the real volume is the O.S. (decision 0009).
-    # Code mounted until the next image build copies it in (like canteiro-enquadra).
+    # Code mounted: the whole home-ara canteiro/ package from ~/canteiro-jobs/canteiro, like canteiro-alertas
+    # and canteiro-diario (21/12/2026; until then only betoneiras.py and concretagens.yaml, the rest of the
+    # package being the 01/12 image's). A new pour = edit concretagens.yaml in home-ara and push it there.
     # PAUSED since 16/12/2026 (OK Eduardo): it asks the API every 20 s all day, pour or no pour (~92 % of
     # December's Decisions calls), and the project hit its spend limit. The profile keeps a plain
     # `docker compose up -d` from starting it. On a pour day:
@@ -239,8 +245,7 @@ services:
       - /var/lib/canteiro-betoneiras:/var/lib/canteiro-betoneiras
       - /var/lib/canteiro-alertas:/var/lib/canteiro-alertas:ro
       - /var/lib/canteiro-alertas-sombra2:/var/lib/canteiro-alertas-sombra2:ro
-      - /home/eduardocenci/canteiro-jobs/canteiro/betoneiras.py:/app/canteiro/betoneiras.py:ro
-      - /home/eduardocenci/canteiro-jobs/canteiro/concretagens.yaml:/app/canteiro/concretagens.yaml:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     working_dir: /app
     command: ["python3", "-m", "canteiro.betoneiras", "loop"]
 

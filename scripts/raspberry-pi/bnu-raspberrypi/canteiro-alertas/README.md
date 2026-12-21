@@ -362,9 +362,13 @@ MSYS_NO_PATHCONV=1 python scripts/devtool.py push bnu-raspberrypi scripts/raspbe
 python scripts/devtool.py run bnu-raspberrypi "cd ~/canteiro-jobs && docker compose up -d --force-recreate --no-deps canteiro-alertas"
 ```
 
-Not yet moved: `canteiro-alertas-sombra2` still runs the image's code (plus `docker cp`).
-`canteiro-betoneiras` (paused, compose profile) mounts only `betoneiras.py` and
-`concretagens.yaml`; the rest of its package is the image's. A recreate rolls both back to 01/12.
+`canteiro-alertas-sombra2` mounts the same two paths, so it runs the live container's code (until
+21/12 it ran the 03/12 version it was created with). After a deploy, recreate it too:
+`… up -d --force-recreate --no-deps canteiro-alertas canteiro-alertas-sombra2`.
+`canteiro-betoneiras` (paused, compose profile `concretagem`) mounts the whole `canteiro/` folder
+as well. Its pour list `concretagens.yaml` is the home-ara copy: a new pour is written there and
+pushed to `~/canteiro-jobs/canteiro/`. Do not edit it on the Pi: on 21/12 the Pi's copy lacked
+the 04/12 and 10/12 pours.
 
 ## Modes — each step only with Eduardo's OK
 
