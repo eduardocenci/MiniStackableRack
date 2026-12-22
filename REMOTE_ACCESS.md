@@ -1923,6 +1923,25 @@ tailscale status --json | python -c "import json,sys; d=json.load(sys.stdin); [p
 (`tailscale up --auth-key …`) and disable key expiry on the machine immediately,
 before it is relied upon.
 
+### Exit nodes (sair para a internet por outro site)
+
+| Exit node | Public IP seen from outside | State (2026-12-22) |
+|---|---|---|
+| `bnu-raspberrypi` | bnu's | on |
+| `mia-raspberrypi` | mia's (IPv4 only: the mia uplink has no IPv6) | on since 2026-12-22 (Eduardo); tested from `bg-proxmox-docker` |
+
+A node is an exit node only when **both** hold: it advertises
+(`sudo tailscale set --advertise-exit-node`, and IP forwarding is on) and it is
+approved in the admin console (Machines → ⋯ → *Edit route settings* → *Use as exit
+node*). `mia-raspberrypi` was missing from the list because it did not advertise.
+
+- Who offers one: `tailscale status | grep "exit node"`. On the node itself,
+  `tailscale debug prefs` → `AdvertiseRoutes` must hold `0.0.0.0/0` and `::/0`.
+- Testing from a client whose DNS servers are its own ISP's: names can stop
+  resolving while the exit node is fine, because those servers may not answer from
+  another network (seen on `bg-proxmox-docker` through bnu and mia alike).
+  Test by IP: `curl --resolve <name>:443:<ip> …`.
+
 ## 7. Known gaps
 
 - **fln has been offline since 2026-09-28** (still dark 2026-12-04: all five fln tailnet nodes "last seen
