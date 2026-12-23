@@ -24,8 +24,8 @@ modem by hand brought it back (REMOTE_ACCESS.md §7).
   sensors rejoin on their own, and each iPhone keeps its private MAC (it is tied to the
   SSID name), so presence keeps working.
 - **One network, no IoT VLAN** for now: HA must discover the TV, Cast and DLNA.
-- **Modem power-cycle:** a **Zigbee** plug on the HUMAX, driven by bg's HA
-  (section at the end).
+- **Modem power-cycle:** a Wi-Fi **Tuya** plug on the HUMAX through **Tuya Local**,
+  driven by bg's HA (section at the end; Zigbee was the earlier plan).
 
 ## Cutover record (22/12/2026)
 
@@ -349,6 +349,8 @@ in the no-internet test. Steps:
    locally). **Result: PASS** — HA switched it off/on and read it back at 0, 15 min, 1 h, 3 h
    and 9½ h of the block (22/12 23:55 → 23/12 09:19). **Block removed 23/12/2026** (Eduardo:
    how the plug behaves after weeks without the cloud is unknown, so it keeps its cloud link).
+   Afterwards the UDR logged no more blocked flows from the plug; HA still controls it
+   locally (TCP 6668).
 4. **Power-cycle test, done 23/12/2026** (HUMAX on the plug since that morning):
    `script.religar_modem` in `bg-homeassistant/packages/modem_religamento.yaml` (off → 60 s →
    on → re-read after 10 s, one more "on" if needed) runs wholly inside HA, because with the
