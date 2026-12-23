@@ -63,7 +63,7 @@ modem by hand brought it back (REMOTE_ACCESS.md §7).
   the Pi, and HA reaches `api.met.no` (REMOTE_ACCESS.md *Host DNS trap*).
 - **Not seen on the UDR yet (22/12):** Apollo TEMP-1, Ubuntu VM 101, Duda's iPhone.
 - **Open:** the LG TV's link (cable or AP); SLZB-06 on a cable; the Plex port forward (asked, not opened); the HA
-  `upnp` entry and the UniFi Network integration; the modem Zigbee plug.
+  UniFi Network integration (the dead `upnp` entry was deleted); the modem Zigbee plug.
 
 ## Fleet IP ranges — today and proposed
 

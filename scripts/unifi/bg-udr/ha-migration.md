@@ -14,7 +14,7 @@ through this list after Eduardo says "bg cutover done" (README step F).
 | `dlna_dmr` | Stored URL still `.111`; at runtime it already talks to the TV's new address (SSDP). Check after the TV is on `.80`. |
 | `esphome` | **Open:** the Apollo TEMP-1 (`90:e5:b1:5f:a9:50`) had not joined the UDR's Wi-Fi by 22/12 22:30. It needs power-cycling on site; then mDNS updates the entry. |
 | `iphonedetect` ×3 | **Done** with the *reconfigure* flow (`source: reconfigure`; the options flow only has `consider_home`): Duda `.40`, Jorge `.41`, Silvana `.42`. Jorge's and Silvana's iPhones still held their HUMAX leases (`192.168.0.125/126`) on 22/12: they move when the phone rejoins the Wi-Fi. Duda's iPhone has no reservation until it joins once. |
-| `upnp` | **Left in place**, pending Eduardo (delete it, add the UniFi Network integration with the `claude-bg` login). |
+| `upnp` | **Deleted** 22/12/2026 (Eduardo's OK): the HUMAX in bridge has no IGD. The UniFi Network integration is not added yet. |
 | Packages | **Done**: both files deployed from the repo, `check_config` valid, `rest_command`/`script` reloaded; from HA, `10.1.3.20:3001` answers 401 (WAHA wants its key) and `:1984` 200. |
 | NetAlertX | **Done**: `SCAN_SUBNETS` → `10.1.3.0/24` (needs `sudo`: the file belongs to uid 20211). Copy of the old file: `/config/netalertx-app.conf.pre-udr`. |
 | Tailscale add-on | **Restarted** (`hassio.addon_restart a0d7b954_tailscale`): after HA moved to `.21`, HA answered ping on the tailnet but no TCP (port 8123 and 22) until the restart. |
