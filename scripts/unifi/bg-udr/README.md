@@ -339,8 +339,15 @@ in the no-internet test. Steps:
    state `on`). Was: Claude: fixed IP `10.1.3.72` (`tomada-modem`) in `fixed-ips.tsv`; check TCP 6668;
    install Tuya Local on bg HA (one HA restart); Eduardo's QR scan; add the plug
    without the key passing through the session; row in `TUYA_LOCAL.md`.
-3. **Test with the UDR's WAN cable out for 30+ min** (Eduardo's OK): switch the plug
-   from HA during that time. This is the risk the Tuya Local README names.
+3. **No-internet test, done differently (22–23/12/2026):** instead of pulling the WAN
+   cable, a UDR firewall policy blocks the plug alone from the internet: *tomada-modem sem
+   internet (teste Tuya Local)*, Internal → External, client MAC `30:48:7d:46:a8:79`,
+   BLOCK, index 10000 (created via `/proxy/network/v2/api/site/default/firewall-policies`).
+   Proof it works: the UDR's traffic flows (`POST …/traffic-flows`) show the plug's
+   attempts to `out-mqtt-tytls-…amazonaws.com:8886` and `us-httpdns-…:443` as `blocked`,
+   and Smart Life on 4G shows it **offline** (on the house Wi-Fi the app still switches it
+   locally). HA switched it off/on at 0, 15 min, 1 h, 3 h and 6 h of the block.
+   Whether the block stays for good is decided after the test.
 4. Claude: `modem_religamento.yaml` as below (trigger: UDR `10.1.3.1` answers, `1.1.1.1`
    and `8.8.8.8` fail for 10 min; this needs no UniFi integration in HA).
 
