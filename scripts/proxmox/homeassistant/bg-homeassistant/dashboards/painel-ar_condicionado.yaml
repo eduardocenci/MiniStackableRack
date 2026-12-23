@@ -27,88 +27,60 @@ section:
           name: Externa
           show_state: true
           show_icon: true
-    - type: markdown
-      grid_options:
-        columns: 24
-      content: >-
-        {% set t = 'climate.ar_condicionado_1_00_termostato' %}
-        {% set lo = state_attr(t, 'target_temp_low') %}{% set hi = state_attr(t, 'target_temp_high') %}
-        {% set m = states(t) %}
-        {% if m == 'cool' %}**Refrigeração:** liga acima de **{{ hi }} °C** (força máxima, 18 °C) ·
-        desliga abaixo de **{{ lo }} °C**
-        {% elif m == 'heat' %}**Aquecimento:** liga abaixo de **{{ lo }} °C** (força máxima, 24 °C) ·
-        desliga acima de **{{ hi }} °C**
-        {% else %}**Termostato desligado** — faixa {{ lo }} – {{ hi }} °C sem efeito{% endif %}
-        · agora **{{ states('sensor.ar_condicionado_temperatura_ambiente') }} °C**
-        {% if state_attr(t, 'config_v1') %}· config v1 ✓{% else %}· ⚠️ **configuração diferente da v1**:
-        {{ state_attr(t, 'config_v1_diffs') | join('; ') }}{% endif %}
-    # thermostat mode buttons only (icon badges, the active mode in colour) — slim, right above the 2 h graph
-    - type: heading
-      heading: ""
-      heading_style: subtitle
+    # ONE card so it never wraps on the phone (the section is 24 columns on the PC, 12 on the phone):
+    # left = band + mode + room temperature, right = the off / cool / heat buttons (large, active one lit).
+    - type: tile
+      entity: climate.ar_condicionado_1_00_termostato
+      icon: mdi:thermostat
+      # fixed text: the band is frozen as config v1 (the warning card below shows any drift).
+      # (tile `primary`/`secondary` content parts would make it live, but bg's HA 2026.11 frontend ignores them)
+      name: Faixa 21,0–21,2 °C
+      state_content: [state, current_temperature]
+      features:
+        - type: climate-hvac-modes
+          hvac_modes: ["off", cool, heat]
+      features_position: inline
       grid_options:
         columns: full
-      badges:
-        - type: button
-          icon: mdi:power
-          color: grey
-          visibility:
-            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state: "off"}
-          tap_action:
-            action: perform-action
-            perform_action: climate.set_hvac_mode
-            target: {entity_id: climate.ar_condicionado_1_00_termostato}
-            data: {hvac_mode: "off"}
-        - type: button
-          icon: mdi:power
-          color: disabled
-          visibility:
-            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state_not: "off"}
-          tap_action:
-            action: perform-action
-            perform_action: climate.set_hvac_mode
-            target: {entity_id: climate.ar_condicionado_1_00_termostato}
-            data: {hvac_mode: "off"}
-        - type: button
-          icon: mdi:snowflake
-          color: blue
-          visibility:
-            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state: "cool"}
-          tap_action:
-            action: perform-action
-            perform_action: climate.set_hvac_mode
-            target: {entity_id: climate.ar_condicionado_1_00_termostato}
-            data: {hvac_mode: "cool"}
-        - type: button
-          icon: mdi:snowflake
-          color: disabled
-          visibility:
-            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state_not: "cool"}
-          tap_action:
-            action: perform-action
-            perform_action: climate.set_hvac_mode
-            target: {entity_id: climate.ar_condicionado_1_00_termostato}
-            data: {hvac_mode: "cool"}
-        - type: button
-          icon: mdi:fire
-          color: deep-orange
-          visibility:
-            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state: "heat"}
-          tap_action:
-            action: perform-action
-            perform_action: climate.set_hvac_mode
-            target: {entity_id: climate.ar_condicionado_1_00_termostato}
-            data: {hvac_mode: "heat"}
-        - type: button
-          icon: mdi:fire
-          color: disabled
-          visibility:
-            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state_not: "heat"}
-          tap_action:
-            action: perform-action
-            perform_action: climate.set_hvac_mode
-            target: {entity_id: climate.ar_condicionado_1_00_termostato}
-            data: {hvac_mode: "heat"}
+        rows: 1
+    # only when the Reiri programs no longer match config v1 (decisão Eduardo 23/12/2026)
+    - type: markdown
+      visibility:
+        - {condition: state, entity: climate.ar_condicionado_1_00_termostato, attribute: config_v1, state_not: "true"}
+      grid_options:
+        columns: full
+      content: >-
+        ⚠️ **Configuração diferente da v1:**
+        {{ state_attr('climate.ar_condicionado_1_00_termostato', 'config_v1_diffs') | join('; ') }}
+    # first pull-down cycle (large) + how much the AC runs (duty cycle) — packages/ar_condicionado.yaml
+    - type: markdown
+      grid_options:
+        columns: full
+      content: >-
+        {% set c = 'sensor.ar_condicionado_primeiro_ciclo' %}
+        {% set a = states[c].attributes if states[c] is defined else {} %}
+        {% macro dur(m) %}{% set m = m | int(0) %}{{ (m // 60) ~ ' h ' if m >= 60 else '' }}{{ m % 60 }} min{% endmacro %}
+        {% set nome = 'resfriamento' if a.get('modo') == 'cool' else 'aquecimento' %}
+        {% if a.get('em_andamento') %}
+        {% set m = ((now() - as_datetime(a.inicio)).total_seconds() / 60) | int %}
+        # ⏳ {{ dur(m) }}
+
+        Primeiro ciclo de {{ nome }} **em andamento** · começou às {{ as_local(as_datetime(a.inicio)).strftime('%H:%M') }}
+        em {{ (a.get('temperatura_inicial') | string).replace('.', ',') }} °C · agora {{ states('sensor.ar_condicionado_temperatura_ambiente').replace('.', ',') }} °C
+        {% elif states(c) | is_number %}
+        # {{ '❄️' if a.get('modo') == 'cool' else '🔥' }} {{ '≥ ' if a.get('inicio_aproximado') }}{{ dur(states(c)) }}
+
+        Primeiro ciclo de {{ nome }}: {{ (a.get('temperatura_inicial') | string).replace('.', ',') }} °C →
+        faixa às {{ as_local(as_datetime(a.fim)).strftime('%H:%M') }}
+        ({{ as_local(as_datetime(a.fim)).strftime('%d/%m') }}){{ ' · início antes do registro' if a.get('inicio_aproximado') }}
+        {% else %}
+        # — 
+        Primeiro ciclo: ainda não medido
+        {% endif %}
+
+        Ligado **{{ states('sensor.ar_condicionado_ligado_1h') | float(0) | round(0) | int }} %** na última hora ·
+        **{{ states('sensor.ar_condicionado_ligado_24h') | float(0) | round(0) | int }} %** em 24 h ·
+        {% set n = states('sensor.ar_condicionado_partidas_24h') | int(0) %}**{{ n }}** {{ 'partida' if n == 1 else 'partidas' }} em 24 h
     - type: custom:apexcharts-card
       graph_span: 2h
       update_interval: 1min
@@ -155,82 +127,6 @@ section:
           curve: monotoneCubic
           # the Reiri reads in 0.1 °C steps and flickers between two of them: light averaging
           group_by: {func: avg, duration: 2min, fill: last}
-          float_precision: 1
-          # blue below the band, green in it, orange above (hard breaks)
-          color_threshold:
-            - {value: 21.0, color: "#2a78d6"}
-            - {value: 21.0, color: "#1baf7a"}
-            - {value: 21.2, color: "#1baf7a"}
-            - {value: 21.2, color: "#eb6834"}
-        # AC on: fills from the bottom up to the room line while it runs
-        - entity: climate.ar_condicionado_1_00
-          name: Ar ligado
-          type: rangeArea
-          state_map:
-            cool: {value: 1, label: Refrigerando}
-            heat: {value: 1, label: Aquecendo}
-            fan_only: {value: 1, label: Ventilando}
-            'off': {value: 0, label: Desligado}
-          color: "#2a78d6"
-          opacity: 0.18
-          yaxis_id: temp
-          range: {low: bottom, high: room}
-        - entity: weather.forecast_casa
-          attribute: temperature
-          name: Externa
-          unit: °C
-          yaxis_id: ext
-          color: "#8e6bbf"
-          stroke_width: 1.5
-          stroke_dash: 4
-          curve: stepline
-          float_precision: 1
-    - type: custom:apexcharts-card
-      graph_span: 24h
-      update_interval: 1min
-      header:
-        show: true
-        title: Últimas 24 h
-        show_states: true
-        colorize_states: true
-      grid_options:
-        columns: full
-        rows: 8
-      yaxis:
-        - id: temp
-          decimals: 1
-          min: ~20.6
-          max: ~21.6
-          apex_config:
-            forceNiceScale: true
-        - id: ext
-          opposite: true
-          decimals: 0
-          min: ~15
-          max: ~35
-      series:
-        # the on/off band of the interlock thermostat (config v1 21.0 / 21.2), drawn all along
-        - type: rangeArea
-          name: Faixa liga/desliga
-          color: "#1baf7a"
-          opacity: 0.22
-          yaxis_id: temp
-          curve: stepline
-          # attributes of the climate entities: their history starts earlier than the template sensors'
-          range:
-            low: {entity: climate.ar_condicionado_1_00_termostato, attribute: target_temp_low}
-            high: {entity: climate.ar_condicionado_1_00_termostato, attribute: target_temp_high}
-          show: {in_header: false}
-        - entity: climate.ar_condicionado_1_00
-          attribute: current_temperature
-          id: room
-          name: Ambiente
-          unit: °C
-          yaxis_id: temp
-          stroke_width: 2.5
-          curve: monotoneCubic
-          # the Reiri reads in 0.1 °C steps and flickers between two of them: light averaging
-          group_by: {func: avg, duration: 10min, fill: last}
           float_precision: 1
           # blue below the band, green in it, orange above (hard breaks)
           color_threshold:

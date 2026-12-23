@@ -40,6 +40,10 @@ influxdb:
       - climate.ar_condicionado_1_00
       - climate.ar_condicionado_1_00_termostato
       - sensor.ar_condicionado_temperatura_ambiente
+      - sensor.ar_condicionado_primeiro_ciclo
+      - sensor.ar_condicionado_ligado_1h
+      - sensor.ar_condicionado_ligado_24h
+      - sensor.ar_condicionado_partidas_24h
       - sensor.ar_condicionado_modo
       - sensor.termostato_modo
       - sensor.termostato_limite_superior

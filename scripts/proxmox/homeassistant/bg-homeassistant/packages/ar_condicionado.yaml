@@ -65,3 +65,128 @@ template:
           {{ states('climate.ar_condicionado_1_00') in ['cool', 'heat', 'dry', 'heat_cool']
              and state_attr('climate.ar_condicionado_1_00', 'thermo') == 'on' }}
         availability: "{{ states('climate.ar_condicionado_1_00') not in ['unavailable', 'unknown'] }}"
+
+  # ---- Primeiro ciclo (since 23/12/2026, Eduardo's ask) -------------------------------------------
+  # How long the FIRST pull-down took: from the moment the equipment was turned on to the moment the
+  # room first entered the band (cool: down to target_temp_high 21.2 · heat: up to target_temp_low 21.0).
+  # A cycle starts when the Termostato goes off -> cool/heat, or when the unit turns on after being off
+  # for >= 60 min (the band's own on/off restarts, minutes apart, are NOT a first cycle).
+  # State = minutes of the last finished first cycle; attributes say whether one is running now.
+  # Seed by hand (event ar_condicionado_ciclo_seed) when history knows better than the sensor.
+  - trigger:
+      - trigger: state
+        entity_id: climate.ar_condicionado_1_00_termostato
+        from: "off"
+        to: [cool, heat]
+        id: termostato
+      - trigger: state
+        entity_id: climate.ar_condicionado_1_00
+        from: "off"
+        to: [cool, heat]
+        id: unidade
+      - trigger: state
+        entity_id: sensor.ar_condicionado_temperatura_ambiente
+        id: temperatura
+      - trigger: event
+        event_type: ar_condicionado_ciclo_seed
+        id: seed
+    sensor:
+      - name: "Ar condicionado primeiro ciclo"
+        unique_id: bg_ar_condicionado_primeiro_ciclo
+        unit_of_measurement: min
+        device_class: duration
+        state_class: measurement
+        icon: mdi:timer-outline
+        state: >-
+          {% set a = this.attributes if this is defined else {} %}
+          {% set prev = this.state if this is defined and this.state not in ['unknown','unavailable'] else none %}
+          {% if trigger.id == 'seed' %}
+            {{ trigger.event.data.minutos if trigger.event.data.fim is defined else prev }}
+          {% elif trigger.id == 'temperatura' and a.get('em_andamento') %}
+            {% set t = states('sensor.ar_condicionado_temperatura_ambiente') | float(none) %}
+            {% set hi = state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_high') | float(21.2) %}
+            {% set lo = state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_low') | float(21.0) %}
+            {% set chegou = t is not none and ((a.modo == 'cool' and t <= hi) or (a.modo == 'heat' and t >= lo)) %}
+            {{ ((now() - as_datetime(a.inicio)).total_seconds() / 60) | round(0) if chegou else prev }}
+          {% else %}
+            {{ prev }}
+          {% endif %}
+        attributes:
+          em_andamento: >-
+            {% set a = this.attributes if this is defined else {} %}
+            {% set novo = trigger.id == 'termostato' or (trigger.id == 'unidade'
+                 and (now() - trigger.from_state.last_changed).total_seconds() >= 3600) %}
+            {% if trigger.id == 'seed' %}{{ trigger.event.data.fim is not defined }}
+            {% elif novo %}{{ true }}
+            {% elif trigger.id == 'temperatura' and a.get('em_andamento') %}
+              {% set t = states('sensor.ar_condicionado_temperatura_ambiente') | float(none) %}
+              {% set hi = state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_high') | float(21.2) %}
+              {% set lo = state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_low') | float(21.0) %}
+              {{ not (t is not none and ((a.modo == 'cool' and t <= hi) or (a.modo == 'heat' and t >= lo))) }}
+            {% else %}{{ a.get('em_andamento', false) }}{% endif %}
+          inicio: >-
+            {% set a = this.attributes if this is defined else {} %}
+            {% set novo = trigger.id == 'termostato' or (trigger.id == 'unidade'
+                 and (now() - trigger.from_state.last_changed).total_seconds() >= 3600) %}
+            {% if trigger.id == 'seed' %}{{ trigger.event.data.inicio }}
+            {% elif novo %}{{ now().isoformat() }}{% else %}{{ a.get('inicio') }}{% endif %}
+          fim: >-
+            {% set a = this.attributes if this is defined else {} %}
+            {% set novo = trigger.id == 'termostato' or (trigger.id == 'unidade'
+                 and (now() - trigger.from_state.last_changed).total_seconds() >= 3600) %}
+            {% if trigger.id == 'seed' %}{{ trigger.event.data.get('fim') }}
+            {% elif novo %}{{ none }}
+            {% elif trigger.id == 'temperatura' and a.get('em_andamento') %}
+              {% set t = states('sensor.ar_condicionado_temperatura_ambiente') | float(none) %}
+              {% set hi = state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_high') | float(21.2) %}
+              {% set lo = state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_low') | float(21.0) %}
+              {{ now().isoformat() if (t is not none and ((a.modo == 'cool' and t <= hi) or (a.modo == 'heat' and t >= lo))) else none }}
+            {% else %}{{ a.get('fim') }}{% endif %}
+          modo: >-
+            {% set a = this.attributes if this is defined else {} %}
+            {% set novo = trigger.id == 'termostato' or (trigger.id == 'unidade'
+                 and (now() - trigger.from_state.last_changed).total_seconds() >= 3600) %}
+            {% if trigger.id == 'seed' %}{{ trigger.event.data.modo }}
+            {% elif novo %}{{ trigger.to_state.state }}{% else %}{{ a.get('modo') }}{% endif %}
+          temperatura_inicial: >-
+            {% set a = this.attributes if this is defined else {} %}
+            {% set novo = trigger.id == 'termostato' or (trigger.id == 'unidade'
+                 and (now() - trigger.from_state.last_changed).total_seconds() >= 3600) %}
+            {% if trigger.id == 'seed' %}{{ trigger.event.data.get('temperatura_inicial') }}
+            {% elif novo %}{{ states('sensor.ar_condicionado_temperatura_ambiente') | float(none) }}
+            {% else %}{{ a.get('temperatura_inicial') }}{% endif %}
+          inicio_aproximado: >-
+            {% set a = this.attributes if this is defined else {} %}
+            {% set novo = trigger.id == 'termostato' or (trigger.id == 'unidade'
+                 and (now() - trigger.from_state.last_changed).total_seconds() >= 3600) %}
+            {% if trigger.id == 'seed' %}{{ trigger.event.data.get('inicio_aproximado', false) }}
+            {% elif novo %}{{ false }}{% else %}{{ a.get('inicio_aproximado', false) }}{% endif %}
+
+# ---- Quanto o ar funciona (duty cycle) — since 23/12/2026 ------------------------------------------
+# % of time the unit was on (cool/heat/fan), last hour and last 24 h, and how many times it turned on
+# in 24 h (each start of the band's on/off = one "partida"). Read from the recorder; also logged to InfluxDB.
+sensor:
+  - platform: history_stats
+    name: "Ar condicionado ligado 1h"
+    unique_id: bg_ar_condicionado_ligado_1h
+    entity_id: climate.ar_condicionado_1_00
+    state: [cool, heat, fan_only]
+    type: ratio
+    start: "{{ now() - timedelta(hours=1) }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: "Ar condicionado ligado 24h"
+    unique_id: bg_ar_condicionado_ligado_24h
+    entity_id: climate.ar_condicionado_1_00
+    state: [cool, heat, fan_only]
+    type: ratio
+    start: "{{ now() - timedelta(hours=24) }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: "Ar condicionado partidas 24h"
+    unique_id: bg_ar_condicionado_partidas_24h
+    entity_id: binary_sensor.ar_condicionado_ligado
+    state: "on"
+    type: count
+    start: "{{ now() - timedelta(hours=24) }}"
+    end: "{{ now() }}"
