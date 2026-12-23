@@ -105,6 +105,7 @@ per site.
 | Pi | Installed | Notes |
 |---|---|---|
 | bg-raspberrypi | 2026-09-29 | 11 under-voltage events / 24 h at install, all ~4 s at `*/5` cron marks → PSU/cable is marginal |
+| bg-raspberrypi | 2026-12-23 | dedicated power supply fitted on site (it was ~1,000–1,500 brownouts/day since 13/12); `get_throttled=0x0` after the restart |
 | mia-raspberrypi | 2026-09-29 | clean |
 | bnu-raspberrypi | 2026-09-29 | sticky under-voltage bit with nothing in the retained journal → one-off |
 | fln-raspberrypi | pending | offline on the tailnet at rollout |

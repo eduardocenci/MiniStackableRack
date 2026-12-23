@@ -1965,7 +1965,11 @@ node*). `mia-raspberrypi` was missing from the list because it did not advertise
   `TZ=America/Sao_Paulo journalctl -o short-iso`.
   Separately, **bg-raspberrypi reports under-voltage ~1,000–1,500 times a day** (`/var/lib/rpi-health/events`,
   since at least 13/12; `get_throttled=0x50000`). That rate did not change during the outage, so it is
-  not the cause, but the Pi's power supply needs replacing.
+  not the cause. **Fixed 23/12/2026:** the Pi got a dedicated power supply on site; after the
+  restart `get_throttled=0x0` and no new `under_voltage` line (last one 22/12 21:10 BRT).
+- **`tailscale ping` exits non-zero when the path is DERP-only** ("direct connection not
+  established") even though every pong arrived — do not use its exit code as an up/down test
+  (a wait loop on it missed bg coming back on 23/12/2026). Grep its output for `pong from`.
 - **JuicePassProxy (bnu HA add-on) crash-loops**: it resolves `juicenet-udp-prod3-usa.enelx.com`, which is
   NXDOMAIN since the EnelX JuiceNet cloud shut down → add-on state `error` (seen 2026-12-04 on 0.5.1.13 and
   0.5.1.17). Needs local-only config or retirement.

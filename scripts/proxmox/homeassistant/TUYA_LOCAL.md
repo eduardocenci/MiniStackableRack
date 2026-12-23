@@ -126,8 +126,11 @@ Local-only extras: `binary_sensor.*_problema`, `time.*_cronometro`, and
   responding locally after a long time without reaching the Tuya servers.
   That has not been tested at bnu: only a short off → on with the cloud entry
   disabled (see *Verified*). This matters for a plug meant to power-cycle a
-  **modem**: the internet is down exactly when you need it. That is one more
-  reason `scripts/unifi/bg-udr/README.md` prefers a Zigbee plug at bg.
+  **modem**: the internet is down exactly when you need it. At bg the
+  "Tomada Modem" passed 9½ h with the internet blocked by a UDR firewall rule
+  (22–23/12/2026) and a real power-cycle of the HUMAX, "on" sent with no
+  internet (23/12/2026) — `scripts/unifi/bg-udr/README.md`. Longer outages are
+  still untested; the Zigbee plug stays the fallback.
 - **Command spacing.** Fast bursts of commands can make a device reboot or drop
   off the network for a while. Put delays between commands in automations.
 

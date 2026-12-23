@@ -1,0 +1,33 @@
+# Religamento do modem (bg): power-cycle the Claro HUMAX through the Tuya plug "Tomada Modem"
+# (Tuya Local, LAN only — scripts/unifi/bg-udr/README.md → Modem power-cycle).
+# The whole sequence runs inside HA because, once the modem is off, bg has no internet and the
+# tailnet cannot reach HA to send the "on". Only the HUMAX is on this plug, never the UDR.
+# Tuya Local shows the commanded state for ~5 s, so the state is re-read 10 s after "on" and the
+# "on" is sent once more if the plug is not on (TUYA_LOCAL.md).
+# The automation (trigger: UDR answers, 1.1.1.1 and 8.8.8.8 fail for 10 min) is not here yet:
+# its WhatsApp wording waits for Eduardo's OK.
+
+script:
+  religar_modem:
+    alias: "Religar modem (HUMAX)"
+    icon: mdi:restart
+    mode: single
+    sequence:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.tomada_modem
+      - delay: "00:01:00"
+      - action: switch.turn_on
+        target:
+          entity_id: switch.tomada_modem
+      - delay: "00:00:10"
+      - if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: switch.tomada_modem
+                state: "on"
+        then:
+          - action: switch.turn_on
+            target:
+              entity_id: switch.tomada_modem
