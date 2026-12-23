@@ -157,7 +157,7 @@ machine-readable copy is **`fixed-ips.tsv`**, applied with
 | `.40` | Duda iPhone | `16:29:e0:fd:97:38` (reserved 23/12) | `.48` | HA `iphonedetect` Duda |
 | `.41` | Jorge iPhone | `0e:8d:ac:f2:df:d7` | `.126` | HA `iphonedetect` Jorge — phone still has a manual IP (23/12), see above |
 | `.42` | Silvana iPhone | `22:c3:8f:55:95:36` | `.125` | HA `iphonedetect` Silvana — phone still has a manual IP (23/12), see above |
-| `.70` | Daikin **reiri** controller | `00:01:29:af:d2:43` | `.60` | |
+| `.70` | Daikin **reiri** controller | `00:01:29:af:d2:43` | `.60` | HA `climate.ar_condicionado_1_00` (`reiri` integration) |
 | `.71` | Apollo TEMP-1 (ESPHome) | `90:e5:b1:5f:a9:50` | `.117` | |
 | `.80` | Samsung 50" QLED (QN50Q7FA) | `28:07:08:02:db:c1` | `.111` | HA `samsungtv` |
 | `.81` | LG TV (webOS 4, `LGwebOSTV`) | `60:ab:14:16:ec:a8` | — | added 22/12; Wi-Fi 2.4 GHz |

@@ -636,6 +636,14 @@ them at night.
   (SLZB-06 over Wi-Fi, slow web API) — seen 23/12/2026 for 20+ min; automations (incl. the
   modem religamento) do not run meanwhile. Check `devtool.py ha bg GET /api/config` → `state`;
   the system log says `Waiting for integrations to complete setup: smlight`.
+- **Daikin Reiri for Home (ar-condicionado) at `10.1.3.70`** (learned 2026-12-23): port 80
+  serves only the web app; control is a local WebSocket `ws://10.1.3.70:52001/` with an RSA →
+  AES-128-CBC handshake and a login (`.env` `BG_REIRI_HOST/_LOGIN/_PW`, Admin account).
+  bg HA uses it through `custom_components/reiri` (`climate.ar_condicionado_1_00`).
+  To read it without HA, run the read-only probe
+  `scripts/proxmox/homeassistant/bg-homeassistant/tools/reiri_probe.py` **on bg-proxmox**
+  (it has python3 + `cryptography`; this machine cannot reach the bg LAN directly). Protocol:
+  `custom_components/reiri/protocol.py`.
 - **bg-proxmox is the bg LAN's door to the tailnet** (`10.1.3.20`
   static since the UDR cutover of 22/12/2026, before `192.168.0.120`; firewall off): bg HA and the TV cannot originate to the tailnet,
   so bg-proxmox re-serves bnu services on its LAN IP — `waha-proxy.service`
