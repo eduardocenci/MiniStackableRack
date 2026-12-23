@@ -61,7 +61,20 @@ modem by hand brought it back (REMOTE_ACCESS.md §7).
   `scripts/proxmox/homeassistant/bg-homeassistant/LG_TV.md`.
 - **DNS checks after the change:** `getent hosts deb.debian.org` resolves on bg-proxmox and
   the Pi, and HA reaches `api.met.no` (REMOTE_ACCESS.md *Host DNS trap*).
-- **Not seen on the UDR yet (22/12):** Apollo TEMP-1, Ubuntu VM 101, Duda's iPhone.
+- **Not seen on the UDR yet (22/12):** Apollo TEMP-1, Ubuntu VM 101. (Duda's iPhone joined
+  22/12 on DHCP `.189`; reserved `.40` on 23/12.)
+- **HA presence was blind at bg from the cutover until 23/12** (`device_tracker.duda/jorge/silvana`
+  `not_home` the whole time, family at home). Duda's iPhone took a pool address (`.189`) instead
+  of `.40` because its bg private MAC (`16:29:e0:fd:97:38`, Apple/iOS fingerprint, last seen
+  minutes after Eduardo left on 23/12) had no reservation yet; reserved `.40` on 23/12.
+  **Jorge's and Silvana's iPhones never asked the UDR for an address**: the UDR sees them
+  (right MACs, seen until they left on 23/12) still on `192.168.0.126` / `.125` (the HUMAX-era
+  addresses, typed into the phones by hand) with no DHCP fingerprint. On those addresses the
+  phones get no internet over Wi-Fi (they quietly use 4G) and HA's `.41`/`.42` never answer.
+  **Fix on each phone, at bg:** Ajustes → Wi-Fi → (i) on the house network → *Configurar IP* →
+  **Automático** (and *Endereço Wi-Fi Privado* **Fixo**, not *Rotativo*); the reservations then
+  give `.41` / `.42`. Check: `unifi_api.py bg clients` shows them on `.41`/`.42`, and
+  `device_tracker.jorge` / `.silvana` go `home`.
 - **No Plex port forward** (Eduardo, 22/12/2026): Plex stays on its relay for remote use.
 - **Ordered 22/12/2026** (Ubiquiti store BR, order BR6915610), for the TV room and the SLZB:
   **UniFi PoE++ Adapter (60 W, 802.3bt)** at the rack end of the existing cable →
@@ -141,9 +154,9 @@ machine-readable copy is **`fixed-ips.tsv`**, applied with
 | `.24` | Plex LXC 102 | `bc:24:11:82:b5:7c` | `.131` | |
 | `.25` | Docker LXC 104 `bg-proxmox-docker` | `bc:24:11:39:ac:a8` | `.134` | |
 | `.30` | Desktop `DESKTOP-DQ83EFQ` | `5c:cd:5b:fe:20:8b` | `.38` | |
-| `.40` | Duda iPhone | (its bg private MAC, when it joins) | `.48` | HA `iphonedetect` Duda |
-| `.41` | Jorge iPhone | `0e:8d:ac:f2:df:d7` | `.126` | HA `iphonedetect` Jorge |
-| `.42` | Silvana iPhone | `22:c3:8f:55:95:36` | `.125` | HA `iphonedetect` Silvana |
+| `.40` | Duda iPhone | `16:29:e0:fd:97:38` (reserved 23/12) | `.48` | HA `iphonedetect` Duda |
+| `.41` | Jorge iPhone | `0e:8d:ac:f2:df:d7` | `.126` | HA `iphonedetect` Jorge — phone still has a manual IP (23/12), see above |
+| `.42` | Silvana iPhone | `22:c3:8f:55:95:36` | `.125` | HA `iphonedetect` Silvana — phone still has a manual IP (23/12), see above |
 | `.70` | Daikin **reiri** controller | `00:01:29:af:d2:43` | `.60` | |
 | `.71` | Apollo TEMP-1 (ESPHome) | `90:e5:b1:5f:a9:50` | `.117` | |
 | `.80` | Samsung 50" QLED (QN50Q7FA) | `28:07:08:02:db:c1` | `.111` | HA `samsungtv` |
