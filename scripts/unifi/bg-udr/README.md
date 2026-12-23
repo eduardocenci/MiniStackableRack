@@ -349,8 +349,19 @@ in the no-internet test. Steps:
    locally). **Result: PASS** — HA switched it off/on and read it back at 0, 15 min, 1 h, 3 h
    and 9½ h of the block (22/12 23:55 → 23/12 09:19). The block is still on; whether it
    stays for good is Eduardo's call.
-4. Claude: `modem_religamento.yaml` as below (trigger: UDR `10.1.3.1` answers, `1.1.1.1`
-   and `8.8.8.8` fail for 10 min; this needs no UniFi integration in HA).
+4. **Power-cycle test, done 23/12/2026** (HUMAX on the plug since that morning):
+   `script.religar_modem` in `bg-homeassistant/packages/modem_religamento.yaml` (off → 60 s →
+   on → re-read after 10 s, one more "on" if needed) runs wholly inside HA, because with the
+   modem off the tailnet cannot reach HA to send the "on". Started over REST at 14:10:55 UTC:
+   plug off 14:10:55, **on 14:11:56 sent with no internet** (Tuya Local on the LAN), script
+   done 14:12:06 without the retry; bg back on the tailnet at 14:15:07 (the HUMAX needs ~3 min
+   to resync after power returns), UDR WAN `ok`. **Result: PASS.** Run it by hand with
+   `devtool.py ha bg POST /api/services/script/turn_on '{"entity_id":"script.religar_modem"}'`
+   — bg goes dark for ~4 min.
+5. Claude, still to do: the automation in `modem_religamento.yaml` as below (trigger: UDR
+   `10.1.3.1` answers, `1.1.1.1` and `8.8.8.8` fail for 10 min; this needs no UniFi
+   integration in HA), calling `script.religar_modem`. Waits for Eduardo's OK on the WhatsApp
+   wording.
 
 **Earlier recommendation (21/12): a Zigbee plug on bg's ZHA (SLZB-06), driven by HA.**
 - It needs no cloud and no `local_key`, and no Wi-Fi.
