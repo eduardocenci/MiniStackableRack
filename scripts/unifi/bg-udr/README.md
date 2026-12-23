@@ -334,7 +334,9 @@ The Zigbee option below stays as the fallback if the plug stops answering locall
 in the no-internet test. Steps:
 1. On site: only the HUMAX on the plug (never the UDR); pair in Smart Life on
    `netvirtuaapt302` (2.4 GHz); power-on state after a power loss = **On**.
-2. Claude: fixed IP `10.1.3.72` (`tomada-modem`) in `fixed-ips.tsv`; check TCP 6668;
+2. **Done 22/12/2026:** plug MAC `30:48:7d:46:a8:79` on `10.1.3.72`, TCP 6668 open, Tuya Local
+   `2026.12.0` on bg HA, entry `Tomada Modem` (`switch.tomada_modem`, protocol 3.5, power-on
+   state `on`). Was: Claude: fixed IP `10.1.3.72` (`tomada-modem`) in `fixed-ips.tsv`; check TCP 6668;
    install Tuya Local on bg HA (one HA restart); Eduardo's QR scan; add the plug
    without the key passing through the session; row in `TUYA_LOCAL.md`.
 3. **Test with the UDR's WAN cable out for 30+ min** (Eduardo's OK): switch the plug

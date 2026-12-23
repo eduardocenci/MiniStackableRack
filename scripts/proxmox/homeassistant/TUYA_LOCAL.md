@@ -28,6 +28,7 @@ the reason in the table below.
 |---|---|---|---|---|
 | bnu | "Tomada Boiler" (sotão, feeds the boiler controller; `packages/boiler_religamento.yaml`) | `10.1.1.185` | `Tomada Boiler`, type `smartplugv2_energyv3`, protocol 3.5 | 21/12/2026 |
 | bnu | Rack power meter plug (escritório, feeds the MiniStackableRack) | `10.1.1.164` | `Tomada Rack`, type `smartplugv2_energyv3`, protocol 3.5 | 21/12/2026 |
+| bg | "Tomada Modem" (feeds the HUMAX cable modem only; power-on state `on`; Smart Life name "…16A 3 bg humax"; for `packages/modem_religamento.yaml`) | `10.1.3.72` | `Tomada Modem`, type `smartplugv2_energyv3`, protocol 3.5 | 22/12/2026 |
 
 The bnu cloud entry `tuya` is **disabled, not deleted**. It is kept as a way
 back, and its entities are renamed `*_nuvem`. Re-enabling it is safe: the
@@ -46,6 +47,8 @@ cloud-only (see `mia-homeassistant/dashboards/README.md`).
 ## Install
 
 Since 2026.11 the Marketplace (ex-HACS) does **not** list Tuya Local by default.
+If it answers `invalid_token` ("Connect GitHub again"), Eduardo renews the GitHub
+login from the repair *Autenticação expirada* in Configurações (bg, 22/12/2026).
 Add it as a custom repository and install it over the websocket API, as the
 admin token's user:
 
