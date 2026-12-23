@@ -68,6 +68,8 @@ services:
       # rw on purpose: rclone refreshes the Drive token in place; uid 1000
       # keeps the host file owned by eduardocenci
       - /home/eduardocenci/.config/rclone:/config/rclone
+      # crontab mounted (23/12/2026, year-end pause): changing the schedule needs no build
+      - /home/eduardocenci/canteiro-jobs/crontab-sunset-compare:/app/crontab-sunset-compare:ro
     command: ["supercronic", "-passthrough-logs", "/app/crontab-sunset-compare"]
 
   canteiro-diario:
