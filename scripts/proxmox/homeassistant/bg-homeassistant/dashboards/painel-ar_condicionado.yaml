@@ -1,0 +1,207 @@
+# bg HA → dashboard "Painel" (url_path dashboard-painel), view "Bento" → section "Ar-condicionado".
+# Storage-mode dashboard: applied over the websocket by apply_section.py (upsert by heading, first
+# position), not read by HA from this file. Graphs = marketplace RomRider/apexcharts-card v3.2.0
+# (installed on bg 2026-12-23; replaced the first plotly-graph version the same day at Eduardo's ask
+# for a nicer graph — plotly-graph-card v4.0.2 is still installed on bg, unused).
+#
+# What it highlights: the room temperature (Reiri, every 0.1 °C) against the on/off band of the
+# interlock thermostat, config v1 21.0 / 21.2 °C (frozen, decisão Eduardo 23/12/2026) — the band
+# shaded green, the AC on-time shaded blue.
+url_path: dashboard-painel
+view: Bento
+section:
+  type: grid
+  column_span: 2
+  cards:
+    - type: heading
+      heading: Ar-condicionado
+      icon: mdi:air-conditioner
+      badges:
+        - type: entity
+          entity: binary_sensor.ar_condicionado_ligado
+          show_state: true
+          show_icon: true
+          state_content: [state, last_changed]
+        - type: entity
+          entity: sensor.bg_temperatura_externa
+          name: Externa
+          show_state: true
+          show_icon: true
+    - type: tile
+      entity: climate.ar_condicionado_1_00_termostato
+      name: Termostato
+      state_content: [hvac_action, current_temperature]
+      features:
+        - type: climate-hvac-modes
+          hvac_modes: ["off", cool, heat]
+      features_position: inline
+      grid_options:
+        columns: full
+        rows: 1
+    - type: markdown
+      grid_options:
+        columns: 24
+      content: >-
+        {% set t = 'climate.ar_condicionado_1_00_termostato' %}
+        {% set lo = state_attr(t, 'target_temp_low') %}{% set hi = state_attr(t, 'target_temp_high') %}
+        {% set m = states(t) %}
+        {% if m == 'cool' %}**Refrigeração:** liga acima de **{{ hi }} °C** (força máxima, 18 °C) ·
+        desliga abaixo de **{{ lo }} °C**
+        {% elif m == 'heat' %}**Aquecimento:** liga abaixo de **{{ lo }} °C** (força máxima, 24 °C) ·
+        desliga acima de **{{ hi }} °C**
+        {% else %}**Termostato desligado** — faixa {{ lo }} – {{ hi }} °C sem efeito{% endif %}
+        · agora **{{ states('sensor.ar_condicionado_temperatura_ambiente') }} °C**
+        {% if state_attr(t, 'config_v1') %}· config v1 ✓{% else %}· ⚠️ **configuração diferente da v1**:
+        {{ state_attr(t, 'config_v1_diffs') | join('; ') }}{% endif %}
+    - type: custom:apexcharts-card
+      graph_span: 2h
+      update_interval: 1min
+      header:
+        show: true
+        title: Últimas 2 h
+        show_states: true
+        colorize_states: true
+      grid_options:
+        columns: full
+        rows: 6
+      yaxis:
+        - id: temp
+          decimals: 1
+          min: ~20.6
+          max: ~21.6
+          apex_config:
+            forceNiceScale: true
+        - id: ext
+          opposite: true
+          decimals: 0
+          min: ~15
+          max: ~35
+      series:
+        # the on/off band of the interlock thermostat (config v1 21.0 / 21.2), drawn all along
+        - type: rangeArea
+          name: Faixa liga/desliga
+          color: "#1baf7a"
+          opacity: 0.22
+          yaxis_id: temp
+          curve: stepline
+          # attributes of the climate entities: their history starts earlier than the template sensors'
+          range:
+            low: {entity: climate.ar_condicionado_1_00_termostato, attribute: target_temp_low}
+            high: {entity: climate.ar_condicionado_1_00_termostato, attribute: target_temp_high}
+          show: {in_header: false}
+        - entity: climate.ar_condicionado_1_00
+          attribute: current_temperature
+          id: room
+          name: Ambiente
+          unit: °C
+          yaxis_id: temp
+          stroke_width: 2.5
+          curve: monotoneCubic
+          # the Reiri reads in 0.1 °C steps and flickers between two of them: light averaging
+          group_by: {func: avg, duration: 2min, fill: last}
+          float_precision: 1
+          # blue below the band, green in it, orange above (hard breaks)
+          color_threshold:
+            - {value: 21.0, color: "#2a78d6"}
+            - {value: 21.0, color: "#1baf7a"}
+            - {value: 21.2, color: "#1baf7a"}
+            - {value: 21.2, color: "#eb6834"}
+        # AC on: fills from the bottom up to the room line while it runs
+        - entity: climate.ar_condicionado_1_00
+          name: Ar ligado
+          type: rangeArea
+          state_map:
+            cool: {value: 1, label: Refrigerando}
+            heat: {value: 1, label: Aquecendo}
+            fan_only: {value: 1, label: Ventilando}
+            'off': {value: 0, label: Desligado}
+          color: "#2a78d6"
+          opacity: 0.18
+          yaxis_id: temp
+          range: {low: bottom, high: room}
+        - entity: weather.forecast_casa
+          attribute: temperature
+          name: Externa
+          unit: °C
+          yaxis_id: ext
+          color: "#8e6bbf"
+          stroke_width: 1.5
+          stroke_dash: 4
+          curve: stepline
+          float_precision: 1
+    - type: custom:apexcharts-card
+      graph_span: 24h
+      update_interval: 1min
+      header:
+        show: true
+        title: Últimas 24 h
+        show_states: true
+        colorize_states: true
+      grid_options:
+        columns: full
+        rows: 8
+      yaxis:
+        - id: temp
+          decimals: 1
+          min: ~20.6
+          max: ~21.6
+          apex_config:
+            forceNiceScale: true
+        - id: ext
+          opposite: true
+          decimals: 0
+          min: ~15
+          max: ~35
+      series:
+        # the on/off band of the interlock thermostat (config v1 21.0 / 21.2), drawn all along
+        - type: rangeArea
+          name: Faixa liga/desliga
+          color: "#1baf7a"
+          opacity: 0.22
+          yaxis_id: temp
+          curve: stepline
+          # attributes of the climate entities: their history starts earlier than the template sensors'
+          range:
+            low: {entity: climate.ar_condicionado_1_00_termostato, attribute: target_temp_low}
+            high: {entity: climate.ar_condicionado_1_00_termostato, attribute: target_temp_high}
+          show: {in_header: false}
+        - entity: climate.ar_condicionado_1_00
+          attribute: current_temperature
+          id: room
+          name: Ambiente
+          unit: °C
+          yaxis_id: temp
+          stroke_width: 2.5
+          curve: monotoneCubic
+          # the Reiri reads in 0.1 °C steps and flickers between two of them: light averaging
+          group_by: {func: avg, duration: 10min, fill: last}
+          float_precision: 1
+          # blue below the band, green in it, orange above (hard breaks)
+          color_threshold:
+            - {value: 21.0, color: "#2a78d6"}
+            - {value: 21.0, color: "#1baf7a"}
+            - {value: 21.2, color: "#1baf7a"}
+            - {value: 21.2, color: "#eb6834"}
+        # AC on: fills from the bottom up to the room line while it runs
+        - entity: climate.ar_condicionado_1_00
+          name: Ar ligado
+          type: rangeArea
+          state_map:
+            cool: {value: 1, label: Refrigerando}
+            heat: {value: 1, label: Aquecendo}
+            fan_only: {value: 1, label: Ventilando}
+            'off': {value: 0, label: Desligado}
+          color: "#2a78d6"
+          opacity: 0.18
+          yaxis_id: temp
+          range: {low: bottom, high: room}
+        - entity: weather.forecast_casa
+          attribute: temperature
+          name: Externa
+          unit: °C
+          yaxis_id: ext
+          color: "#8e6bbf"
+          stroke_width: 1.5
+          stroke_dash: 4
+          curve: stepline
+          float_precision: 1

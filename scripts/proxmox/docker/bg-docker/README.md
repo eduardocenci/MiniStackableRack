@@ -2,7 +2,8 @@
 
 Docker host of the bg rack, created **2026-12-05** so bg has the same
 building block as the other racks (bnu LXC 101 `../bnu-docker/`, mia LXC 102
-`../mia-docker/`). **No containers yet.** Every container deployed here gets
+`../mia-docker/`). Containers: **`influxdb/`** (since 2026-12-23: InfluxDB 2, registro térmico do
+ar-condicionado — thermal log of the Daikin AC, written by bg HA). Every container deployed here gets
 its own subfolder (`bg-docker/<container>/`, deployed to `/opt/<container>/`
 on the LXC) and goes through the registration checklist in the root
 `CLAUDE.md`.
@@ -107,9 +108,10 @@ cat /root/ts-up.log    # login URL -> Eduardo approves; then disable key expiry 
   the LED is a ping over the tailnet from bnu-raspberrypi (it cannot reach
   `10.1.3.25` — that routes to the WAN), the CPU/RAM bar comes from the
   bg-proxmox API by vmid 104.
-- No containers, so nothing for `make fleet` to diff yet. When the first
-  container lands, add a container feed (netoverview-agent on `:5005`, as on
-  bnu LXC 101) or check by hand:
+- Containers are declared as children of `bg_docker` (`influxdb` since 2026-12-23) with
+  `containers_api: http://bg-proxmox-docker:5005/api/containers`, but the feed
+  (netoverview-agent on `:5005`, as on bnu LXC 101) is not deployed yet, so
+  `make fleet` warns "feed unreachable" here (same as mia_docker). Check by hand:
 
   ```bash
   python scripts/devtool.py guest bg 104 "docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'"

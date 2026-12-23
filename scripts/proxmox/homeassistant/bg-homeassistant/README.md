@@ -9,6 +9,8 @@ Reach it as in `REMOTE_ACCESS.md` (`devtool.py ha bg …`).
 |---|---|
 | `whatsapp.yaml` | `script.notify_whatsapp_bg` → WAHA on bnu through bg-proxmox `10.1.3.20:3001` → the **Casa BG** WhatsApp group; switch `input_boolean.notify_whatsapp` |
 | `canteiro_na_tv.yaml` | ARA canteiro mosaic on the Samsung TV `10.1.3.80` (go2rtc via bg-proxmox `10.1.3.20:1984`) |
+| `ar_condicionado.yaml` | **Ar-condicionado** template sensors (since 23/12/2026): temperatura ambiente, modo, termostato modo + limites (faixa liga/desliga), ligado / compressor, BG temperatura/umidade externa (met.no) — used by the Painel and the thermal log |
+| `thermal_logging.yaml` | **Registro térmico** (since 23/12/2026): HA `influxdb:` → InfluxDB 2 on bg-proxmox-docker (`10.1.3.25:8086`, org `casa-bg`, bucket `house`, secrets `influxdb_host`/`influxdb_token`) — allow-list of AC, weather, sun, door, presence entities for the thermal model; runbook `ar-condicionado-bg` |
 | `battery_alerts.yaml` | **Pilhas fracas / bateria baixa** (since 23/12/2026): every Zigbee battery device → Casa BG, more often the lower it gets (≤25 % Mondays, ≤15 % Mon/Wed/Fri, ≤10 % daily, ≤5 % 10:00 + 19:00, "sem resposta" daily). Porta Sala gets "~N semanas" from `sensor.porta_sala_semanas_de_pilha` (3-week drop rate) |
 | `modem_religamento.yaml` | **Religamento do modem** (since 23/12/2026): 5 min sem internet (`1.1.1.1` e `8.8.8.8`) com o UDR de pé → `script.religar_modem` (Tuya Local `switch.tomada_modem` off 60 s → on, só o HUMAX); 30 min entre tentativas, máx. 6/dia; um WhatsApp ao Casa BG quando a internet volta (`input_boolean.modem_avisos_em_teste` → SmokeTests). Runbook globalnet `modem-religamento` |
 
@@ -32,3 +34,5 @@ it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
   18 / 24 °C on the unit only mean full power; **frozen as config v1, HA only switches the mode**) and `climate.ar_condicionado_1_00` (the unit) through
   the custom integration `custom_components/reiri/` (Reiri for Home controller `10.1.3.70`, local WebSocket
   `:52001`, push updates, no cloud). Deploy, protocol and tests: `custom_components/reiri/README.md`.
+  On the **Painel** dashboard: section *Ar-condicionado* (gauge, termostato, graphs 2 h / 24 h of the room
+  temperature × faixa liga/desliga) — `dashboards/README.md`.

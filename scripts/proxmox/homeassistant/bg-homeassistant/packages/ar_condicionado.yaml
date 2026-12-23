@@ -1,0 +1,67 @@
+# bg ar-condicionado (Daikin via Reiri, custom_components/reiri) — template sensors used by the
+# Painel dashboard and by the thermal logging (thermal_logging.yaml streams them to InfluxDB).
+# The band (limite inferior / superior) is config v1, read-only: 21.0 / 21.2 °C (decisão Eduardo
+# 23/12/2026) — the two sensors only mirror the Termostato's target_temp_low / _high so a graph
+# can draw them next to the room temperature.
+
+template:
+  - sensor:
+      - name: "BG temperatura externa"
+        unique_id: bg_temperatura_externa
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ state_attr('weather.forecast_casa', 'temperature') }}"
+        availability: "{{ state_attr('weather.forecast_casa', 'temperature') is number }}"
+      - name: "BG umidade externa"
+        unique_id: bg_umidade_externa
+        unit_of_measurement: "%"
+        device_class: humidity
+        state_class: measurement
+        state: "{{ state_attr('weather.forecast_casa', 'humidity') }}"
+        availability: "{{ state_attr('weather.forecast_casa', 'humidity') is number }}"
+      - name: "Ar condicionado temperatura ambiente"
+        unique_id: bg_ar_condicionado_temperatura_ambiente
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ state_attr('climate.ar_condicionado_1_00', 'current_temperature') }}"
+        availability: "{{ state_attr('climate.ar_condicionado_1_00', 'current_temperature') is number }}"
+      - name: "Ar condicionado modo"
+        unique_id: bg_ar_condicionado_modo
+        # off / cool / heat / fan_only (what the unit is doing, not the thermostat mode)
+        state: "{{ states('climate.ar_condicionado_1_00') }}"
+      - name: "Termostato modo"
+        unique_id: bg_termostato_modo
+        # off / cool / heat = which interlock pair is enabled
+        state: "{{ states('climate.ar_condicionado_1_00_termostato') }}"
+      - name: "Termostato limite superior"
+        unique_id: bg_termostato_limite_superior
+        # above this the interlocks act: cool mode -> liga (18 °C), heat mode -> desliga
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_high') }}"
+        availability: "{{ state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_high') is number }}"
+      - name: "Termostato limite inferior"
+        unique_id: bg_termostato_limite_inferior
+        # below this: cool mode -> desliga, heat mode -> liga (24 °C)
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_low') }}"
+        availability: "{{ state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_low') is number }}"
+  - binary_sensor:
+      - name: "Ar condicionado ligado"
+        unique_id: bg_ar_condicionado_ligado
+        device_class: running
+        state: "{{ states('climate.ar_condicionado_1_00') not in ['off', 'unavailable', 'unknown'] }}"
+        availability: "{{ states('climate.ar_condicionado_1_00') not in ['unavailable', 'unknown'] }}"
+      - name: "Ar condicionado compressor"
+        unique_id: bg_ar_condicionado_compressor
+        device_class: running
+        # thermo on = the unit asks for cooling/heating (with sp 18/24 that is: whenever on)
+        state: >-
+          {{ states('climate.ar_condicionado_1_00') in ['cool', 'heat', 'dry', 'heat_cool']
+             and state_attr('climate.ar_condicionado_1_00', 'thermo') == 'on' }}
+        availability: "{{ states('climate.ar_condicionado_1_00') not in ['unavailable', 'unknown'] }}"
