@@ -62,8 +62,15 @@ modem by hand brought it back (REMOTE_ACCESS.md §7).
 - **DNS checks after the change:** `getent hosts deb.debian.org` resolves on bg-proxmox and
   the Pi, and HA reaches `api.met.no` (REMOTE_ACCESS.md *Host DNS trap*).
 - **Not seen on the UDR yet (22/12):** Apollo TEMP-1, Ubuntu VM 101, Duda's iPhone.
-- **Open:** the LG TV's link (cable or AP); SLZB-06 on a cable; the Plex port forward (asked, not opened); the HA
-  UniFi Network integration (the dead `upnp` entry was deleted); the modem Zigbee plug.
+- **No Plex port forward** (Eduardo, 22/12/2026): Plex stays on its relay for remote use.
+- **Ordered 22/12/2026** (Ubiquiti store BR, order BR6915610), for the TV room and the SLZB:
+  **UniFi PoE++ Adapter (60 W, 802.3bt)** at the rack end of the existing cable →
+  **Switch Flex** (USW-Flex, 46 W to share when fed by 802.3bt) at the far end →
+  **U7 Lite** (13 W) next to the LG TV + the **SLZB-06** (~3 W) + the device already on that cable.
+  When it is in: set the Flex's *Power Source* to the PoE++ adapter in the UniFi app,
+  move the SLZB's reservation `10.1.3.12` to its Ethernet MAC and switch it to Ethernet
+  mode, then check the TV's retries and that it lands on `.81`.
+- **Open:** the PoE kit above; the HA UniFi Network integration (the dead `upnp` entry was deleted); the modem Zigbee plug.
 
 ## Fleet IP ranges — today and proposed
 
