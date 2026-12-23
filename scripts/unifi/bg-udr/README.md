@@ -347,21 +347,23 @@ in the no-internet test. Steps:
    attempts to `out-mqtt-tytls-…amazonaws.com:8886` and `us-httpdns-…:443` as `blocked`,
    and Smart Life on 4G shows it **offline** (on the house Wi-Fi the app still switches it
    locally). **Result: PASS** — HA switched it off/on and read it back at 0, 15 min, 1 h, 3 h
-   and 9½ h of the block (22/12 23:55 → 23/12 09:19). The block is still on; whether it
-   stays for good is Eduardo's call.
+   and 9½ h of the block (22/12 23:55 → 23/12 09:19). **Block removed 23/12/2026** (Eduardo:
+   how the plug behaves after weeks without the cloud is unknown, so it keeps its cloud link).
 4. **Power-cycle test, done 23/12/2026** (HUMAX on the plug since that morning):
    `script.religar_modem` in `bg-homeassistant/packages/modem_religamento.yaml` (off → 60 s →
    on → re-read after 10 s, one more "on" if needed) runs wholly inside HA, because with the
    modem off the tailnet cannot reach HA to send the "on". Started over REST at 14:10:55 UTC:
    plug off 14:10:55, **on 14:11:56 sent with no internet** (Tuya Local on the LAN), script
-   done 14:12:06 without the retry; bg back on the tailnet at 14:15:07 (the HUMAX needs ~3 min
-   to resync after power returns), UDR WAN `ok`. **Result: PASS.** Run it by hand with
+   done 14:12:06 without the retry; internet back at ~14:15:00 (bg-proxmox's tailscaled: DERP
+   still failing at 14:14:56, ICMP to the internet OK at 14:15:06, DERP connected 14:15:07) —
+   **the HUMAX needs ≈3 min after power returns**. UDR WAN `ok`. **Result: PASS.** Run it by hand with
    `devtool.py ha bg POST /api/services/script/turn_on '{"entity_id":"script.religar_modem"}'`
    — bg goes dark for ~4 min.
-5. Claude, still to do: the automation in `modem_religamento.yaml` as below (trigger: UDR
-   `10.1.3.1` answers, `1.1.1.1` and `8.8.8.8` fail for 10 min; this needs no UniFi
-   integration in HA), calling `script.religar_modem`. Waits for Eduardo's OK on the WhatsApp
-   wording.
+5. **Automation live since 23/12/2026** (wording approved by Eduardo the same day, sample sent to
+   Casa SmokeTests): `modem_religamento.yaml` — 10 min with neither `1.1.1.1` nor `8.8.8.8` while
+   the UDR `10.1.3.1` answers → `script.religar_modem`; next try 30 min later, at most 6 a day;
+   one WhatsApp to Casa BG once the internet is back. Rules, switches and traps: globalnet
+   runbook `modem-religamento`.
 
 **Earlier recommendation (21/12): a Zigbee plug on bg's ZHA (SLZB-06), driven by HA.**
 - It needs no cloud and no `local_key`, and no Wi-Fi.
@@ -369,15 +371,16 @@ in the no-internet test. Steps:
   18–21/12.
 - In ZHA, set *power-on state* = **on**, so a power cut never leaves the modem off.
 
-The automation `bg-homeassistant/packages/modem_religamento.yaml`
-(Claude writes it once the plug is paired):
+The automation `bg-homeassistant/packages/modem_religamento.yaml` (plan of 21/12; as built
+on 23/12 it pings `1.1.1.1`/`8.8.8.8`/the UDR from HA instead of using the UniFi integration,
+and the "ensure on" runs only after an interrupted cycle — see step 5 above):
 - **Trigger:** no ping to `1.1.1.1` **and** `8.8.8.8` for 10 min, and the UniFi
   integration says the UDR is up but its WAN is down.
 - **Action:** plug **off 60 s → on**.
 - **Re-arming:** waits 30 min before trying again, at most 6 a day, and "ensure on"
   at HA start and every 5 min.
-- **Report:** one WhatsApp message to Casa BG after the internet is back. The
-  wording needs Eduardo's OK first.
+- **Report:** one WhatsApp message to Casa BG after the internet is back (wording
+  approved 23/12/2026).
 
 A Wi-Fi Tuya plug run through **Tuya Local** would also work. Zigbee is preferred
 because it does not depend on the UDR's Wi-Fi.
