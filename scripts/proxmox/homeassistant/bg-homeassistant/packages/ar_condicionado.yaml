@@ -52,11 +52,6 @@ template:
         state: "{{ state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_low') }}"
         availability: "{{ state_attr('climate.ar_condicionado_1_00_termostato', 'target_temp_low') is number }}"
   - binary_sensor:
-      - name: "Ar condicionado ligado"
-        unique_id: bg_ar_condicionado_ligado
-        device_class: running
-        state: "{{ states('climate.ar_condicionado_1_00') not in ['off', 'unavailable', 'unknown'] }}"
-        availability: "{{ states('climate.ar_condicionado_1_00') not in ['unavailable', 'unknown'] }}"
       - name: "Ar condicionado compressor"
         unique_id: bg_ar_condicionado_compressor
         device_class: running
@@ -65,6 +60,23 @@ template:
           {{ states('climate.ar_condicionado_1_00') in ['cool', 'heat', 'dry', 'heat_cool']
              and state_attr('climate.ar_condicionado_1_00', 'thermo') == 'on' }}
         availability: "{{ states('climate.ar_condicionado_1_00') not in ['unavailable', 'unknown'] }}"
+
+  # Ar condicionado ligado: trigger-based so it keeps its last state while the Reiri reconnects (HA restart,
+  # WebSocket drop) — an unavailable -> on blip must not count as a "partida" in history_stats below.
+  - trigger:
+      - trigger: state
+        entity_id: climate.ar_condicionado_1_00
+        not_to: [unavailable, unknown]
+      - trigger: homeassistant
+        event: start
+    binary_sensor:
+      - name: "Ar condicionado ligado"
+        unique_id: bg_ar_condicionado_ligado
+        device_class: running
+        state: >-
+          {% set s = states('climate.ar_condicionado_1_00') %}
+          {{ (s != 'off') if s not in ['unavailable', 'unknown']
+             else (this.state == 'on' if this is defined else false) }}
 
   # ---- Primeiro ciclo (since 23/12/2026, Eduardo's ask) -------------------------------------------
   # How long the FIRST pull-down took: from the moment the equipment was turned on to the moment the
