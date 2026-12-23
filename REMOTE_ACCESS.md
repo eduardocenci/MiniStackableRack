@@ -817,7 +817,8 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
   `person.eduardo_cenci` follows `device_tracker.cencis_iphone_17_pro` (bg and mia: plus
   `device_tracker.duda`, Eduardo's phone on the LAN — on bg confirmed by Eduardo 23/12/2026). Entity renames do **not** update the person — re-save its
   `device_trackers` with websocket `person/update`. The older `…_15_pro` registrations
-  (model iPhone16,1, idle since 2026-04-21) are on no person but were not deleted. fln
+  (model iPhone16,1, idle since 2026-04-21) were deleted on bg, bnu and mia on 23/12/2026
+  (Eduardo: the 17 Pro is his phone now). fln
   (whole rack offline on the tailnet for 86 days) was not checked or renamed. Location is sent
   "Always"; on 23/12/2026 the first bg fix came with *Precise Location* off (±4.7 km,
   which HA adds to the zone radius → `home` anywhere within ~4.8 km), then Eduardo

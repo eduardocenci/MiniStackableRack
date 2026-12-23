@@ -18,7 +18,6 @@ template:
           {{ is_state('device_tracker.jorge', 'home')
              or is_state('device_tracker.duda', 'home')
              or is_state('device_tracker.silvana', 'home')
-             or is_state('device_tracker.cencis_iphone_15_pro', 'home')
              or is_state('device_tracker.iphone_de_jorge', 'home') }}
         delay_off: "00:10:00"
 
