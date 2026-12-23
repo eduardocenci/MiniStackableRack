@@ -36,3 +36,20 @@ it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
   `:52001`, push updates, no cloud). Deploy, protocol and tests: `custom_components/reiri/README.md`.
   On the **Painel** dashboard: section *Ar-condicionado* (gauge, termostato, graphs 2 h / 24 h of the room
   temperature × faixa liga/desliga) — `dashboards/README.md`.
+
+## Presença do Eduardo — em casa, chegando (since 23/12/2026)
+- **Em casa = Wi-Fi.** `person.eduardo_cenci` = `device_tracker.duda` (iphonedetect: his iPhone on the
+  bg Wi-Fi, `consider_home` 5 min) + `device_tracker.cencis_iphone_17_pro` (Companion app GPS,
+  Location *Always* + *Precise*). A router tracker that says `home` wins over GPS; when it says
+  `not_home`, the person follows the GPS tracker.
+- **`zone.home` "Bento" is not centred on the building** (a precise fix taken inside it on
+  23/12/2026 was ~470 m from the zone centre). Eduardo chose to leave it; with the Wi-Fi as the home
+  signal it does not matter. A 2 km home radius was rejected: GPS would then say `home` anywhere
+  within 2 km while off the Wi-Fi.
+- **Chegando em casa (approaching) = Proximity** integration, entry "Bento" (zone.home, tolerance 50 m),
+  tracking the GPS tracker (not the person: at home the person has no coordinates):
+  `sensor.bento_distancia_de_cencis_iphone_17_pro` (m to zone.home, any distance) and
+  `sensor.bento_direcao_de_deslocamento_de_cencis_iphone_17_pro` (`towards` / `away_from` /
+  `stationary` / `arrived`). It updates only when the app sends a position (significant location
+  change ≈ 500 m, zone crossings), so far away the steps are coarse. At home it reads a few hundred
+  metres, not 0, because of the zone offset above.
