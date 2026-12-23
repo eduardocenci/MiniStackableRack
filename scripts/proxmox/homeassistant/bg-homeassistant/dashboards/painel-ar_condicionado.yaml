@@ -83,6 +83,7 @@ section:
         {% set n = states('sensor.ar_condicionado_partidas_24h') | int(0) %}**{{ n }}** {{ 'partida' if n == 1 else 'partidas' }} em 24 h
     - type: custom:apexcharts-card
       graph_span: 2h
+      sync: {group: ar_condicionado}
       update_interval: 1min
       header:
         show: true
@@ -157,18 +158,22 @@ section:
           stroke_dash: 4
           curve: stepline
           float_precision: 1
-    # 24 h on/off strip of the unit (the climate entity: longest history; off = grey, cool/heat in colour)
+    # on/off strip of the unit, same 2 h window as the graph above and synced with it (hover / zoom move both)
     - type: custom:apexcharts-card
       chart_type: timeline
-      graph_span: 24h
+      graph_span: 2h
+      sync: {group: ar_condicionado}
       update_interval: 1min
       header: {show: false}
+      # padding so its time axis lines up with the graph above (which has a right-hand axis)
+      apex_config:
+        grid: {padding: {left: 22, right: 40}}
       grid_options:
         columns: full
         rows: 2
       series:
         - entity: climate.ar_condicionado_1_00
-          name: Ar 24 h
+          name: Ar
           state_map:
             cool: {color: "#2a78d6", label: Refrigerando}
             heat: {color: "#eb6834", label: Aquecendo}
