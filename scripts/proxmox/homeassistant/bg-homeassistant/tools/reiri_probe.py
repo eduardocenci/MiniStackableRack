@@ -2,7 +2,7 @@
 
 Usage: python3 probe.py HOST [USER PASS]   (USER/PASS may also come from env REIRI_LOGIN/REIRI_PW)
 Without credentials: only the sys_info handshake (proves the RSA/AES layer).
-Read-only: sends sys_info, login, mplist, group get_groups. Never 'op'.
+Read-only: sends sys_info, login, mplist, group get_groups, interlock get_program. Never 'op'.
 """
 import base64, json, os, socket, struct, sys
 
@@ -130,6 +130,8 @@ def main():
     print("mplist ->", json.dumps(wait("mplist"), ensure_ascii=False)[:6000])
     ws.send(json.dumps(["enc", None, ["group", aes(key, ["get_groups"])]]))
     print("group ->", json.dumps(wait("group"), ensure_ascii=False)[:3000])
+    ws.send(json.dumps(["enc", None, ["interlock", aes(key, ["get_program"])]]))
+    print("interlock ->", json.dumps(wait("interlock"), ensure_ascii=False)[:8000])
 
 
 if __name__ == "__main__":

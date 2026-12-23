@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from . import thermostat as th
 from .api import ReiriClient
 from .const import DOMAIN
 
@@ -33,11 +34,14 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     client: ReiriClient = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(
-        ReiriClimate(client, entry, pid)
-        for pid, p in client.points.items()
-        if p.get("type") == "Ac" and not p.get("no_use")
-    )
+    entities: list[ClimateEntity] = []
+    for pid, p in client.points.items():
+        if p.get("type") != "Ac" or p.get("no_use"):
+            continue
+        entities.append(ReiriClimate(client, entry, pid))
+        if th.modes(th.find_roles(client.programs, pid)):
+            entities.append(ReiriThermostat(client, entry, pid))
+    async_add_entities(entities)
 
 
 class ReiriClimate(ClimateEntity):
@@ -180,3 +184,136 @@ class ReiriClimate(ClimateEntity):
         key = self._sp_key() or "csp"
         temp = round(max(self.min_temp, min(self.max_temp, float(temp))) * 2) / 2
         await self._client.operate(self._pid, **{key: temp})
+
+
+class ReiriThermostat(ClimateEntity):
+    """The comfort band kept by the Reiri interlock programs (runs on the controller).
+
+    off / cool / heat enable the matching pair of programs; the target range is LOW..HIGH
+    of their room-temperature conditions. See thermostat.py."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Termostato"
+    _attr_should_poll = False
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_target_temperature_step = 0.1
+    _attr_min_temp = 16.0
+    _attr_max_temp = 32.0
+    _enable_turn_on_off_backwards_compatibility = False
+
+    def __init__(self, client: ReiriClient, entry: ConfigEntry, pid: str) -> None:
+        self._client = client
+        self._pid = pid
+        self._attr_unique_id = f"{entry.unique_id or entry.entry_id}_{pid}_thermostat"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, f"{entry.unique_id}_{pid}")})
+        self._last_mode = "cool"
+
+    @property
+    def _roles(self) -> dict:
+        return th.find_roles(self._client.programs, self._pid)
+
+    @property
+    def _p(self) -> dict:
+        return self._client.points.get(self._pid, {})
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(self._client.add_listener(self._changed))
+
+    @callback
+    def _changed(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return self._client.connected and bool(th.modes(self._roles))
+
+    @property
+    def hvac_modes(self) -> list[HVACMode]:
+        return [HVACMode.OFF] + [HVACMode(m) for m in th.modes(self._roles)]
+
+    @property
+    def supported_features(self) -> ClimateEntityFeature:
+        return (ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+                | ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF)
+
+    @property
+    def hvac_mode(self) -> HVACMode:
+        mode = th.current_mode(self._client.programs, self._roles)
+        if mode != "off":
+            self._last_mode = mode
+        return HVACMode(mode)
+
+    @property
+    def hvac_action(self) -> HVACAction | None:
+        p = self._p
+        if p.get("stat") != "on":
+            return HVACAction.OFF if self.hvac_mode == HVACMode.OFF else HVACAction.IDLE
+        mode = p.get("actual_mode") or p.get("mode")
+        return {"C": HVACAction.COOLING, "H": HVACAction.HEATING,
+                "F": HVACAction.FAN}.get(mode, HVACAction.IDLE)
+
+    @property
+    def native_current_temperature(self) -> float | None:
+        t = self._p.get("temp")
+        return t if isinstance(t, (int, float)) else None
+
+    @property
+    def native_target_temperature_low(self) -> float | None:
+        return th.band(self._client.programs, self._roles)[0]
+
+    @property
+    def native_target_temperature_high(self) -> float | None:
+        return th.band(self._client.programs, self._roles)[1]
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        progs, roles = self._client.programs, self._roles
+        return {
+            "reiri_point": self._pid,
+            "interlock_programs": {r: {"id": pid, "name": progs[pid].get("name", "").strip(),
+                                       "enabled": bool(progs[pid].get("exec")),
+                                       "threshold": th.threshold(progs, pid),
+                                       "action": progs[pid]["action"][0][1]}
+                                   for r, pid in roles.items()},
+        }
+
+    async def _apply_now(self, mode: str) -> None:
+        low, high = th.band(self._client.programs, self._roles)
+        act = th.action_now(self._client.programs, self._roles, mode,
+                            self.native_current_temperature, low, high)
+        if act and not all(self._p.get(k) == v for k, v in act.items() if k != "sp"):
+            await self._client.operate(self._pid, **act)
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        mode = str(hvac_mode)
+        if mode != "off" and mode not in th.modes(self._roles):
+            raise ValueError(f"unsupported mode {hvac_mode}")
+        off, on = th.enables_for(mode, self._roles)
+        if off:
+            await self._client.enable_programs(off)
+        if on:
+            await self._client.enable_programs(on)
+        if mode == "off":
+            if self._p.get("stat") == "on":
+                await self._client.operate(self._pid, stat="off")
+        else:
+            await self._apply_now(mode)
+
+    async def async_turn_on(self) -> None:
+        await self.async_set_hvac_mode(HVACMode(self._last_mode))
+
+    async def async_turn_off(self) -> None:
+        await self.async_set_hvac_mode(HVACMode.OFF)
+
+    async def async_set_temperature(self, **kwargs) -> None:
+        if (mode := kwargs.get("hvac_mode")) is not None:
+            await self.async_set_hvac_mode(mode)
+        low = kwargs.get("target_temp_low", self.native_target_temperature_low)
+        high = kwargs.get("target_temp_high", self.native_target_temperature_high)
+        if low is None or high is None:
+            return
+        await self._client.modify_programs(
+            th.with_band(self._client.programs, self._roles, float(low), float(high)))
+        mode = th.current_mode(self._client.programs, self._roles)
+        if mode != "off":
+            await self._apply_now(mode)
