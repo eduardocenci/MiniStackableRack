@@ -12,7 +12,7 @@ from .protocol import PORT, ReiriSession, frame
 _LOGGER = logging.getLogger(__name__)
 
 CLIENT_UUID = "home-assistant-reiri"
-REFRESH_S = 300          # full mplist refresh (also a keepalive)
+REFRESH_S = 60           # mplist + interlock programs refresh (also a keepalive)
 RECONNECT_S = (5, 10, 30, 60)
 
 
@@ -37,6 +37,8 @@ class ReiriClient:
         self._runner: asyncio.Task | None = None
         self._listeners: list[Callable[[], None]] = []
         self.points: dict[str, dict] = {}
+        self.programs: dict[str, dict] = {}   # interlock programs (intertravamento)
+        self._lock = asyncio.Lock()          # one request in flight: answers are matched by command
         self.sys_info: dict = {}
         self.login_info: dict = {}
         self.connected = False
@@ -74,7 +76,31 @@ class ReiriClient:
         pts = await self._request("mplist", frame("mplist"))
         if isinstance(pts, dict):
             self.points = pts
+        await self.refresh_programs(notify=False)
+        self._notify()
+
+    async def refresh_programs(self, notify: bool = True) -> None:
+        res = await self._request("interlock", self._session.enc_frame("interlock", ["get_program"]))
+        if isinstance(res, list) and len(res) > 1 and isinstance(res[1], dict):
+            self.programs = res[1].get("program") or {}
+        if notify:
             self._notify()
+
+    async def modify_programs(self, programs: dict) -> object:
+        """programs = {program_id: full program dict} (what the app sends)."""
+        _LOGGER.debug("interlock modify %s", programs)
+        res = await self._request("interlock",
+                                  self._session.enc_frame("interlock", ["modify_program", programs]))
+        await self.refresh_programs()
+        return res
+
+    async def enable_programs(self, enables: dict[str, bool]) -> object:
+        """enables = {program_id: True|False}."""
+        _LOGGER.debug("interlock enable %s", enables)
+        res = await self._request("interlock", self._session.enc_frame(
+            "interlock", ["enable", {pid: {"enable": on} for pid, on in enables.items()}]))
+        await self.refresh_programs()
+        return res
 
     async def operate(self, point_id: str, **changes) -> object:
         if not self._ws or self._ws.closed or not self._session:
@@ -111,16 +137,18 @@ class ReiriClient:
                 _LOGGER.exception("listener failed")
 
     async def _request(self, command: str, text: str, timeout: float = 10) -> object:
-        assert self._ws is not None
-        fut = asyncio.get_running_loop().create_future()
-        self._waiters[command] = fut
-        await self._ws.send_str(text)
-        try:
-            return await asyncio.wait_for(fut, timeout)
-        except asyncio.TimeoutError as exc:
-            raise ReiriError(f"no answer to {command}") from exc
-        finally:
-            self._waiters.pop(command, None)
+        async with self._lock:
+            if self._ws is None or self._ws.closed:
+                raise ReiriError("not connected")
+            fut = asyncio.get_running_loop().create_future()
+            self._waiters[command] = fut
+            await self._ws.send_str(text)
+            try:
+                return await asyncio.wait_for(fut, timeout)
+            except asyncio.TimeoutError as exc:
+                raise ReiriError(f"no answer to {command}") from exc
+            finally:
+                self._waiters.pop(command, None)
 
     async def _read_loop(self) -> None:
         ws = self._ws
