@@ -1,0 +1,24 @@
+# Authoritative copy: scripts/raspberry-pi/ara-raspberrypi/canteiro-quadros/
+# Live copies:        ara-raspberrypi2:/etc/systemd/system/canteiro-quadros@.service  (enabled as @ara)
+#                     bnu-raspberrypi:/etc/systemd/system/canteiro-quadros@.service   (enabled as @bnu)
+# Frame-level drop record of the 8 canteiro streams, one reader per stream, at both ends of
+# the uplink (see the .py docstring and the README).
+[Unit]
+Description=canteiro-quadros (%i) - frames lost and stutters of the canteiro camera streams
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/canteiro-quadros.py --hop %i
+# eduardocenci (docker group): `docker logs -f` of the relay / go2rtc.
+# Not DynamicUser: the record must be readable without sudo (/var/lib/canteiro-quadros).
+User=eduardocenci
+StateDirectory=canteiro-quadros
+StateDirectoryMode=0755
+Nice=10
+Restart=always
+RestartSec=10
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

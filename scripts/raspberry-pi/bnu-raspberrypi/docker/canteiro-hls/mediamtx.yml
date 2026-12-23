@@ -91,6 +91,9 @@ paths:
   # needs BOTH inputs to never drop (hstack stalls when one side stops). Same
   # tracks as the PT lens (H265 2304x1296 + AAC 16 kHz mono), so the same card.
   # go2rtc `canteiro_fixa` (Frigate record, mosaic input) reads 127.0.0.1:8555/canteiro-fixa.
+  # Card codec = camera codec, or the source is refused. 2026-12-03 -> 2026-12-04 camera 1's
+  # fixed main ran H.264 (codec experiment, canteiro-quadros README) with /offline-h264.mp4
+  # here; back to H.265 and /offline.mp4 since 2026-12-04.
   canteiro-fixa:
     source: rtsp://127.0.0.1:18554/canteiro-alt
     rtspTransport: tcp
