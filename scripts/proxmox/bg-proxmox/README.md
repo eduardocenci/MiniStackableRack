@@ -1,15 +1,15 @@
 # bg-proxmox — host-level config
 
-Proxmox host of the bg rack (Bento Gonçalves). LAN `192.168.0.120/24`
-(vmbr0, static, gateway Claro HUMAX `192.168.0.1`), tailnet `bg-proxmox`
-(100.93.109.40). Guests: VM 100 `bg-homeassistant` (LAN `192.168.0.115`),
-VM 101 ubuntu, VM 103 Win11, LXC 102 plex. Firewall: `pve-firewall` disabled.
+Proxmox host of the bg rack (Bento Gonçalves). LAN `10.1.3.20/24`
+(vmbr0, static, gateway UniFi Dream Router `10.1.3.1`), tailnet `bg-proxmox`
+(100.93.109.40). Guests (fixed IPs on the UDR): VM 100 `bg-homeassistant`
+`10.1.3.21`, VM 103 Win11 `.22`, VM 101 ubuntu `.23`, LXC 102 plex `.24`,
+LXC 104 `bg-proxmox-docker` `.25`. Firewall: `pve-firewall` disabled.
 
-**UDR cutover (planned, `scripts/unifi/bg-udr/`):** bg moves to `10.1.3.0/24`
-and this host to `10.1.3.20`, already staged on vmbr0 as a second address
-(21/12/2026). `proxmox-cutover.sh` rewrites the bind address of both units
-below (`192.168.0.120` → `10.1.3.20`); copy the new files back here
-afterwards, and the bg HA package (`10.1.3.20:1984`, TV `10.1.3.80`) too.
+**UDR cutover done 22/12/2026** (`scripts/unifi/bg-udr/`): before it, the host
+was `192.168.0.120` behind the Claro HUMAX `192.168.0.1`. `proxmox-cutover.sh`
+moved the bind address of both units below; the files here are the live ones
+after the cutover. The `*.pre-udr` copies on the host are for `bg-rollback.sh`.
 
 ## Tailnet forwards for the bg LAN (`systemd/`)
 
@@ -19,10 +19,10 @@ on its LAN address:
 
 | Unit | Listens | Forwards to | Used by |
 |---|---|---|---|
-| `waha-proxy.service` (socat, always on) | `192.168.0.120:3001` | bnu-proxmox `100.113.204.100:3001` → WAHA | bg HA `rest_command.send_whatsapp_bg` (`packages/whatsapp.yaml`) |
-| `canteiro-tv-proxy.socket` (socket-activated `systemd-socket-proxyd`) | `192.168.0.120:1984` | bnu-raspberrypi go2rtc `100.91.64.62:1984` | bg HA `script.canteiro_na_tv` → the TV fetches `http://192.168.0.120:1984/api/stream.mp4?src=canteiro_mosaico_tv` |
+| `waha-proxy.service` (socat, always on) | `10.1.3.20:3001` | bnu-proxmox `100.113.204.100:3001` → WAHA | bg HA `rest_command.send_whatsapp_bg` (`packages/whatsapp.yaml`) |
+| `canteiro-tv-proxy.socket` (socket-activated `systemd-socket-proxyd`) | `10.1.3.20:1984` | bnu-raspberrypi go2rtc `100.91.64.62:1984` | bg HA `script.canteiro_na_tv` → the TV fetches `http://10.1.3.20:1984/api/stream.mp4?src=canteiro_mosaico_tv` |
 
-The unit files here match the live host (`md5sum`, 21/12/2026). Deploy: copy
+The unit files here match the live host (copied back 22/12/2026, after the cutover). Deploy: copy
 them to `/etc/systemd/system/`, `systemctl daemon-reload`, then `systemctl
 enable --now waha-proxy.service canteiro-tv-proxy.socket`. The canteiro proxy process exits after 5 min idle
 and the socket re-spawns it on the next connection; `FreeBind=true` lets the
@@ -60,7 +60,7 @@ mosaic described below.
   allow/deny prompt; until someone accepts it with the remote, every cast
   times out after 30 s in HA (how to diagnose it is in `REMOTE_ACCESS.md` →
   *BG site specifics*). Accepted 2026-10-29; expect the prompt again after a
-  TV reset or if HA's IP changes — which the UDR cutover does.
+  TV reset or if HA's IP changes, which the UDR cutover did (22/12/2026: HA is now `10.1.3.21`).
 - **Verified 2026-10-29:** start link → Default Media Receiver, ~15 s
   buffering (keyframe wait), then `playing` with the position advancing in
   real time; bnu go2rtc showed bg-proxmox as one extra `mp4` consumer and
@@ -68,8 +68,8 @@ mosaic described below.
   to `off` and the consumer gone. That was the HEVC `src=canteiro`; no
   mosaic URL has been seen on this TV yet.
 - TV: Samsung QN50Q7FAAGXZD (2025, Tizen, **Wi-Fi**, MAC `28:07:08:02:db:c1`)
-  at `192.168.0.111` (DHCP on the HUMAX; fixed `10.1.3.80` on the UDR after
-  the cutover). HA entities:
+  fixed `10.1.3.80` on the UDR (before 22/12/2026: `192.168.0.111` on the
+  HUMAX). HA entities:
   `media_player.50_qled` (Cast — the one to use), `media_player.50_qled_2`
   (DLNA — Samsung's DMR drops endless live streams, dead end),
   `media_player.tv_sala_qn50q7faagxzd` (samsungtv, power/source).
