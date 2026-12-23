@@ -76,3 +76,27 @@ def test_heat_band_when_heat_active():
     roles = th.find_roles(progs, P)
     assert th.current_mode(progs, roles) == "heat"
     assert th.band(progs, roles) == (19.0, 21.2)
+
+
+V1 = __import__("json").loads(
+    (Path(__file__).resolve().parent.parent / "custom_components" / "reiri" / "config_v1.json").read_text(encoding="utf-8"))
+
+
+def test_live_programs_match_v1_file():
+    assert th.v1_diffs(BG, th.find_roles(BG, P), V1) == []
+    assert (V1["band"]["low"], V1["band"]["high"]) == th.band(BG, th.find_roles(BG, P))
+
+
+def test_v1_diffs_report_changes_but_not_mode():
+    roles = th.find_roles(BG, P)
+    heat = copy.deepcopy(BG)
+    for k in heat:
+        heat[k]["exec"] = not heat[k]["exec"]
+    assert th.v1_diffs(heat, roles, V1) == []          # switching mode is allowed
+    edited = th.with_band(BG, roles, 21.0, 21.5)
+    assert th.v1_diffs({**BG, **edited}, roles, V1) == ["cool_on: threshold 21.5 != 21.2",
+                                                       "heat_off: threshold 21.5 != 21.2"]
+    sp = copy.deepcopy(BG)
+    sp["intl1"]["action"][0][1]["sp"] = 20
+    assert th.v1_diffs(sp, roles, V1) == [
+        "cool_on: action {'stat': 'on', 'sp': 20, 'mode': 'C'} != {'stat': 'on', 'mode': 'C', 'sp': 18}"]

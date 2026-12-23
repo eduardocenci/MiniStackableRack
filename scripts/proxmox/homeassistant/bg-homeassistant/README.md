@@ -29,6 +29,6 @@ it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
 - LG TV: `LG_TV.md`.
 - **Ar-condicionado Daikin** (since 23/12/2026): **`climate.ar_condicionado_1_00_termostato`** (the
   termostato: mode + faixa de conforto 21.0–21.2 °C, kept by the Reiri *intertravamento* programs;
-  18 / 24 °C on the unit only mean full power) and `climate.ar_condicionado_1_00` (the unit) through
+  18 / 24 °C on the unit only mean full power; **frozen as config v1, HA only switches the mode**) and `climate.ar_condicionado_1_00` (the unit) through
   the custom integration `custom_components/reiri/` (Reiri for Home controller `10.1.3.70`, local WebSocket
   `:52001`, push updates, no cloud). Deploy, protocol and tests: `custom_components/reiri/README.md`.

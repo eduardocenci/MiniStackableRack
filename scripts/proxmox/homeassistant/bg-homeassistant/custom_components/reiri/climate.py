@@ -1,6 +1,9 @@
 """One climate entity per Reiri indoor unit (point type "Ac")."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
@@ -10,12 +13,19 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import thermostat as th
 from .api import ReiriClient
 from .const import DOMAIN
+
+V1 = json.loads((Path(__file__).parent / "config_v1.json").read_text(encoding="utf-8"))
+
+LOCKED = ("Locked by Reiri config v1 (decisão Eduardo 23/12/2026): the band and the 18/24 °C "
+          "setpoints change only with his approval, in the Reiri app, then config_v1.json. "
+          "Only the mode (off / cool / heat) may be set from Home Assistant.")
 
 # Reiri mode letter <-> HA mode
 MODE_TO_HA = {
@@ -176,14 +186,12 @@ class ReiriClimate(ClimateEntity):
         await self._client.operate(self._pid, **changes)
 
     async def async_set_temperature(self, **kwargs) -> None:
+        # The unit setpoint is part of config v1 (18 = full cooling, 24 = full heating,
+        # written by the interlock actions); HA does not change it.
+        if kwargs.get(ATTR_TEMPERATURE) is not None:
+            raise HomeAssistantError(LOCKED)
         if (mode := kwargs.get("hvac_mode")) is not None:
             await self.async_set_hvac_mode(mode)
-        temp = kwargs.get(ATTR_TEMPERATURE)
-        if temp is None:
-            return
-        key = self._sp_key() or "csp"
-        temp = round(max(self.min_temp, min(self.max_temp, float(temp))) * 2) / 2
-        await self._client.operate(self._pid, **{key: temp})
 
 
 class ReiriThermostat(ClimateEntity):
@@ -268,8 +276,11 @@ class ReiriThermostat(ClimateEntity):
     @property
     def extra_state_attributes(self) -> dict:
         progs, roles = self._client.programs, self._roles
+        diffs = th.v1_diffs(progs, roles, V1) if V1.get("point") == self._pid else ["not the v1 unit"]
         return {
             "reiri_point": self._pid,
+            "config_v1": not diffs,
+            "config_v1_diffs": diffs,
             "interlock_programs": {r: {"id": pid, "name": progs[pid].get("name", "").strip(),
                                        "enabled": bool(progs[pid].get("exec")),
                                        "threshold": th.threshold(progs, pid),
@@ -306,14 +317,11 @@ class ReiriThermostat(ClimateEntity):
         await self.async_set_hvac_mode(HVACMode.OFF)
 
     async def async_set_temperature(self, **kwargs) -> None:
+        # Band frozen as config v1: rewriting thresholds (th.with_band) is kept in the code
+        # for a future approved version, but not reachable from a service call.
+        if kwargs.get("target_temp_low") is not None or kwargs.get("target_temp_high") is not None:
+            if (kwargs.get("target_temp_low"), kwargs.get("target_temp_high")) != (
+                    self.native_target_temperature_low, self.native_target_temperature_high):
+                raise HomeAssistantError(LOCKED)
         if (mode := kwargs.get("hvac_mode")) is not None:
             await self.async_set_hvac_mode(mode)
-        low = kwargs.get("target_temp_low", self.native_target_temperature_low)
-        high = kwargs.get("target_temp_high", self.native_target_temperature_high)
-        if low is None or high is None:
-            return
-        await self._client.modify_programs(
-            th.with_band(self._client.programs, self._roles, float(low), float(high)))
-        mode = th.current_mode(self._client.programs, self._roles)
-        if mode != "off":
-            await self._apply_now(mode)

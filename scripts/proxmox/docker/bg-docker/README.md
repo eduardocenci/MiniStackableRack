@@ -38,8 +38,9 @@ LXC 102 take `bnu-proxmox-docker` / `mia-proxmox-docker` when they join.
   `tailscale up --hostname=bg-proxmox-docker --accept-dns=false`
   (interactive login approved by Eduardo). Reach it:
   - shell: `python scripts/devtool.py run bg-proxmox-docker "<cmd>"` (component
-    `proxmox-docker`, root, key auth — this machine's key is in
-    `/root/.ssh/authorized_keys`); plain `ssh root@bg-proxmox-docker` works too;
+    `proxmox-docker`, root, key auth — mia-desktop's key is in
+    `/root/.ssh/authorized_keys`, and `bnu-proxmox-linux`'s since 2026-12-23 (it was missing;
+    added through `devtool.py guest bg 104`)); plain `ssh root@bg-proxmox-docker` works too;
   - fallback without the tailnet: `python scripts/devtool.py guest bg 104 "<cmd>"`
     (`pct exec` through bg-proxmox);
   - its services: `http://bg-proxmox-docker:<port>/` — Docker's published

@@ -6,5 +6,5 @@
   "documentation": "https://github.com/eduardocenci/MiniStackableRack/tree/main/scripts/proxmox/homeassistant/bg-homeassistant/custom_components/reiri",
   "iot_class": "local_push",
   "requirements": [],
-  "version": "1.1.0"
+  "version": "1.2.0"
 }
