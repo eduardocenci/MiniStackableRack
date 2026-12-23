@@ -1,0 +1,128 @@
+# bg presença "em casa" com porta (since 23/12/2026, pedido Eduardo) — TEMPORARY, until the Wi-Fi
+# antenna near the bedrooms is installed.
+#
+# Problem: in the bedrooms the phones drop off the Wi-Fi, so the iphonedetect trackers
+# (device_tracker.duda / jorge / silvana, consider_home 5 min) say not_home while the person is asleep.
+# Rule (Eduardo): once a phone has been on the Wi-Fi, the person stays "em casa" as long as the
+# Porta Sala does not open.
+#
+#   Wi-Fi -> home                          ON  (motivo: wifi)
+#   Wi-Fi -> not_home, Porta Sala opened or
+#     closed in the last 15 min            OFF (motivo: saiu_pela_porta) — the tracker flips 5 min
+#                                              after the phone is gone, so the door event comes first
+#   Wi-Fi -> not_home, no door event       stays ON (motivo: sem_wifi_porta_fechada)
+#   Porta Sala opens while Wi-Fi not_home  OFF (motivo: porta_abriu_sem_wifi); back ON the moment the
+#                                              phone rejoins the Wi-Fi
+#   Porta Sala unavailable/unknown         follows the Wi-Fi (a dead door sensor must not keep
+#                                              anyone "home" for days — it was dead 16-23/12/2026)
+#
+# Known limit: someone ELSE opening the door while this person's phone is off the Wi-Fi (asleep in a
+# bedroom) also turns this person OFF, until their phone reconnects.
+# Family presence at every home is Wi-Fi only (Eduardo 23/12/2026): these sensors are the bg one.
+
+template:
+  - triggers:
+      - trigger: state
+        entity_id: [device_tracker.duda, device_tracker.jorge, device_tracker.silvana]
+        id: wifi
+      - trigger: state
+        entity_id: binary_sensor.third_reality_inc_3rds17bz
+        to: "on"
+        id: porta
+      - trigger: homeassistant
+        event: start
+        id: start
+      - trigger: event
+        event_type: event_template_reloaded
+        id: start
+    binary_sensor:
+      - name: "Eduardo em casa (bg)"
+        unique_id: bg_presenca_eduardo
+        device_class: presence
+        icon: mdi:home-account
+        state: >-
+          {% set t = 'device_tracker.duda' %}
+          {% set porta = states.binary_sensor.third_reality_inc_3rds17bz %}
+          {% set porta_ok = porta is not none and porta.state in ['on', 'off'] %}
+          {% set recente = porta_ok and (now() - porta.last_changed).total_seconds() < 900 %}
+          {% set eu = trigger.id == 'wifi' and trigger.entity_id == t %}
+          {% if is_state(t, 'home') %} true
+          {% elif not porta_ok %} false
+          {% elif trigger.id == 'porta' %} false
+          {% elif eu %} {{ not recente and this.state == 'on' }}
+          {% else %} {{ this.state == 'on' }}
+          {% endif %}
+        attributes:
+          tracker: device_tracker.duda
+          motivo: >-
+            {% set t = 'device_tracker.duda' %}
+            {% set porta = states.binary_sensor.third_reality_inc_3rds17bz %}
+            {% set porta_ok = porta is not none and porta.state in ['on', 'off'] %}
+            {% set recente = porta_ok and (now() - porta.last_changed).total_seconds() < 900 %}
+            {% set eu = trigger.id == 'wifi' and trigger.entity_id == t %}
+            {% if is_state(t, 'home') %} wifi
+            {% elif not porta_ok %} porta_sem_sensor
+            {% elif trigger.id == 'porta' %} porta_abriu_sem_wifi
+            {% elif eu %} {{ 'saiu_pela_porta' if recente else 'sem_wifi_porta_fechada' }}
+            {% else %} {{ this.attributes.get('motivo', 'inicio') if this is defined else 'inicio' }}
+            {% endif %}
+      - name: "Jorge em casa (bg)"
+        unique_id: bg_presenca_jorge
+        device_class: presence
+        icon: mdi:home-account
+        state: >-
+          {% set t = 'device_tracker.jorge' %}
+          {% set porta = states.binary_sensor.third_reality_inc_3rds17bz %}
+          {% set porta_ok = porta is not none and porta.state in ['on', 'off'] %}
+          {% set recente = porta_ok and (now() - porta.last_changed).total_seconds() < 900 %}
+          {% set eu = trigger.id == 'wifi' and trigger.entity_id == t %}
+          {% if is_state(t, 'home') %} true
+          {% elif not porta_ok %} false
+          {% elif trigger.id == 'porta' %} false
+          {% elif eu %} {{ not recente and this.state == 'on' }}
+          {% else %} {{ this.state == 'on' }}
+          {% endif %}
+        attributes:
+          tracker: device_tracker.jorge
+          motivo: >-
+            {% set t = 'device_tracker.jorge' %}
+            {% set porta = states.binary_sensor.third_reality_inc_3rds17bz %}
+            {% set porta_ok = porta is not none and porta.state in ['on', 'off'] %}
+            {% set recente = porta_ok and (now() - porta.last_changed).total_seconds() < 900 %}
+            {% set eu = trigger.id == 'wifi' and trigger.entity_id == t %}
+            {% if is_state(t, 'home') %} wifi
+            {% elif not porta_ok %} porta_sem_sensor
+            {% elif trigger.id == 'porta' %} porta_abriu_sem_wifi
+            {% elif eu %} {{ 'saiu_pela_porta' if recente else 'sem_wifi_porta_fechada' }}
+            {% else %} {{ this.attributes.get('motivo', 'inicio') if this is defined else 'inicio' }}
+            {% endif %}
+      - name: "Silvana em casa (bg)"
+        unique_id: bg_presenca_silvana
+        device_class: presence
+        icon: mdi:home-account
+        state: >-
+          {% set t = 'device_tracker.silvana' %}
+          {% set porta = states.binary_sensor.third_reality_inc_3rds17bz %}
+          {% set porta_ok = porta is not none and porta.state in ['on', 'off'] %}
+          {% set recente = porta_ok and (now() - porta.last_changed).total_seconds() < 900 %}
+          {% set eu = trigger.id == 'wifi' and trigger.entity_id == t %}
+          {% if is_state(t, 'home') %} true
+          {% elif not porta_ok %} false
+          {% elif trigger.id == 'porta' %} false
+          {% elif eu %} {{ not recente and this.state == 'on' }}
+          {% else %} {{ this.state == 'on' }}
+          {% endif %}
+        attributes:
+          tracker: device_tracker.silvana
+          motivo: >-
+            {% set t = 'device_tracker.silvana' %}
+            {% set porta = states.binary_sensor.third_reality_inc_3rds17bz %}
+            {% set porta_ok = porta is not none and porta.state in ['on', 'off'] %}
+            {% set recente = porta_ok and (now() - porta.last_changed).total_seconds() < 900 %}
+            {% set eu = trigger.id == 'wifi' and trigger.entity_id == t %}
+            {% if is_state(t, 'home') %} wifi
+            {% elif not porta_ok %} porta_sem_sensor
+            {% elif trigger.id == 'porta' %} porta_abriu_sem_wifi
+            {% elif eu %} {{ 'saiu_pela_porta' if recente else 'sem_wifi_porta_fechada' }}
+            {% else %} {{ this.attributes.get('motivo', 'inicio') if this is defined else 'inicio' }}
+            {% endif %}
