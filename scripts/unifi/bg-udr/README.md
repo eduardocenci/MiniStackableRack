@@ -346,8 +346,9 @@ in the no-internet test. Steps:
    Proof it works: the UDR's traffic flows (`POST …/traffic-flows`) show the plug's
    attempts to `out-mqtt-tytls-…amazonaws.com:8886` and `us-httpdns-…:443` as `blocked`,
    and Smart Life on 4G shows it **offline** (on the house Wi-Fi the app still switches it
-   locally). HA switched it off/on at 0, 15 min, 1 h, 3 h and 6 h of the block.
-   Whether the block stays for good is decided after the test.
+   locally). **Result: PASS** — HA switched it off/on and read it back at 0, 15 min, 1 h, 3 h
+   and 9½ h of the block (22/12 23:55 → 23/12 09:19). The block is still on; whether it
+   stays for good is Eduardo's call.
 4. Claude: `modem_religamento.yaml` as below (trigger: UDR `10.1.3.1` answers, `1.1.1.1`
    and `8.8.8.8` fail for 10 min; this needs no UniFi integration in HA).
 
