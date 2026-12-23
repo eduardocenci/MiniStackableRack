@@ -358,7 +358,11 @@ in the no-internet test. Steps:
    plug off 14:10:55, **on 14:11:56 sent with no internet** (Tuya Local on the LAN), script
    done 14:12:06 without the retry; internet back at ~14:15:00 (bg-proxmox's tailscaled: DERP
    still failing at 14:14:56, ICMP to the internet OK at 14:15:06, DERP connected 14:15:07) —
-   **the HUMAX needs ≈3 min after power returns** — ONE measurement so far. Each real
+   **the HUMAX needs ≈3 min after power returns**. Second test (Eduardo asked, 23/12/2026,
+   local time): plug off 12:14:09, on 12:15:09 (drawing 5 W at 12:15:18), bg-homeassistant
+   reachable over the tailnet again at 12:18:23, ping sensors on at 12:19:04 (they ping every
+   60 s, so the internet was back between 12:18:04 and 12:18:23) → **≈3 min again**; bg was
+   dark ≈4 min. A manual cycle counts no religamento and sends no WhatsApp. Each real
    religamento adds one: the WhatsApp message carries "a internet voltou X min depois do
    último religamento" (= `resync`, from `input_datetime.modem_ultimo_religamento` to
    `binary_sensor.internet_bg` back on, ±1 min of ping resolution). If those grow toward
