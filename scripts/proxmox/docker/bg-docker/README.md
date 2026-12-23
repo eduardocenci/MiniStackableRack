@@ -17,7 +17,7 @@ on the LXC) and goes through the registration checklist in the root
 | Type | unprivileged, `features: nesting=1,keyctl=1` (both needed for Docker in an unprivileged LXC) |
 | CPU / RAM | 4 cores · 4096 MB + 1024 MB swap |
 | Disk | rootfs `local-lvm:vm-104-disk-0`, 40 GB |
-| Network | `net0` on `vmbr0`, **DHCP** — leased `192.168.0.134` on 2026-12-05, MAC `BC:24:11:39:AC:A8` |
+| Network | `net0` on `vmbr0`, **DHCP** with a **fixed IP `10.1.3.25`** on the UDR (since 2026-12-22; before, pool lease `192.168.0.134`), MAC `BC:24:11:39:AC:A8` |
 | Devices | `dev0: /dev/net/tun` — passed in at creation, so Tailscale runs in kernel mode (`tailscale0`, "opened 4 of 4 TUN queues") |
 | Boot / TZ | `onboot: 1` · `America/Sao_Paulo` · tag `docker` |
 
@@ -59,11 +59,9 @@ LXC 102 take `bnu-proxmox-docker` / `mia-proxmox-docker` when they join.
   here; apt worked across both reboots on 2026-12-05.
 - **Key expiry** must be disabled for the machine in the Tailscale admin
   console, as on every node (§6 of `REMOTE_ACCESS.md`).
-- **DHCP, not static.** bg's LAN (Claro HUMAX, `192.168.0.0/24`) has no
-  address blocks applied yet (`REMOTE_ACCESS.md` § Fleet IP plan), and every
-  other bg guest is on DHCP. `.134` is a pool lease and **can move**. Before
-  anything addresses this LXC by IP, either reserve it on the HUMAX or move it
-  to `.23` (the Proxmox block's first LXC slot) when bg gets its blocks.
+- **DHCP with a reservation.** Since the UDR cutover (2026-12-22) bg is
+  `10.1.3.0/24` and this LXC always gets `10.1.3.25` (UDR fixed IP,
+  `scripts/unifi/bg-udr/fixed-ips.tsv`); the LXC config itself stays on DHCP.
 
 ## Docker
 
@@ -106,7 +104,7 @@ cat /root/ts-up.log    # login URL -> Eduardo approves; then disable key expiry 
 
 - globalnet node `bg_docker` (child of `bg_prx`), `host: bg-proxmox-docker`:
   the LED is a ping over the tailnet from bnu-raspberrypi (it cannot reach
-  `192.168.0.134` — that routes to the WAN), the CPU/RAM bar comes from the
+  `10.1.3.25` — that routes to the WAN), the CPU/RAM bar comes from the
   bg-proxmox API by vmid 104.
 - No containers, so nothing for `make fleet` to diff yet. When the first
   container lands, add a container feed (netoverview-agent on `:5005`, as on

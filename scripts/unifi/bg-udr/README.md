@@ -1,6 +1,8 @@
-# bg-udr — UniFi Dream Router at bg (plan + step-by-step guide)
+# bg-udr — UniFi Dream Router at bg (record + step-by-step guide)
 
-Status: **PLAN**. Nothing is installed yet. This README becomes the record after the cutover.
+Status: **DONE, cutover on 22/12/2026** (evening, Eduardo on site). bg runs on
+`10.1.3.0/24` behind the UDR; see *Cutover record*. The step-by-step below stays as
+the guide for fln, with what bg taught folded in.
 
 Eduardo bought a **UniFi Dream Router (UDR, the Wi-Fi 6 AX3000 model, not the
 UDR7)** for bg and another for fln (21/12/2026). It takes routing, DHCP and Wi-Fi
@@ -24,6 +26,44 @@ modem by hand brought it back (REMOTE_ACCESS.md §7).
 - **One network, no IoT VLAN** for now: HA must discover the TV, Cast and DLNA.
 - **Modem power-cycle:** a **Zigbee** plug on the HUMAX, driven by bg's HA
   (section at the end).
+
+## Cutover record (22/12/2026)
+
+- **WAN:** public IPv4 `177.35.83.229` (Claro NET), **no CGNAT**. The HUMAX is in bridge.
+- **The 5-minute HUMAX power-off (step 14) was skipped at first**, and the UDR
+  got no internet. It worked once the modem had been off for 5 minutes with only
+  the UDR behind it. (bg-proxmox-docker stayed on the tailnet the whole time,
+  while every other bg node was off it; the cause was not found.)
+- **UniFi login for scripts:** a *local* admin `claude-bg` (Super Admin). Eduardo's
+  own UI account is SSO with 2FA: the API answers `499 MFA_AUTH_REQUIRED`, so
+  scripts cannot use it. `.env` names: `BG_UNIFI_URL`, `BG_UNIFI_USER`,
+  `BG_UNIFI_PW` (the tool also reads `_PASSWORD`).
+- **Fixed IPs** set with `scripts/unifi/unifi_api.py bg fixed scripts/unifi/bg-udr/fixed-ips.tsv --apply`
+  (16 reservations), then each device renewed: HA (`nmcli con up` through the
+  guest agent), Win11 (`ipconfig /release & /renew`), LXCs (`dhclient`, then the
+  leftover pool address removed with `ip addr del`), Pi (`nmcli con up` via
+  `systemd-run`), GL KVM (`connmanctl disconnect/connect` of its ethernet
+  service), SLZB-06 (HA button *Reiniciar core*).
+- **SLZB-06 is on Wi-Fi**, not on a PoE port as planned: −70 dBm on 2.4 GHz
+  channel 1, pings up to 1.1 s. ZHA works over it but slowly; a cable is still the plan.
+  On Ethernet it shows another MAC, so its reservation must move with it.
+- **Wi-Fi:** SSID `netvirtuaapt302` (the HUMAX's), WPA2 only, PMF off, Fast Roaming
+  off, Proxy ARP off, BSS Transition on; 2.4 GHz **channel 1**, 20 MHz, power High.
+  Channel 11 is empty around the house (1 has 12 neighbours), but **channel 1 stays
+  (Eduardo, 22/12)**: bg's Zigbee is on channel 20 (2450 MHz), right below Wi-Fi 11
+  (from 2452 MHz). Pairing Zigbee 20 with Wi-Fi 1 is the usual pairing.
+- **LG TV** (old webOS 4, Wi-Fi 2.4 GHz): **no internet**. The TV's test passes the
+  gateway and fails at DNS, also with DNS `8.8.8.8`, IPv6 off, and the same SSID
+  where a phone works. The UDR counters show why: −76 dBm, 6 Mbps down / 1 Mbps up,
+  **77,369 retries out of 98,174 sends (79 %)**. The link is too weak and too
+  crowded, so it is not a setting; a second SSID on the same radio would not
+  help. Fix: a cable to the TV, or an AP near it. Setup notes in
+  `scripts/proxmox/homeassistant/bg-homeassistant/LG_TV.md`.
+- **DNS checks after the change:** `getent hosts deb.debian.org` resolves on bg-proxmox and
+  the Pi, and HA reaches `api.met.no` (REMOTE_ACCESS.md *Host DNS trap*).
+- **Not seen on the UDR yet (22/12):** Apollo TEMP-1, Ubuntu VM 101, Duda's iPhone.
+- **Open:** the LG TV's link (cable or AP); SLZB-06 on a cable; the Plex port forward (asked, not opened); the HA
+  `upnp` entry and the UniFi Network integration; the modem Zigbee plug.
 
 ## Fleet IP ranges — today and proposed
 
@@ -75,15 +115,18 @@ Linux then sends its own LAN through the tailnet.
 
 ## bg fixed IP list (UDR reservations, `10.1.3.0/24`)
 
-DHCP pool `10.1.3.100–10.1.3.199`; everything below is outside it.
+DHCP pool `10.1.3.100–10.1.3.199`; everything below is outside it. The
+machine-readable copy is **`fixed-ips.tsv`**, applied with
+`python scripts/unifi/unifi_api.py bg fixed scripts/unifi/bg-udr/fixed-ips.tsv --apply`
+(without `--apply` it only shows what would change). All set on 22/12/2026.
 
-| IP | Device | MAC | Today | Note |
+| IP | Device | MAC | Before (HUMAX) | Note |
 |---|---|---|---|---|
 | `.1` | **UDR** (gateway, DNS) | — | — | |
 | `.2` | switch | its MAC | — | only if it is a managed switch (UniFi switches adopt and get it) |
 | `.10` | `bg-raspberrypi` (Pi 4, netoverview) | `2c:cf:67:55:7d:3f` | `.114` | |
 | `.11` | `bg-glkvm` (GL KVM) | `94:83:c4:bb:2c:d3` | `.113` | |
-| `.12` | **SLZB-06** Zigbee gateway | `00:4b:12:95:b0:e0` | `.116` | HA ZHA `socket://…:6638` + smlight follow |
+| `.12` | **SLZB-06** Zigbee gateway | `00:4b:12:95:b0:e0` (Wi-Fi) | `.116` | HA ZHA `socket://…:6638` + smlight follow. On Wi-Fi since the cutover; on a cable it has another MAC |
 | `.20` | **`bg-proxmox`** | `e8:ff:1e:df:2f:24` | `.120` | **static on the host** (cutover script); reserved too, so DHCP never hands it out |
 | `.21` | HA VM 100 | `02:b3:e1:7a:2e:20` | `.115` | |
 | `.22` | Win11 VM 103 | `bc:24:11:5b:d0:39` | `.119` | |
@@ -97,6 +140,7 @@ DHCP pool `10.1.3.100–10.1.3.199`; everything below is outside it.
 | `.70` | Daikin **reiri** controller | `00:01:29:af:d2:43` | `.60` | |
 | `.71` | Apollo TEMP-1 (ESPHome) | `90:e5:b1:5f:a9:50` | `.117` | |
 | `.80` | Samsung 50" QLED (QN50Q7FA) | `28:07:08:02:db:c1` | `.111` | HA `samsungtv` |
+| `.81` | LG TV (webOS 4, `LGwebOSTV`) | `60:ab:14:16:ec:a8` | — | added 22/12; Wi-Fi 2.4 GHz |
 | pool | phone `fa:b5:e6:be:cb:33` (private MAC) | | `.42` | unknown; name it in the UniFi app when seen |
 
 The Zigbee plug has no IP (it talks Zigbee to the SLZB-06).
@@ -145,10 +189,14 @@ box in *Settings*.
      The default `192.168.2.x` collides with mia.
    - **Settings → Internet → Primary (WAN1)**: *IPv4* **DHCP** (Claro uses no
      PPPoE); *IPv6* **DHCPv6**, *Prefix Delegation Size* **64**.
-   - **UniFi OS → Settings → Admins & Users → Add admin**: *Restrict to local
-     access only*, role **Super Admin / Full**, user `claude-bg`. Put it in `.env`
-     as `BG_UNIFI_URL=https://10.1.3.1`, `BG_UNIFI_USER`, `BG_UNIFI_PASSWORD` (+
-     `.env.example`). At mia a view-only user got `403 NoPermission`.
+   - **Local admin for Claude.** It is *not* in the Network app's Settings. Open
+     the console itself (`https://10.1.3.1/`, or the UniFi logo top left) →
+     **Admins & Users** (two-people icon in the left bar) → **Create New → Admin**
+     → turn on **Restrict to Local Access Only** → user `claude-bg`, a new
+     password, role **Super Admin** (or Network: *Full Management*). Put it in `.env`
+     as `BG_UNIFI_URL=https://10.1.3.1`, `BG_UNIFI_USER=claude-bg`, `BG_UNIFI_PW`.
+     **Your own UI account does not work for this:** it has 2FA (`499
+     MFA_AUTH_REQUIRED`). At mia a view-only user got `403 NoPermission`.
 
 ### C. On site — 2. HUMAX to bridge (house offline from here, ~20 min)
 
@@ -175,7 +223,8 @@ because turning it off first would cut the Wi-Fi you are using.
     Proxmox, Pi, GL KVM, desktop, everything else wired → switch.
 14. **Unplug the HUMAX's power for 5 minutes**, plug it back, wait ~5 min for the
     online light. Cable modems keep the first router's MAC; a short reboot often
-    leaves the new router with no IP.
+    leaves the new router with no IP. **Do not skip it:** at bg it was forgotten,
+    and the UDR had no internet until it was done.
 15. UniFi app → the `bg` console → **Internet**: connected, and look at the **WAN IP**:
     - a normal public address → fine;
     - **`100.64.x.x`–`100.127.x.x`** = CGNAT. Everything here still works
@@ -213,8 +262,8 @@ because turning it off first would cut the Wi-Fi you are using.
 ### F. Claude (remote, as soon as bg-proxmox is back on the tailnet)
 
 19. Work through **`ha-migration.md`**: every `192.168.0.x` found on bg on 21/12/2026, with its new value.
-    **Reservations** from the table above via the UDR API (needs `BG_UNIFI_*`),
-    then renew the rest: Pi (`nmcli`), GL KVM, SLZB-06 (restart), phones (rejoin).
+    **Reservations** from the table above via the UDR API (needs `BG_UNIFI_*`):
+    `scripts/unifi/unifi_api.py bg fixed scripts/unifi/bg-udr/fixed-ips.tsv --apply`; then renew the rest: Pi (`nmcli`), GL KVM, SLZB-06 (restart), phones (rejoin).
     Without `BG_UNIFI_*`, do it in the app instead: **Client Devices → the device
     → Settings (⚙) → Fixed IP Address → the IP from the table**. Then unplug and
     replug that device's cable (or Wi-Fi off/on).
@@ -311,7 +360,9 @@ once it is back.
 | `proxmox-stage.sh` | bg-proxmox, before the trip | second address `10.1.3.20`, drops the two scripts into `/root` |
 | `proxmox-cutover.sh` → `/root/bg-cutover.sh` | bg-proxmox, step 17 | host → `10.1.3.20`/gw `10.1.3.1`, `waha-proxy` and `canteiro-tv-proxy` binds, DNS backup → UDR, renew guests (detached, log `/root/bg-cutover.log`) |
 | `proxmox-rollback.sh` → `/root/bg-rollback.sh` | bg-proxmox | puts the `*.pre-udr` copies back |
-| `ha-migration.md` | — | inventory of every old address in HA, add-ons and bg-proxmox, with the backup taken before the cutover |
+| `ha-migration.md` | — | inventory of every old address in HA, add-ons and bg-proxmox, with the backup taken before the cutover, and what was done with each |
+| `fixed-ips.tsv` | — | the reservations, `mac<TAB>ip<TAB>name` |
+| `../unifi_api.py` | here (tunnel through `<site>-proxmox`) | `health` (WAN), `clients`, `fixed <tsv> [--apply]`; local admin from `.env` `<SITE>_UNIFI_*` |
 
 ## Sources (research 21/12/2026)
 

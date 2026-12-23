@@ -120,7 +120,8 @@ list on 2026-12-05: they are `<site>-proxmox-docker` now. `bnu-docker` and
 | `bnu_nvr` | `192.168.0.22` | Hikvision NVR + 8 cameras, on non-default ports: **admin portal (web) `http://192.168.0.22:7999/`**, **video (RTSP) `:5554`**. The usual 80, 443, 554 and 8000 are closed, so probing those looks like a dead NVR. Also open, purpose not identified: 7000, 7681, 9010, 9020. **Never port-scan it**: right after a full TCP scan on 2026-12-19 it refused every connection for about a minute and Frigate lost its 7 cameras. Routed through `10.1.1.2` |
 | `bnu_doorbell` | `10.1.1.65` | Hikvision doorbell (ISAPI) |
 | `bnu_gw` | `10.1.1.2` | EdgeRouter X (EdgeOS 3.0.1) — SSH `BNU_EDGEROUTERX_USER`/`_PASSWORD`, see *bnu EdgeRouter* below |
-| bg router | `192.168.0.1` (admin UI also `192.168.100.1`) | Claro HUMAX **HGB10R-02** (Broadcom 7145 cable gateway). The web UI logs in through CryptoJS (AES/PBKDF2), so it is not scriptable with plain `curl`; the RF/event log sits behind that login. **Uptime and WAN state need no login over UPnP IGD** (checked 2026-12-21 from bg-proxmox): the device URL `http://192.168.0.1:5431/dyndev/uuid:<uuid>` (the uuid changes on every router boot, so take the latest from `journalctl -u tailscaled \| grep portmapper` on bg-proxmox) → SOAP `WANIPConnection:1#GetStatusInfo` at its `controlURL` → `NewConnectionStatus`, `NewUptime` (s since the WAN came up). A uuid change in that log marks a router reboot |
+| `bg_gw` | `10.1.3.1` | **UniFi Dream Router** (since 22/12/2026). Read it and set fixed IPs with **`python scripts/unifi/unifi_api.py bg health\|clients\|fixed <tsv> [--apply]`**: an SSH tunnel through bg-proxmox, login with the *local* admin `claude-bg` from `.env` (`BG_UNIFI_URL`/`_USER`/`_PW`). A UI (SSO) account fails with `499 MFA_AUTH_REQUIRED`. Until the `.env` user is switched to `claude-bg`, prefix the command with `BG_UNIFI_USER=claude-bg`. Reservations: `scripts/unifi/bg-udr/fixed-ips.tsv` |
+| bg modem | `192.168.100.1` (through the UDR) | Claro HUMAX **HGB10R-02** in **bridge** since 22/12/2026. Whether its UPnP IGD (`:5431`) still answers in bridge was not checked. As a router, before the cutover: the web UI logs in through CryptoJS (AES/PBKDF2), so it is not scriptable with plain `curl`; the RF/event log sits behind that login. **Uptime and WAN state need no login over UPnP IGD** (checked 2026-12-21 from bg-proxmox): the device URL `http://192.168.0.1:5431/dyndev/uuid:<uuid>` (the uuid changes on every router boot, so take the latest from `journalctl -u tailscaled \| grep portmapper` on bg-proxmox) → SOAP `WANIPConnection:1#GetStatusInfo` at its `controlURL` → `NewConnectionStatus`, `NewUptime` (s since the WAN came up). A uuid change in that log marks a router reboot |
 
 **From `bnu-proxmox-linux` (`10.1.1.23`) the bnu devices above answer directly** — no
 hop, use the address as is (`curl http://10.1.1.132/`). Checked 2026-12-19: Frigate,
@@ -631,17 +632,17 @@ them at night.
 
 ### BG site specifics (learned 2026-10-29)
 
-- **bg-proxmox is the bg LAN's door to the tailnet** (`192.168.0.120`
-  static, firewall off): bg HA and the TV cannot originate to the tailnet,
+- **bg-proxmox is the bg LAN's door to the tailnet** (`10.1.3.20`
+  static since the UDR cutover of 22/12/2026, before `192.168.0.120`; firewall off): bg HA and the TV cannot originate to the tailnet,
   so bg-proxmox re-serves bnu services on its LAN IP — `waha-proxy.service`
   (socat `:3001` → bnu WAHA) and `canteiro-tv-proxy.socket`
   (`systemd-socket-proxyd` `:1984` → bnu-raspberrypi go2rtc). Unit files and
   deploy steps: `scripts/proxmox/bg-proxmox/`.
 - **Living-room TV** = Samsung QN50Q7FAAGXZD (2025 Tizen, Wi-Fi, MAC
-  `28:07:08:02:db:c1`) at `192.168.0.111` (DHCP on the HUMAX; fixed
-  `10.1.3.80` after the UDR cutover, `scripts/unifi/bg-udr/`).
+  `28:07:08:02:db:c1`) at fixed `10.1.3.80` on the UDR (before 22/12/2026:
+  `192.168.0.111`, `scripts/unifi/bg-udr/`).
   Identify it with `devtool.py run bg-proxmox "curl -s
-  http://192.168.0.111:8001/api/v2/"` (`modelName`, `PowerState`). It has a
+  http://10.1.3.80:8001/api/v2/"` (`modelName`, `PowerState`). It has a
   **native Google Cast receiver** (`:8008/:8009`, HA
   `media_player.50_qled`, cast model "Q70F"); the samsungtv entity is
   `media_player.tv_sala_qn50q7faagxzd`, DLNA `media_player.50_qled_2`.
@@ -1139,7 +1140,7 @@ at every site** — `.20` is always the Proxmox host, `.21` always the HA VM.
 |---|---|---|---|
 | bnu | `10.1.1.0/24` | `.2` EdgeRouter (`.1` unused) | stays; rack devices **reserved at their current addresses** 2026-12-15, not moved into the blocks |
 | mia | `192.168.2.0/24` | `.1` UCG Max | **cut over 2026-09-04** — reservations on the UCG |
-| bg | `192.168.0.0/24` → **`10.1.3.0/24`** | `.1` Claro HUMAX → `.1` UniFi Dream Router | **planned at the UDR cutover** (HUMAX in bridge); fixed IP list in `scripts/unifi/bg-udr/README.md` |
+| bg | **`10.1.3.0/24`** (was `192.168.0.0/24`) | `.1` UniFi Dream Router (HUMAX in bridge) | **cut over 2026-12-22** — reservations on the UDR, list in `scripts/unifi/bg-udr/fixed-ips.tsv` |
 | fln | `192.168.0.0/24` → **`10.1.4.0/24`** (was planned `192.168.3.0/24`) | `.1` Claro HUMAX → `.1` UniFi Dream Router (bought 2026-12-21) | to do, same plan as bg; site offline since 2026-09-28 |
 | ara | `192.168.1.0/24` | `.1` Starlink | fixed (Starlink subnet not configurable) |
 
@@ -1571,7 +1572,7 @@ normalising clocks + auto-update across the fleet:
 | Site | Address | Model | Core | Zigbee radio | `zbSelfOta` | Clock |
 |---|---|---|---|---|---|---|
 | bnu | `10.1.1.132` | SLZB-06 | v3.3.1 | 20240710 | on 03:00 / 5 d | `<-03>3` |
-| bg | `192.168.0.116` | SLZB-06 | v3.3.1 | 20240710 | on 03:00 / 5 d | `<-03>3` |
+| bg | **`10.1.3.12`** (reserved; Wi-Fi since 2026-12-22, was `192.168.0.116`) | SLZB-06 | v3.3.1 | 20240710 | on 03:00 / 5 d | `<-03>3` |
 | fln | `192.168.0.188` | SLZB-06U | v3.3.1 (was v3.3.3.dev4) | 20260311 | on 03:00 / 5 d | `<-03>3` |
 | mia | **`192.168.2.12`** (reserved) | **SLZB-06U** (replaced 2026-09-06; old SLZB-06 radio dead) | `v3.2.6.dev3` (dev; flashed to v3.3.1 on 2026-09-06, **reverted 2026-09-09** while chasing the join failure — the revert was not the fix, re-flash to v3.3.1 at leisure) | **20240710** (flashed 2026-09-09; shipped 20221226) | on 03:00 / 5 d (set 2026-09-06) | `EST5EDT,…` (set 2026-09-06) |
 
@@ -1723,8 +1724,8 @@ Guests other than the Win11 VMs (and `bnu-frigate` and the three `<site>-proxmox
 `/etc/resolv.conf`, which on every Proxmox host is Tailscale-managed (`100.100.100.100` only) — the
 container cannot reach that resolver, so `apt-get update` silently fails and the guest rots (bg LXC 102
 Plex: lists stale since 2026-08-18). Fix: `pct set <id> --nameserver '1.1.1.1 8.8.8.8'` (persists, applied
-on next start) + write the same into the guest's `/etc/resolv.conf` for immediate effect. **The bg router
-(`192.168.0.1`) does not answer DNS** — use public resolvers there. bnu LXC 101/105 resolve fine.
+on next start) + write the same into the guest's `/etc/resolv.conf` for immediate effect. **The old bg router
+(HUMAX `192.168.0.1`, until 2026-12-22) did not answer DNS**; the UDR (`10.1.3.1`) does. bnu LXC 101/105 resolve fine.
 **The same trap applies to mia-proxmox itself** (see *MIA site specifics*): its apt lists are stale since
 2026-09-03 — fix before its next host upgrade.
 their own** — reach them through their Proxmox host.
