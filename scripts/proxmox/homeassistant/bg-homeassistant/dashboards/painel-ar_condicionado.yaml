@@ -27,17 +27,6 @@ section:
           name: Externa
           show_state: true
           show_icon: true
-    - type: tile
-      entity: climate.ar_condicionado_1_00_termostato
-      name: Termostato
-      state_content: [hvac_action, current_temperature]
-      features:
-        - type: climate-hvac-modes
-          hvac_modes: ["off", cool, heat]
-      features_position: inline
-      grid_options:
-        columns: full
-        rows: 1
     - type: markdown
       grid_options:
         columns: 24
@@ -53,6 +42,73 @@ section:
         · agora **{{ states('sensor.ar_condicionado_temperatura_ambiente') }} °C**
         {% if state_attr(t, 'config_v1') %}· config v1 ✓{% else %}· ⚠️ **configuração diferente da v1**:
         {{ state_attr(t, 'config_v1_diffs') | join('; ') }}{% endif %}
+    # thermostat mode buttons only (icon badges, the active mode in colour) — slim, right above the 2 h graph
+    - type: heading
+      heading: ""
+      heading_style: subtitle
+      grid_options:
+        columns: full
+      badges:
+        - type: button
+          icon: mdi:power
+          color: grey
+          visibility:
+            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state: "off"}
+          tap_action:
+            action: perform-action
+            perform_action: climate.set_hvac_mode
+            target: {entity_id: climate.ar_condicionado_1_00_termostato}
+            data: {hvac_mode: "off"}
+        - type: button
+          icon: mdi:power
+          color: disabled
+          visibility:
+            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state_not: "off"}
+          tap_action:
+            action: perform-action
+            perform_action: climate.set_hvac_mode
+            target: {entity_id: climate.ar_condicionado_1_00_termostato}
+            data: {hvac_mode: "off"}
+        - type: button
+          icon: mdi:snowflake
+          color: blue
+          visibility:
+            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state: "cool"}
+          tap_action:
+            action: perform-action
+            perform_action: climate.set_hvac_mode
+            target: {entity_id: climate.ar_condicionado_1_00_termostato}
+            data: {hvac_mode: "cool"}
+        - type: button
+          icon: mdi:snowflake
+          color: disabled
+          visibility:
+            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state_not: "cool"}
+          tap_action:
+            action: perform-action
+            perform_action: climate.set_hvac_mode
+            target: {entity_id: climate.ar_condicionado_1_00_termostato}
+            data: {hvac_mode: "cool"}
+        - type: button
+          icon: mdi:fire
+          color: deep-orange
+          visibility:
+            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state: "heat"}
+          tap_action:
+            action: perform-action
+            perform_action: climate.set_hvac_mode
+            target: {entity_id: climate.ar_condicionado_1_00_termostato}
+            data: {hvac_mode: "heat"}
+        - type: button
+          icon: mdi:fire
+          color: disabled
+          visibility:
+            - {condition: state, entity: climate.ar_condicionado_1_00_termostato, state_not: "heat"}
+          tap_action:
+            action: perform-action
+            perform_action: climate.set_hvac_mode
+            target: {entity_id: climate.ar_condicionado_1_00_termostato}
+            data: {hvac_mode: "heat"}
     - type: custom:apexcharts-card
       graph_span: 2h
       update_interval: 1min
