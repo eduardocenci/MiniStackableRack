@@ -372,7 +372,7 @@ in the no-internet test. Steps:
    `devtool.py ha bg POST /api/services/script/turn_on '{"entity_id":"script.religar_modem"}'`
    — bg goes dark for ~4 min.
 5. **Automation live since 23/12/2026** (wording approved by Eduardo the same day, sample sent to
-   Casa SmokeTests): `modem_religamento.yaml` — 10 min with neither `1.1.1.1` nor `8.8.8.8` while
+   Casa SmokeTests): `modem_religamento.yaml` — 5 min (10 min until 23/12/2026, Eduardo asked for 5) with neither `1.1.1.1` nor `8.8.8.8` while
    the UDR `10.1.3.1` answers → `script.religar_modem`; next try 30 min later, at most 6 a day;
    one WhatsApp to Casa BG once the internet is back. Rules, switches and traps: globalnet
    runbook `modem-religamento`.
@@ -385,7 +385,7 @@ in the no-internet test. Steps:
 
 The automation `bg-homeassistant/packages/modem_religamento.yaml` (plan of 21/12; as built
 on 23/12 it pings `1.1.1.1`/`8.8.8.8`/the UDR from HA instead of using the UniFi integration,
-and the "ensure on" runs only after an interrupted cycle — see step 5 above):
+waits 5 min instead of 10, and the "ensure on" runs only after an interrupted cycle — see step 5 above):
 - **Trigger:** no ping to `1.1.1.1` **and** `8.8.8.8` for 10 min, and the UniFi
   integration says the UDR is up but its WAN is down.
 - **Action:** plug **off 60 s → on**.
