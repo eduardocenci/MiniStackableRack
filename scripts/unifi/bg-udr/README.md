@@ -356,7 +356,13 @@ in the no-internet test. Steps:
    plug off 14:10:55, **on 14:11:56 sent with no internet** (Tuya Local on the LAN), script
    done 14:12:06 without the retry; internet back at ~14:15:00 (bg-proxmox's tailscaled: DERP
    still failing at 14:14:56, ICMP to the internet OK at 14:15:06, DERP connected 14:15:07) —
-   **the HUMAX needs ≈3 min after power returns**. UDR WAN `ok`. **Result: PASS.** Run it by hand with
+   **the HUMAX needs ≈3 min after power returns** — ONE measurement so far. Each real
+   religamento adds one: the WhatsApp message carries "a internet voltou X min depois do
+   último religamento" (= `resync`, from `input_datetime.modem_ultimo_religamento` to
+   `binary_sensor.internet_bg` back on, ±1 min of ping resolution). If those grow toward
+   10 min, raise "Verificando retorno" (600 s) in the package. The rules cannot loop: after a
+   cycle they wait 10 min, then 30 min from the previous cycle, at most 6 a day. No extra test
+   cycles without Eduardo's OK (each cuts bg's internet ~4 min). UDR WAN `ok`. **Result: PASS.** Run it by hand with
    `devtool.py ha bg POST /api/services/script/turn_on '{"entity_id":"script.religar_modem"}'`
    — bg goes dark for ~4 min.
 5. **Automation live since 23/12/2026** (wording approved by Eduardo the same day, sample sent to
