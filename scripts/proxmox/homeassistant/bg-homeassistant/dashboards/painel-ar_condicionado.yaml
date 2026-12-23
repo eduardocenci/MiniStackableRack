@@ -157,3 +157,20 @@ section:
           stroke_dash: 4
           curve: stepline
           float_precision: 1
+    # 24 h on/off strip of the unit (the climate entity: longest history; off = grey, cool/heat in colour)
+    - type: custom:apexcharts-card
+      chart_type: timeline
+      graph_span: 24h
+      update_interval: 1min
+      header: {show: false}
+      grid_options:
+        columns: full
+        rows: 2
+      series:
+        - entity: climate.ar_condicionado_1_00
+          name: Ar 24 h
+          state_map:
+            cool: {color: "#2a78d6", label: Refrigerando}
+            heat: {color: "#eb6834", label: Aquecendo}
+            fan_only: {color: "#8e6bbf", label: Ventilando}
+            'off': {color: "#4a4a4a", label: Desligado}
