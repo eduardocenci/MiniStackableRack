@@ -9,7 +9,7 @@ Netflix, Globoplay…), esconde as entradas inúteis e desliga anúncios.
 |---|---|
 | MAC (Wi-Fi) | `60:ab:14:16:ec:a8` (LG Innotek) |
 | IP | `10.1.3.145` pelo DHCP do UDR; reserva para `10.1.3.81` a caminho (`scripts/unifi/bg-udr/`) |
-| Modelo / webOS | **ainda não identificado**: veja *Configurações → Geral → Sobre esta TV* e preencha aqui |
+| Modelo / webOS | software **05.40.97**, nome na rede `TV_JJC`; menu com barra lateral *Imagem · Som · Canais · Conexão · Geral · Segurança · Acessibilidade* = **webOS 4.x (2018–2019)**, a linha "4.x / 5.0" da tabela abaixo. Número do modelo: *Geral → Sobre esta TV → Informações da TV* (preencher) |
 | Home Assistant | **não integrada** (nenhum `media_player` LG/webOS no HA bg em 22/12/2026) |
 
 ## Achado de 22/12/2026: a TV estava sem IPv4
@@ -23,6 +23,20 @@ Correção, na própria TV:
 *Conexão*) *→ Conexão da rede Wi-Fi* → escolha a rede → **Esquecer** (ou
 Desconectar) → conecte de novo com a senha. Ou desligue a TV da tomada por 30 s.
 Depois, em *Configurações avançadas de Wi-Fi*, o IP deve ser `10.1.3.x`.
+
+## Nesta TV (webOS 4.x), na prática
+
+Foto de 22/12/2026: *Geral → Sobre esta TV*, versão 05.40.97, *Permitir Atualizações
+Automáticas* desligado, e a caixa **"Sem Sinal"** por cima de tudo.
+
+- Esta geração **não tem "Tela ao ligar"**: ao ligar a frio ela volta para a
+  última entrada, e *Início automático da tela inicial* só põe a barra de apps por
+  cima do "Sem Sinal".
+- A caixa "Sem Sinal" some com o **botão vermelho/rosa** do controle (*Mostrar/ocultar*).
+- O jeito mais fácil de não cair no HDMI: **desligar a TV com um app aberto**
+  (YouTube). Com *Quick Start+* ligado, ela volta nesse app. Se ela ficar muitas
+  horas desligada ou faltar energia, ela reinicia a frio e volta ao HDMI.
+- Para abrir **sempre** num app, só a automação do Home Assistant (seção 5).
 
 ## 1. Abrir sempre na tela inicial (ou no último app), nunca no HDMI
 
