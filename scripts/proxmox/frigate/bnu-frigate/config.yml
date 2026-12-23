@@ -677,6 +677,21 @@ cameras:
         - car
         - bus
         - motorcycle
+      filters:
+        person:
+          # 2026-12-19: the last 300 person events here ALL had top_score 0.75-0.77 - right on the global
+          # threshold 0.75 - so people far from this wide lens (box ~6-20 % of frame height) scoring a bit
+          # lower were being dropped, and with no confirmed object nothing is recorded. Lowered for this
+          # lens only; raise back toward 0.7 if timber stacks / posts start showing up as people.
+          min_score: 0.5
+          threshold: 0.65
+          # 2026-12-23 (Eduardo: "sensitivity a bit too high, recorded moments today where nothing
+          # happened"): with 0.65 a small pile of dark plywood forms behind the big lumber stack (box
+          # ~30x26 px at x 0.49-0.54, bottom y ~0.63) is a "person" scoring 0.61-0.75 - 135 events
+          # 21-23/12, ALL 30 of 23/12 (no workers on site). Real workers here also score 0.65-0.77, so
+          # the threshold stays; instead a person whose box BOTTOM-CENTER falls on that spot is dropped.
+          # If the forms are moved and something else starts showing up, re-check this mask.
+          mask: 0.48,0.6,0.55,0.6,0.55,0.66,0.48,0.66
     record:
       alerts:
         retain:
@@ -695,6 +710,11 @@ cameras:
         enabled: false
     motion:
       improve_contrast: true
+      # 2026-12-19: more sensitive than the defaults (threshold 30, contour_area 10) - motion is computed
+      # on a 100 px-tall copy of the frame, where a distant person is only a few pixels, so small
+      # movers were not producing motion boxes for the detector to look at.
+      threshold: 20
+      contour_area: 5
 objects:
   track:
     - person

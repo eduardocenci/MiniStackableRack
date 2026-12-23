@@ -482,7 +482,7 @@ A second iM9 at the canteiro adds two Frigate cameras (config.yml has the reason
 | Camera | Lens | Detect | Record | Notes |
 |---|---|---|---|---|
 | `canteiro2_pt` | PT, parked on the access behind the site shed | substream 640x480, 5 fps | HEVC main 2304x1296 | vehicles; third lens of `canteiro-alertas` in shadow (`canteiro-alertas-sombra2`) |
-| `canteiro2_fixa` | fixed, on the obra | substream 640x480, 2 fps | HEVC main | 5 days of retention until real usage is measured - workers are in view all day |
+| `canteiro2_fixa` | fixed, on the obra | substream 640x480, 2 fps | HEVC main | 5 days of retention until real usage is measured - workers are in view all day. Person filter 0.65 / min 0.5 and motion 20 / 5 since 2026-12-19 (distant workers); since 2026-12-23 a person **mask** over the small plywood-form pile behind the big lumber stack (x 0.48-0.55, y 0.60-0.66), which scored as a "person" all day — falso positivo, gravação sem nada acontecendo |
 
 `canteiro-mosaico.py` now composes **N lenses** (`SRC_FIXA`, `SRC_PT`, `SRC_FIXA2`; an empty URL
 drops a lens and the geometry follows): `mosaico` = 3840x720, `mosaico-tv` = three 640x360 tiles
