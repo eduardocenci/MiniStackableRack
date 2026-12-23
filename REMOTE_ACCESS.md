@@ -814,8 +814,8 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
   until Eduardo pressed *Sync* on the "Bento" server). On all three its entities were
   renamed `*.cencis_iphone_17_pro*` (device_tracker, notify, sensors; before:
   `…_15_pro_2`, and `…_17_pro_max_cencis_iphone_15_pro_*` on mia), and
-  `person.eduardo_cenci` follows `device_tracker.cencis_iphone_17_pro` (mia: plus
-  `device_tracker.duda`). Entity renames do **not** update the person — re-save its
+  `person.eduardo_cenci` follows `device_tracker.cencis_iphone_17_pro` (bg and mia: plus
+  `device_tracker.duda`, Eduardo's phone on the LAN — on bg confirmed by Eduardo 23/12/2026). Entity renames do **not** update the person — re-save its
   `device_trackers` with websocket `person/update`. The older `…_15_pro` registrations
   (model iPhone16,1, idle since 2026-04-21) are on no person but were not deleted. fln
   (whole rack offline on the tailnet for 86 days) was not checked or renamed. Location is sent
