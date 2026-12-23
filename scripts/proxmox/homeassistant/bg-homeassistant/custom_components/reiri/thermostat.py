@@ -120,3 +120,24 @@ def action_now(programs: dict, roles: dict, mode: str, temp: float | None,
     if role is None or role not in roles:
         return None
     return dict(programs[roles[role]]["action"][0][1])
+
+
+def v1_diffs(programs: dict, roles: dict, v1: dict) -> list[str]:
+    """What differs from the frozen v1 configuration (config_v1.json); [] = matches.
+
+    Compared: each role exists, its threshold and its action. Not compared: which pair
+    is enabled (that is the mode, which automations are allowed to change) and names."""
+    diffs = []
+    for role, want in v1["roles"].items():
+        pid = roles.get(role)
+        if pid is None:
+            diffs.append(f"{role}: missing")
+            continue
+        prog = programs[pid]
+        if prog["condition"][0].get("condition") != want["condition"]:
+            diffs.append(f"{role}: condition {prog['condition'][0].get('condition')} != {want['condition']}")
+        if round(threshold(programs, pid), 1) != round(float(want["threshold"]), 1):
+            diffs.append(f"{role}: threshold {threshold(programs, pid)} != {want['threshold']}")
+        if prog["action"][0][1] != want["action"]:
+            diffs.append(f"{role}: action {prog['action'][0][1]} != {want['action']}")
+    return diffs

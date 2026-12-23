@@ -641,7 +641,9 @@ them at night.
   AES-128-CBC handshake and a login (`.env` `BG_REIRI_HOST/_LOGIN/_PW`, Admin account).
   bg HA uses it through `custom_components/reiri`. The comfort band is NOT the unit setpoint
   (18 °C = full cooling, 24 °C = full heating) but four **interlock** programs (intertravamento,
-  rt > 21.2 on / < 21.0 off), edited from HA via `climate.ar_condicionado_1_00_termostato`.
+  rt > 21.2 on / < 21.0 off). **Frozen as config v1** (decisão Eduardo 23/12/2026, `config_v1.json`):
+  HA refuses band/setpoint changes; automations only switch the mode of
+  `climate.ar_condicionado_1_00_termostato`.
   To read it without HA, run the read-only probe
   `scripts/proxmox/homeassistant/bg-homeassistant/tools/reiri_probe.py` **on bg-proxmox**
   (it has python3 + `cryptography`; this machine cannot reach the bg LAN directly). Protocol:

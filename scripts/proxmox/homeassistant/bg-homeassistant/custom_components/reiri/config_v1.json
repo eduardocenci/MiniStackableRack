@@ -1,0 +1,13 @@
+{
+  "version": "v1",
+  "frozen": "2026-12-23",
+  "decision": "Eduardo 23/12/2026: these numbers have been working well and are realistic for the equipment; they are not altered without significant thought and his explicit approval. Automations may only switch the mode (off / cool / heat).",
+  "point": "dcpa1:1-00001",
+  "band": {"low": 21.0, "high": 21.2},
+  "roles": {
+    "cool_on":  {"program": "intl1", "name": "Ligar Refrigeração",    "condition": ">", "threshold": 21.2, "action": {"stat": "on", "mode": "C", "sp": 18}},
+    "cool_off": {"program": "intl2", "name": "Desligar Refrigeração", "condition": "<", "threshold": 21.0, "action": {"stat": "off"}},
+    "heat_on":  {"program": "intl3", "name": "Ligar Aquecimento",     "condition": "<", "threshold": 21.0, "action": {"stat": "on", "mode": "H", "sp": 24}},
+    "heat_off": {"program": "intl4", "name": "Desligar Aquecimento",  "condition": ">", "threshold": 21.2, "action": {"stat": "off"}}
+  }
+}
