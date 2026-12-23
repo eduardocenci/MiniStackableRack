@@ -808,13 +808,20 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
   `device_tracker.duda`, `source_type: router` — went `home` within 5 s of the
   entry being created while the phone sat on SSID `Cenci`). `person.eduardo_cenci`
   = `device_tracker.duda` + the Companion-app tracker
-  `device_tracker.cencis_iphone_15_pro_2` (that `mobile_app` registration is model
-  `iPhone18,2` = the 17 Pro Max; its device and config-entry title were renamed
-  "Cenci's iPhone 17 Pro Max" in HA, entity ids left as they were). The older
-  `…_15_pro` registration (model iPhone16,1, idle since 2026-04-21) was dropped
-  from the person but its entry was not deleted. The `mobile_app` trackers report
-  `unknown` on every site (the app never sends a location) — LAN presence via
-  iphonedetect is the one that actually works.
+  `device_tracker.cencis_iphone_17_pro`. **Eduardo's Companion app (23/12/2026)**:
+  the phone (model `iPhone18,2`) is named "Cenci's iPhone 17 Pro" in the app and is
+  registered on bg, bnu and mia (bg only since 23/12/2026: the app had no bg server
+  until Eduardo pressed *Sync* on the "Bento" server). On all three its entities were
+  renamed `*.cencis_iphone_17_pro*` (device_tracker, notify, sensors; before:
+  `…_15_pro_2`, and `…_17_pro_max_cencis_iphone_15_pro_*` on mia), and
+  `person.eduardo_cenci` follows `device_tracker.cencis_iphone_17_pro` (mia: plus
+  `device_tracker.duda`). Entity renames do **not** update the person — re-save its
+  `device_trackers` with websocket `person/update`. The older `…_15_pro` registrations
+  (model iPhone16,1, idle since 2026-04-21) are on no person but were not deleted. fln
+  (whole rack offline on the tailnet for 86 days) was not checked or renamed. Location is sent
+  "Always"; on 23/12/2026 the first bg fix came with *Precise Location* off (±4.7 km,
+  which HA adds to the zone radius → `home` anywhere within ~4.8 km), then Eduardo
+  turned Precise on. LAN presence via iphonedetect stays the reliable home signal.
 - **mia-proxmox cannot resolve public DNS names** (2026-09-05): its
   `/etc/resolv.conf` is Tailscale-managed and lists only `100.100.100.100`
   (MagicDNS); `getent hosts updates.smlight.tech` fails while `ping 8.8.8.8`
