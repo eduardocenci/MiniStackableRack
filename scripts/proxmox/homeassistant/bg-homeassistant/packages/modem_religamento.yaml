@@ -1,33 +1,387 @@
-# Religamento do modem (bg): power-cycle the Claro HUMAX through the Tuya plug "Tomada Modem"
-# (Tuya Local, LAN only — scripts/unifi/bg-udr/README.md → Modem power-cycle).
-# The whole sequence runs inside HA because, once the modem is off, bg has no internet and the
-# tailnet cannot reach HA to send the "on". Only the HUMAX is on this plug, never the UDR.
-# Tuya Local shows the commanded state for ~5 s, so the state is re-read 10 s after "on" and the
-# "on" is sent once more if the plug is not on (TUYA_LOCAL.md).
-# The automation (trigger: UDR answers, 1.1.1.1 and 8.8.8.8 fail for 10 min) is not here yet:
-# its WhatsApp wording waits for Eduardo's OK.
+# ──────────────────────────────────────────────────────────────────────────────
+# Modem — religamento automático do HUMAX (bg-homeassistant)
+# Deploy to: /config/packages/modem_religamento.yaml
+#
+# O modem Claro HUMAX HGB10R-02 (bridge desde 22/12/2026) às vezes trava com a internet fora e só
+# volta quando alguém corta a energia (18–21/12/2026: 3 dias sem internet). Ele é alimentado pela
+# "Tomada Modem" (Tuya 16 A, 10.1.3.72, switch.tomada_modem, Tuya Local na rede local — funciona
+# sem internet). SÓ o HUMAX fica nela: NUNCA o UDR, o Proxmox ou o Pi.
+# Ciclo real testado em 23/12/2026: tomada religada 11:11:56, internet de volta ~11:15:00
+# (≈3 min para o HUMAX ressincronizar). scripts/unifi/bg-udr/README.md → Modem power-cycle.
+#
+# A REGRA, em ordem (sensor.modem_religamento diz a linha; sensor.modem_religamento_motivo explica):
+#   1. ciclo em andamento                          -> Religando
+#   2. input_boolean.modem_religamento_ativo off   -> Desativado
+#   3. 1.1.1.1 ou 8.8.8.8 respondem                -> Normal
+#   4. sem internet há menos de 10 min             -> Confirmando queda
+#   5. o UDR 10.1.3.1 não responde                 -> Roteador fora   (a culpa não é do modem)
+#   6. ciclo feito há menos de 10 min              -> Verificando retorno
+#   7. 6 religamentos hoje                         -> Limite do dia
+#   8. a tomada não responde na rede local         -> Tomada sem rede
+#   9. a tomada foi desligada por alguém           -> Tomada desligada (não religa por conta própria)
+#  10. 1ª tentativa, ou 30 min desde a anterior    -> Religar agora    (única linha que age)
+#  11. senão                                       -> Aguardando nova tentativa
+#
+# O CICLO (script.religar_modem, também para uso manual): desliga, 60 s, religa e confirma.
+# O AVISO: sem internet o WhatsApp não sai (WAHA fica em bnu, pelo tailnet), então a mensagem vai
+# UMA vez, quando a internet volta, para o Casa BG: quando caiu, quando voltou, quantas vezes
+# religou e quanto o modem levou depois do último religamento.
+# TESTE: input_boolean.modem_avisos_em_teste manda os avisos para o Casa SmokeTests com [TESTE].
+#
+# Tuya Local mostra o estado PEDIDO por ~5 s: toda confirmação relê a tomada 10 s depois.
+# Depois de falta de energia a tomada volta ligada sozinha (comportamento ao ligar = on).
+# Reusa rest_command.send_whatsapp_bg (whatsapp.yaml), !secret whatsapp_group_jid e
+# !secret whatsapp_smoketest_jid.
+# ──────────────────────────────────────────────────────────────────────────────
+
+input_boolean:
+  modem_religamento_ativo:
+    name: "Modem · religamento automático"
+    icon: mdi:restart
+  modem_ciclo_em_andamento:
+    name: "Modem · ciclo em andamento"
+    icon: mdi:power-cycle
+  modem_avisos_em_teste:
+    name: "Modem · avisos só no grupo de teste"
+    icon: mdi:test-tube
+
+input_number:
+  modem_religamentos_na_queda:
+    name: "Modem · religamentos nesta queda"
+    icon: mdi:counter
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+  modem_religamentos_hoje:
+    name: "Modem · religamentos hoje"
+    icon: mdi:counter
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+  modem_religamentos_total:
+    name: "Modem · religamentos desde o início"
+    icon: mdi:counter
+    min: 0
+    max: 100000
+    step: 1
+    mode: box
+
+input_datetime:
+  modem_ultimo_religamento:
+    name: "Modem · último religamento (tomada religada)"
+    icon: mdi:clock-outline
+    has_date: true
+    has_time: true
+  modem_offline_desde:
+    name: "Modem · internet fora desde"
+    icon: mdi:clock-alert-outline
+    has_date: true
+    has_time: true
+
+input_text:
+  modem_ultimo_resultado:
+    name: "Modem · resultado do último religamento"
+    icon: mdi:text-box-check-outline
+    max: 255
+
+command_line:
+  - binary_sensor:
+      name: "Internet 1.1.1.1"
+      unique_id: bg_internet_1111
+      device_class: connectivity
+      command: "ping -c 3 -W 2 1.1.1.1 >/dev/null 2>&1 && echo ON || echo OFF"
+      payload_on: "ON"
+      payload_off: "OFF"
+      scan_interval: 60
+      command_timeout: 15
+  - binary_sensor:
+      name: "Internet 8.8.8.8"
+      unique_id: bg_internet_8888
+      device_class: connectivity
+      command: "ping -c 3 -W 2 8.8.8.8 >/dev/null 2>&1 && echo ON || echo OFF"
+      payload_on: "ON"
+      payload_off: "OFF"
+      scan_interval: 60
+      command_timeout: 15
+  # O UDR responde = a rede da casa está de pé e o problema é do lado do modem.
+  - binary_sensor:
+      name: "Roteador UDR na rede"
+      unique_id: bg_udr_na_rede
+      device_class: connectivity
+      command: "ping -c 3 -W 2 10.1.3.1 >/dev/null 2>&1 && echo ON || echo OFF"
+      payload_on: "ON"
+      payload_off: "OFF"
+      scan_interval: 60
+      command_timeout: 15
+  - binary_sensor:
+      name: "Tomada Modem na rede"
+      unique_id: bg_tomada_modem_na_rede
+      device_class: connectivity
+      command: "ping -c 3 -W 2 10.1.3.72 >/dev/null 2>&1 && echo ON || echo OFF"
+      payload_on: "ON"
+      payload_off: "OFF"
+      scan_interval: 60
+      command_timeout: 15
+
+template:
+  - binary_sensor:
+      - name: "Internet BG"
+        unique_id: bg_internet
+        device_class: connectivity
+        state: >-
+          {{ is_state('binary_sensor.internet_1_1_1_1', 'on')
+             or is_state('binary_sensor.internet_8_8_8_8', 'on') }}
+      # Queda confirmada: 10 min sem 1.1.1.1 nem 8.8.8.8.
+      - name: "Internet BG fora"
+        unique_id: bg_internet_fora
+        device_class: problem
+        state: "{{ is_state('binary_sensor.internet_bg', 'off') }}"
+        delay_on: "00:10:00"
+
+  - sensor:
+      # A DECISÃO. O executor só age em "Religar agora".
+      - name: "Modem religamento"
+        unique_id: bg_modem_religamento
+        icon: mdi:router-network-wireless
+        state: >
+          {% set n = states('input_number.modem_religamentos_na_queda') | int(0) %}
+          {% set desde = as_timestamp(now())
+             - (state_attr('input_datetime.modem_ultimo_religamento', 'timestamp') | float(0)) %}
+          {% if is_state('input_boolean.modem_ciclo_em_andamento', 'on') %}Religando
+          {% elif not is_state('input_boolean.modem_religamento_ativo', 'on') %}Desativado
+          {% elif is_state('binary_sensor.internet_bg', 'on') %}Normal
+          {% elif not is_state('binary_sensor.internet_bg_fora', 'on') %}Confirmando queda
+          {% elif not is_state('binary_sensor.roteador_udr_na_rede', 'on') %}Roteador fora
+          {% elif n > 0 and desde < 600 %}Verificando retorno
+          {% elif states('input_number.modem_religamentos_hoje') | int(0) >= 6 %}Limite do dia
+          {% elif states('switch.tomada_modem') not in ['on', 'off']
+                  or not is_state('binary_sensor.tomada_modem_na_rede', 'on') %}Tomada sem rede
+          {% elif is_state('switch.tomada_modem', 'off') %}Tomada desligada
+          {% elif n == 0 or desde >= 1800 %}Religar agora
+          {% else %}Aguardando nova tentativa
+          {% endif %}
+
+      - name: "Modem religamento motivo"
+        unique_id: bg_modem_religamento_motivo
+        icon: mdi:comment-question-outline
+        state: >
+          {% set d = states('sensor.modem_religamento') %}
+          {% set ult = state_attr('input_datetime.modem_ultimo_religamento', 'timestamp') | float(0) %}
+          {{ {
+            'Religando': 'Cortando e devolvendo a energia do modem.',
+            'Desativado': 'O religamento automático está desligado na chave.',
+            'Normal': 'A internet responde.',
+            'Confirmando queda': 'Sem internet; espero 10 min antes de religar o modem.',
+            'Roteador fora': 'Nem o roteador UDR responde: o problema não é o modem.',
+            'Verificando retorno': 'Modem religado; o HUMAX leva ~3 min para a internet voltar.',
+            'Limite do dia': 'Já religuei 6 vezes hoje; volto a tentar depois da meia-noite.',
+            'Tomada sem rede': 'A tomada do modem não responde na rede local: não dá para religar agora.',
+            'Tomada desligada': 'Alguém desligou a tomada do modem; não religo por conta própria.',
+            'Religar agora': 'Queda confirmada com o roteador de pé: religar o modem.',
+            'Aguardando nova tentativa': 'O último religamento não resolveu. Próximo às '
+              ~ ((ult + 1800) | timestamp_custom('%H:%M', true)) ~ '.'
+          }.get(d, 'Aguardando dados.') }}
 
 script:
-  religar_modem:
-    alias: "Religar modem (HUMAX)"
-    icon: mdi:restart
-    mode: single
+  modem_avisar:
+    alias: "Modem · avisar no WhatsApp"
+    icon: mdi:whatsapp
+    mode: queued
+    fields:
+      mensagem:
+        description: "Texto da mensagem"
+        required: true
+        selector:
+          text:
+    variables:
+      grupo: !secret whatsapp_group_jid
+      grupo_teste: !secret whatsapp_smoketest_jid
+      em_teste: "{{ is_state('input_boolean.modem_avisos_em_teste', 'on') }}"
     sequence:
-      - action: switch.turn_off
-        target:
-          entity_id: switch.tomada_modem
-      - delay: "00:01:00"
+      # A internet acabou de voltar: o tailnet até o WAHA pode levar um pouco. Até 5 tentativas.
+      - repeat:
+          sequence:
+            - action: rest_command.send_whatsapp_bg
+              continue_on_error: true
+              response_variable: resp
+              data:
+                number: "{{ grupo_teste if em_teste else grupo }}"
+                message: "{{ ('[TESTE] ' if em_teste else '') ~ mensagem }}"
+            - if: "{{ not (resp is defined and resp.status is defined and resp.status < 300) }}"
+              then:
+                - delay: "00:01:00"
+          until: "{{ (resp is defined and resp.status is defined and resp.status < 300) or repeat.index >= 5 }}"
+
+  # Uma tentativa CONFIRMADA de ligar a tomada (relê 10 s depois do comando).
+  modem_devolver_energia:
+    alias: "Modem · devolver a energia ao modem"
+    icon: mdi:power-plug
+    mode: queued
+    sequence:
       - action: switch.turn_on
+        continue_on_error: true
         target:
           entity_id: switch.tomada_modem
       - delay: "00:00:10"
-      - if:
-          - condition: not
-            conditions:
-              - condition: state
-                entity_id: switch.tomada_modem
-                state: "on"
+      - wait_template: "{{ is_state('switch.tomada_modem', 'on') }}"
+        timeout: "00:00:20"
+        continue_on_timeout: true
+      - if: "{{ is_state('switch.tomada_modem', 'on') }}"
         then:
-          - action: switch.turn_on
+          - action: input_datetime.set_datetime
             target:
-              entity_id: switch.tomada_modem
+              entity_id: input_datetime.modem_ultimo_religamento
+            data:
+              timestamp: "{{ as_timestamp(now()) }}"
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.modem_ciclo_em_andamento
+
+  # O ciclo. Roda inteiro no HA: com o modem desligado ninguém de fora alcança o HA.
+  religar_modem:
+    alias: "Religar modem (HUMAX)"
+    description: "Desliga a tomada do modem por 60 s e religa, confirmando. bg fica ~4 min sem internet."
+    icon: mdi:restart
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.modem_ciclo_em_andamento
+      - action: switch.turn_off
+        continue_on_error: true
+        target:
+          entity_id: switch.tomada_modem
+      - delay: "00:00:10"
+      - wait_template: "{{ is_state('switch.tomada_modem', 'off') }}"
+        timeout: "00:00:20"
+        continue_on_timeout: true
+      - variables:
+          cortou: "{{ wait.completed }}"
+      - delay: "00:00:50"
+      # Insiste por ~5 min; depois a automação de garantia assume.
+      - repeat:
+          sequence:
+            - action: script.modem_devolver_energia
+          until: "{{ is_state('input_boolean.modem_ciclo_em_andamento', 'off') or repeat.index >= 10 }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.modem_ultimo_resultado
+        data:
+          value: >-
+            {{ now().strftime('%d/%m %H:%M') }}:
+            {{ 'tomada desligou e religou' if cortou else 'a tomada não confirmou que desligou' }}
+            {{- '' if is_state('input_boolean.modem_ciclo_em_andamento', 'off') else '; NÃO confirmou que religou' }}
+
+automation:
+  # Executor: não decide nada, só obedece. O time_pattern cobre uma borda perdida.
+  - id: bg_modem_religamento_executor
+    alias: "Modem: religar quando a decisão mandar"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: sensor.modem_religamento
+        to: "Religar agora"
+      - trigger: time_pattern
+        minutes: "/5"
+    conditions:
+      - condition: state
+        entity_id: sensor.modem_religamento
+        state: "Religar agora"
+    actions:
+      - if: "{{ states('input_number.modem_religamentos_na_queda') | int(0) == 0 }}"
+        then:
+          - action: input_datetime.set_datetime
+            target:
+              entity_id: input_datetime.modem_offline_desde
+            data:
+              timestamp: "{{ as_timestamp(states.binary_sensor.internet_bg.last_changed) }}"
+      - action: input_number.increment
+        target:
+          entity_id:
+            - input_number.modem_religamentos_na_queda
+            - input_number.modem_religamentos_hoje
+            - input_number.modem_religamentos_total
+      - action: script.religar_modem
+
+  # Ciclo interrompido (HA reiniciou no meio): a tomada do modem nunca pode ficar desligada.
+  - id: bg_modem_religamento_garantir_tomada
+    alias: "Modem: garantir tomada ligada depois de ciclo interrompido"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/1"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.modem_ciclo_em_andamento
+        state: "on"
+      - condition: state
+        entity_id: script.religar_modem
+        state: "off"
+      - condition: template
+        value_template: "{{ states('switch.tomada_modem') in ['on', 'off'] }}"
+    actions:
+      - action: script.modem_devolver_energia
+      - condition: state
+        entity_id: input_boolean.modem_ciclo_em_andamento
+        state: "off"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.modem_ultimo_resultado
+        data:
+          value: "{{ now().strftime('%d/%m %H:%M') }}: ciclo interrompido; tomada religada depois"
+
+  # A volta: um aviso só, já com o tempo fora, e zera a queda.
+  - id: bg_modem_religamento_volta
+    alias: "Modem: avisar quando a internet voltar depois de religar"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.internet_bg
+        to: "on"
+        for: "00:01:00"
+    conditions:
+      - condition: numeric_state
+        entity_id: input_number.modem_religamentos_na_queda
+        above: 0
+    actions:
+      - variables:
+          n: "{{ states('input_number.modem_religamentos_na_queda') | int(0) }}"
+          caiu: "{{ state_attr('input_datetime.modem_offline_desde', 'timestamp') | float(0) }}"
+          voltou: "{{ as_timestamp(states.binary_sensor.internet_bg.last_changed) }}"
+          ult: "{{ state_attr('input_datetime.modem_ultimo_religamento', 'timestamp') | float(0) }}"
+          fora_min: "{{ ((voltou - caiu) / 60) | round(0) | int }}"
+          fora: >-
+            {% set m = fora_min | int %}
+            {{ (m // 60) ~ ' h ' ~ (m % 60) ~ ' min' if m >= 60 else m ~ ' min' }}
+          resync: "{{ ((voltou - ult) / 60) | round(0) | int }}"
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.modem_religamentos_na_queda
+        data:
+          value: 0
+      - action: script.modem_avisar
+        data:
+          mensagem: >-
+            🔌 Internet BG: caiu em {{ caiu | timestamp_custom('%d/%m às %H:%M', true) }} e voltou às
+            {{ voltou | timestamp_custom('%H:%M', true) }} ({{ fora }} fora). Religuei o modem
+            {{ n }} {{ 'vez' if n == 1 else 'vezes' }}; a internet voltou {{ resync }} min depois
+            do último religamento.
+
+  - id: bg_modem_religamento_zerar_dia
+    alias: "Modem: zerar religamentos do dia"
+    triggers:
+      - trigger: time
+        at: "00:00:00"
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.modem_religamentos_hoje
+        data:
+          value: 0

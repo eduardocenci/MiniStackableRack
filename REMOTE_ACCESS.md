@@ -632,6 +632,10 @@ them at night.
 
 ### BG site specifics (learned 2026-10-29)
 
+- **bg HA can hang in `NOT_RUNNING` after a boot** waiting for the `smlight` integration
+  (SLZB-06 over Wi-Fi, slow web API) — seen 23/12/2026 for 20+ min; automations (incl. the
+  modem religamento) do not run meanwhile. Check `devtool.py ha bg GET /api/config` → `state`;
+  the system log says `Waiting for integrations to complete setup: smlight`.
 - **bg-proxmox is the bg LAN's door to the tailnet** (`10.1.3.20`
   static since the UDR cutover of 22/12/2026, before `192.168.0.120`; firewall off): bg HA and the TV cannot originate to the tailnet,
   so bg-proxmox re-serves bnu services on its LAN IP — `waha-proxy.service`

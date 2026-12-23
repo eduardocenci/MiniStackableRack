@@ -10,7 +10,17 @@ Reach it as in `REMOTE_ACCESS.md` (`devtool.py ha bg …`).
 | `whatsapp.yaml` | `script.notify_whatsapp_bg` → WAHA on bnu through bg-proxmox `10.1.3.20:3001` → the **Casa BG** WhatsApp group; switch `input_boolean.notify_whatsapp` |
 | `canteiro_na_tv.yaml` | ARA canteiro mosaic on the Samsung TV `10.1.3.80` (go2rtc via bg-proxmox `10.1.3.20:1984`) |
 | `battery_alerts.yaml` | **Pilhas fracas / bateria baixa** (since 23/12/2026): every Zigbee battery device → Casa BG, more often the lower it gets (≤25 % Mondays, ≤15 % Mon/Wed/Fri, ≤10 % daily, ≤5 % 10:00 + 19:00, "sem resposta" daily). Porta Sala gets "~N semanas" from `sensor.porta_sala_semanas_de_pilha` (3-week drop rate) |
-| `modem_religamento.yaml` | **Religamento do modem** (since 23/12/2026): `script.religar_modem` = Tuya Local plug `switch.tomada_modem` off 60 s → on, the HUMAX cable modem only; bg is offline ~4 min. Tested 23/12 (PASS). The automatic trigger is not written yet — `scripts/unifi/bg-udr/README.md` → *Modem power-cycle* |
+| `modem_religamento.yaml` | **Religamento do modem** (since 23/12/2026): 10 min sem internet (`1.1.1.1` e `8.8.8.8`) com o UDR de pé → `script.religar_modem` (Tuya Local `switch.tomada_modem` off 60 s → on, só o HUMAX); 30 min entre tentativas, máx. 6/dia; um WhatsApp ao Casa BG quando a internet volta (`input_boolean.modem_avisos_em_teste` → SmokeTests). Runbook globalnet `modem-religamento` |
+
+Secrets used (`/config/secrets.yaml`, live copy of the root `.env`): `waha_api_key`,
+`whatsapp_group_jid` (Casa BG), `whatsapp_smoketest_jid` (= `SMOKETESTS_WHATSAPP_GROUP_JID`,
+added 23/12/2026).
+
+**Boot trap (23/12/2026):** the `smlight` integration (SLZB-06 diagnostics) can hang in setup
+when the gateway's web API is slow over Wi-Fi (6–10 s answers), and HA then stays `NOT_RUNNING`
+(`GET /api/config` → `state`) — automations and template entities do not start until it ends;
+it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
+(`setup_error`); ZHA itself is unaffected.
 
 ## Other devices
 - Zigbee: ZHA on the SLZB-06 (`socket://10.1.3.12:6638`, channel 20). Porta Sala (Third Reality 3RDS17BZ,
