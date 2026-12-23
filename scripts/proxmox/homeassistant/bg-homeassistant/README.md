@@ -41,7 +41,10 @@ it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
 - **Em casa = Wi-Fi.** `person.eduardo_cenci` = `device_tracker.duda` (iphonedetect: his iPhone on the
   bg Wi-Fi, `consider_home` 5 min) + `device_tracker.cencis_iphone_17_pro` (Companion app GPS,
   Location *Always* + *Precise*). A router tracker that says `home` wins over GPS; when it says
-  `not_home`, the person follows the GPS tracker.
+  `not_home`, the person follows the GPS tracker. **Jorge the same way** (since 23/12/2026):
+  `person.jorge_cenci` = `device_tracker.jorge` (Wi-Fi) + `device_tracker.iphone_de_jorge`
+  (Companion app, location *Always*, precise fixes). Family presence at every home is Wi-Fi only
+  (Eduardo, 23/12/2026); GPS is for distance / arrival ETA.
 - **`zone.home` "Bento" is not centred on the building** (a precise fix taken inside it on
   23/12/2026 was ~470 m from the zone centre). Eduardo chose to leave it; with the Wi-Fi as the home
   signal it does not matter. A 2 km home radius was rejected: GPS would then say `home` anywhere
