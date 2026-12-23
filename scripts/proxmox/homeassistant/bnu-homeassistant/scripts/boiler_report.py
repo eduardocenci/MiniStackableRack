@@ -383,7 +383,7 @@ def main():
         target_temp = wh_r.json().get("attributes", {}).get("temperature")
 
     # Build list of 13 calendar months (oldest first, current last)
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(tz=local_tz)
     months = []
     for i in range(12, -1, -1):
         m = now.month - i
