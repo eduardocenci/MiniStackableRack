@@ -328,7 +328,21 @@ Tuya Local README warns that many Tuya devices stop answering locally after a
 long time without reaching the Tuya servers, which is exactly the state a hung
 modem causes. This was not tested at bnu.
 
-**For bg, recommended: a Zigbee plug on bg's ZHA (SLZB-06), driven by HA.**
+**Decided (Eduardo, 22/12/2026): a Wi-Fi Tuya plug through Tuya Local**, `local_key`
+read once from the cloud, control on the LAN only (the default of `TUYA_LOCAL.md`).
+The Zigbee option below stays as the fallback if the plug stops answering locally
+in the no-internet test. Steps:
+1. On site: only the HUMAX on the plug (never the UDR); pair in Smart Life on
+   `netvirtuaapt302` (2.4 GHz); power-on state after a power loss = **On**.
+2. Claude: fixed IP `10.1.3.72` (`tomada-modem`) in `fixed-ips.tsv`; check TCP 6668;
+   install Tuya Local on bg HA (one HA restart); Eduardo's QR scan; add the plug
+   without the key passing through the session; row in `TUYA_LOCAL.md`.
+3. **Test with the UDR's WAN cable out for 30+ min** (Eduardo's OK): switch the plug
+   from HA during that time. This is the risk the Tuya Local README names.
+4. Claude: `modem_religamento.yaml` as below (trigger: UDR `10.1.3.1` answers, `1.1.1.1`
+   and `8.8.8.8` fail for 10 min; this needs no UniFi integration in HA).
+
+**Earlier recommendation (21/12): a Zigbee plug on bg's ZHA (SLZB-06), driven by HA.**
 - It needs no cloud and no `local_key`, and no Wi-Fi.
 - It does need bg-proxmox, HA and the SLZB-06 up; all three stayed up through
   18–21/12.
