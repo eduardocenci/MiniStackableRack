@@ -13,7 +13,7 @@ listens on the LXC).
 | Services | `frigate.service`, `go2rtc.service` (Frigate's internal go2rtc — its config is generated from `config.yml`'s `go2rtc:` block), `nginx.service` |
 | Logs | `/dev/shm/logs/frigate/current`, `/dev/shm/logs/go2rtc/current` |
 | Memory | **8 GB since 2026-11-28** (`pct set 105 -memory 8192`, live — two more cameras and a third mosaic lens). Before: **6 GB since 2026-11-16** (`pct set 105 -memory 6144` on bnu-proxmox, live; was 4 GB). At 4 GB the LXC sat on its limit all day with the 512 MB swap full, and the kernel killed the mosaic composer 21 times on 2026-11-16 (15 at the service's own 1.2 GB cap, 6 at the LXC limit) |
-| Media | `/media/frigate` on the LXC root disk — **104 GB since 2026-11-28** (`pct resize 105 rootfs +40G`, online — recordings of the second canteiro camera). Before: **64 GB since 2026-10-23** (`pct resize 105 rootfs +40G` on bnu-proxmox, online, no restart; was 24 GB and 80 % full). Recordings are event-gated (alerts/detections, 10 days, `mode: all`), no continuous retention — see *Recording & retention* below for what that really keeps |
+| Media | `/media/frigate` on the LXC root disk — **104 GB since 2026-11-28** (`pct resize 105 rootfs +40G`, online — recordings of the second canteiro camera). Before: **64 GB since 2026-10-23** (`pct resize 105 rootfs +40G` on bnu-proxmox, online, no restart; was 24 GB and 80 % full). Recordings are event-gated (alerts/detections, 10 days, `mode: all`) plus **1 day of motion segments on the 8 house cameras** (since 2026-12-23) and on `canteiro2_pt`, and **1 day continuous on the four `*_reserva` substream cameras** (since 2026-12-01) — see *Recording & retention* below for what that really keeps |
 | ffmpeg | bundled at `/usr/lib/ffmpeg/7.0/bin` (not in `PATH`) |
 | Detector | CPU tflite `/models/cpu_model.tflite` — its labelmap has **no `truck`** (config warning if tracked; trucks come through as `car`); the OpenVINO CPU plugin fails to load in this LXC. **The truck TYPE on the canteiro (caçamba · munck · poliguindaste com caçamba (para retirar entulho) · carroceria · prancha · betoneira · bomba — V3 on recording frames since 29/10/2026 18:56) is not decided here** — see *Consumers* |
 | Consumers of the `canteiro` events | **`canteiro-alertas`** on bnu-raspberrypi — asks the OpenAI Decisions API about every vehicle event ≥ 10 s and posts one WhatsApp alert per truck to the obra group (runbook globalnet `docs/runbooks/canteiro-alertas.md` — globalnet#57, open; verdicts in `/var/lib/canteiro-alertas/alertas.jsonl`; code `scripts/raspberry-pi/bnu-raspberrypi/canteiro-alertas/` (PR #45 merged 29/10/2026; engine home-ara#210, gallery/V3 PR #52)); `canteiro-diario` (20:15 evidence pack for the Diário de Obra; 00:40 full-resolution vehicle photos of the four lenses → private Drive folder `CeuAzulInterno/Veiculos`, the long-term copy of what Frigate forgets in ~10 days); `canteiro-vigia` (empty-site watch); HA `frigate_whatsapp.py` (raw alerts only while the canteiro LAN is empty). Before answering "what did the camera see / which truck", read these, not only this file. **The recording clock**: `canteiro-alertas` and `canteiro-watchdog` read the `DD-MM-AAAA HH:MM:SS` the iM9 burns into each recorded frame (home-ara `canteiro.relogio`) — a record ffmpeg that kept running through a source switch stamped segments ~9 s late on 21/12/2026 (truck alert missed); the watchdog warns SmokeTests (⏱️) and the remedy is to kill that lens's record ffmpeg here (Frigate respawns it) — `scripts/raspberry-pi/bnu-raspberrypi/canteiro-watchdog/README.md` |
@@ -56,6 +56,31 @@ no motion-only video (`motion.days: 0`); **alerts** (review labels `person`,
 bus, motorcycle, bicycle) kept **10 days**, `mode: all` (every segment of the
 event window, motion or not), 5 s before / 10 s after. Snapshots 10 days.
 
+**Exception — the 8 house cameras (`frente_*`, `lateral_*`, `fundos_overview`, since 2026-12-23)**:
+keep every segment **with motion** for 1 day (`record: *house_motion_record` → `motion.days: 1`)
+on top of the 10-day events. Why: with the family away from 22/12/2026 10:30 there was not one
+person/car event for 30 h, so Frigate kept no video at all, and the UI timeline showed "No motion
+data found" (the motion graph is read from saved recording segments, so with none saved it is empty).
+Eduardo: "yes" to motion recording of the house cameras. Cost: the 8 record at ~2.4 GB/h when
+continuous (the doorbell `frente_campainha` alone ~1 GB/h; `/api/recordings/storage` →
+`bandwidth`); motion-only is a fraction — measured after the deploy, see *Sizing* below.
+If nothing is recorded on a house camera, check first whether anything happened (HA
+`input_text.family_presence_last_announced`, the events list) before suspecting Frigate.
+
+**Backup record of the 4 canteiro lenses — `canteiro_reserva`, `canteiro_fixa_reserva`,
+`canteiro2_pt_reserva`, `canteiro2_fixa_reserva` (since 2026-12-01, Eduardo: "de todas lentes
+intelbras da obra (as 4)")**: four extra Frigate cameras on the 640×480 H264 **substreams**
+(`rtsp://127.0.0.1:8554/<lens>_sub`), detect off (the `detect` role is just the decoder Frigate
+requires — no events, no detector load), **continuous 1 day**. Why: the iM9 sometimes stops sending
+video on a main stream for 30 s – 6 min while the sub keeps going; detection (on the sub) still opens
+the alert but the record process (on the main) writes segments without video that Frigate discards
+("Invalid or missing video stream in segment … Discarding"). On 2026-12-01 16:27–16:31 a mixer
+truck (betoneira) on `canteiro_fixa` had an alert and no recording. The reserva copy is the
+low-res fallback for such a hole: `/api/canteiro_fixa_reserva/recordings?after&before`. ~65–95 MB/h
+each (~2 GB/day, ~8 GB for the four; measured 2026-12-23). Pulls the same restream as the main
+cameras' detect, so no extra Starlink upload. These cameras lived only in the live config until
+2026-12-23 (a deploy from `main` would have removed them); now mirrored here.
+
 **Exception — `canteiro2_pt` (2nd iM9, PT lens on the access, since 2026-11-30)**: keeps
 every segment **with motion** for 1 day (`record.motion.days: 1`) on top of the 10-day
 events, and runs `motion.lightning_threshold: 1.0`. Why: a truck close to that lens fills
@@ -81,6 +106,13 @@ python scripts/devtool.py guest bnu 105 "df -h /media/frigate; curl -s http://12
 ```
 
 (`usage` = MB on disk per camera, `bandwidth` = MB/h while recording.)
+
+**Sizing of the house motion segments (2026-12-23, first 12 min after the deploy, night, house
+empty)**: 101–131 s of segments per camera, ~35 MB for the 8 (the doorbell ~13 MB of it) ≈
+175 MB/h ≈ 4 GB/day at that rate; daytime (sun, wind in the palms) will be higher. Disk was 80 %
+(21 GB free). Re-measure after a full day with the same `recordings?after&before` call; if the
+disk runs short Frigate deletes the oldest recordings first (canteiro events included), so then
+drop `motion.days` on `frente_campainha` first.
 
 **Sizing (2026-10-23)**: all cameras ≈ 2 GB/day event-gated; **the canteiro
 is ~2/3 of it** (~1.2 GB/day, 1.7–2 h of segments per workday, ~600 MB/h on
