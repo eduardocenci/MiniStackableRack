@@ -1,1 +1,0 @@
-*/50 * * * * root curl -s http://localhost:11434/api/generate -d @/etc/ollama-warmup.json -o /dev/null
