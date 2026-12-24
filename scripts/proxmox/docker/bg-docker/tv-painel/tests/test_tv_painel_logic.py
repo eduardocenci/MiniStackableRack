@@ -52,5 +52,16 @@ class Logic(unittest.TestCase):
         self.assertEqual(logic.band_color_key(21.1, 21.0, 21.2), "in")
 
 
+
+class Ago(unittest.TestCase):
+    def test_ago(self):
+        import datetime as dt
+        from logic import ago
+        self.assertEqual(ago(20), "agora")
+        self.assertEqual(ago(12 * 60 + 5), "há 12 min")
+        self.assertEqual(ago(3 * 3600 + 100), "há 3 h")
+        self.assertEqual(ago(30 * 3600, dt.datetime(2026, 12, 22, 10, 27)), "22/12")
+
+
 if __name__ == "__main__":
     unittest.main()

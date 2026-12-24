@@ -84,3 +84,15 @@ def rotation(elapsed_s: float, n: int, period_s: float) -> tuple[int, float]:
 
 def comma(x: float, d: int = 1) -> str:
     return f"{x:.{d}f}".replace(".", ",")
+
+
+def ago(age_s: float, start: "dt.datetime | None" = None) -> str:
+    """Event age for the Últimos Eventos labels: 'agora', 'há 12 min', 'há 3 h', then the date 'DD/MM'."""
+    m = int(max(0, age_s) // 60)
+    if m < 1:
+        return "agora"
+    if m < 60:
+        return f"há {m} min"
+    if m < 24 * 60:
+        return f"há {m // 60} h"
+    return start.strftime("%d/%m") if start is not None else f"há {m // 1440} d"

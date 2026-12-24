@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import datetime as dt
 import json
 import os
 import signal
@@ -33,7 +34,10 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageSequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from logic import rotation  # noqa: E402
+from logic import ago, rotation  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+TZ = ZoneInfo(os.environ.get("TZ", "America/Sao_Paulo"))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.environ.get("WORK_DIR", "/tmp/tv-painel")
@@ -62,6 +66,7 @@ LBL = {"person": "pessoa", "car": "carro", "truck": "caminhão", "motorcycle": "
 _FONTS = os.path.join(matplotlib.get_data_path(), "fonts", "ttf")
 F26 = ImageFont.truetype(os.path.join(_FONTS, "DejaVuSans-Bold.ttf"), 26)
 F18 = ImageFont.truetype(os.path.join(_FONTS, "DejaVuSans-Bold.ttf"), 18)
+F14 = ImageFont.truetype(os.path.join(_FONTS, "DejaVuSans-Bold.ttf"), 14)
 F22 = ImageFont.truetype(os.path.join(_FONTS, "DejaVuSans.ttf"), 22)
 
 _libc = ctypes.CDLL("libc.so.6" if os.path.exists("/lib/libc.so.6") else None, use_errno=True)
@@ -215,7 +220,7 @@ class Events:
     def __init__(self):
         self.path = os.path.join(WORK, "eventos", "eventos.json")
         self.mtime = 0
-        self.slots = []     # (x, y, [frames], [durations ms])
+        self.slots = []     # dict(x, y, frames, durs, ts, start, lbl, txt, pill)
 
     def reload(self):
         try:
@@ -239,7 +244,6 @@ class Events:
                     seq = ImageSequence.Iterator(src) if src else []
                     for fr in seq:
                         im = fit(fr, EW, EH); d = ImageDraw.Draw(im)
-                        pill(d, 6, EH - 36, f"{e['t']} · {LBL.get(e['label'], e['label'])}", F18, pad=7)
                         if row == 0:
                             tl = d.textlength(side.upper(), font=F18)
                             d.rounded_rectangle((6, 6, 20 + tl, 34), 6, fill=BG)
@@ -248,19 +252,42 @@ class Events:
                 except Exception as ex:
                     log(f"evento {e.get('id')}: {ex}")
                 if frames:
-                    slots.append((x, y, frames, durs))
+                    ts = e.get("ts")
+                    slots.append(dict(x=x, y=y, frames=frames, durs=durs, ts=ts,
+                                      start=dt.datetime.fromtimestamp(ts, TZ) if ts else None,
+                                      lbl=LBL.get(e["label"], e["label"]), fixed=f"{e.get('d', '')} {e['t']}".strip(),
+                                      txt=None, pill=None))
         self.slots = slots
+
+    @staticmethod
+    def _pill(text):
+        """RGBA label patch ("há 12 min · carro"), alpha-blended over the GIF frame at draw time."""
+        im = Image.new("RGBA", (EW, 30), (0, 0, 0, 0))
+        pill(ImageDraw.Draw(im), 0, 2, text, F14, pad=6)
+        a = np.asarray(im).astype(np.float32)
+        return a[..., :3], a[..., 3:] / 255.0
 
     def draw(self, canvas, now):
         if self.slots:   # cover the "sem eventos" placeholder of the base
             canvas[BY + TB:BY + BH - 6, CX + 6:CX + CW - 6] = BOX
-        for x, y, frames, durs in self.slots:
+        for s in self.slots:
+            x, y, frames, durs = s["x"], s["y"], s["frames"], s["durs"]
             total = sum(durs)
             ms = (now * 1000) % total
             k = 0
             while ms >= durs[k]:
                 ms -= durs[k]; k += 1
             canvas[y:y + EH, x:x + EW] = frames[k]
+            # age label, recomputed each frame so "há N min" ticks (pill re-rendered only when the text changes)
+            when = ago(now - s["ts"], s["start"]) if s["ts"] else s["fixed"]
+            txt = f"{when} · {s['lbl']}"
+            if txt != s["txt"]:
+                s["txt"], s["pill"] = txt, self._pill(txt)
+            rgb, al = s["pill"]
+            ly, lx = y + EH - 32, x + 6
+            h, w = rgb.shape[0], min(rgb.shape[1], EW - 6)
+            reg = canvas[ly:ly + h, lx:lx + w].astype(np.float32)
+            canvas[ly:ly + h, lx:lx + w] = (rgb[:, :w] * al[:, :w] + reg * (1 - al[:, :w])).astype(np.uint8)
 
 
 def static_base(panel_path):

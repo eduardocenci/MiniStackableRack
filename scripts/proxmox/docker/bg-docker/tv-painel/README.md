@@ -12,7 +12,7 @@ live cameras and the "Últimos Eventos" box:
 | BNU · Boiler | own block at the top right of the panel (left of the BNU camera, apart from the bg AC): boiler temperature + alvo (set point) of `water_heater.boiler_boiler` on the **bnu HA** (REST over the tailnet, `BOILER_HA_TOKEN` = `BNU_HA_TOKEN`); "—" if bnu HA does not answer |
 | BNU ao vivo | rotates every 15 s: `frente_principal` → `frente_overview` → `fundos_overview` |
 | ARA ao vivo | rotates every 15 s: `canteiro_fixa_sub` → `canteiro_sub` → `canteiro2_fixa_sub` (canteiro 1, canteiro 1 PT, canteiro 2) |
-| Últimos Eventos | left column BNU (any camera), right column ARA (any lens): the 2 latest Frigate events of each, playing Frigate's preview GIFs, labelled with time and object (pessoa, carro, caminhão…) |
+| Últimos Eventos | left column BNU (any camera), right column ARA (any lens): the 2 latest Frigate events of each, as GIFs made from each event's clip (`clip.mp4` → ffmpeg, from 2 s in, 10 s at 5 fps; Frigate's `preview.gif` only as fallback — it gave a 4 s doorbell event ONE frame), labelled small with the event age, as on ARA /live, ticking every minute ("há 12 min · carro", "há 3 h", then the date "22/12"; pessoa, carro, caminhão…) |
 
 Started from bg HA: **`script.ac_na_tv`** (*AC na TV*) / **`script.ac_na_tv_parar`** —
 package `scripts/proxmox/homeassistant/bg-homeassistant/packages/ac_na_tv.yaml`. Runbook:
@@ -25,7 +25,7 @@ runbook `ar-condicionado-bg`.
 bg HA script.ac_na_tv ──Cast──▶ TV 10.1.3.80 ──GET http://10.1.3.25:1984/api/stream.mp4?src=tv_painel──▶
   tv-painel (go2rtc, LXC 104) ── first reader ──▶ starts app/compositor.py (exec source, ON DEMAND)
      ├─ app/painel.py --loop 60   InfluxDB (this LXC, host.docker.internal:8086) → /tmp/tv-painel/painel.png
-     ├─ app/eventos.py --loop 15  bnu Frigate API (tailnet :5000) → eventos.json + preview GIFs
+     ├─ app/eventos.py --loop 15  bnu Frigate API (tailnet :5000) → eventos.json + clip GIFs
      ├─ 1–2 ffmpeg decoders       bnu Frigate go2rtc RTSP (tailnet :8554), the camera on screen (+ the next, 3 s early)
      └─ ffmpeg libx264 10 fps 3 Mbps ──RTSP──▶ go2rtc ──fMP4──▶ TV
   last reader leaves ──▶ go2rtc sends SIGTERM (kill after 5 s); the children die with it (PDEATHSIG)
