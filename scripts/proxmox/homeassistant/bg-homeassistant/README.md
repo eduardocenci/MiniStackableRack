@@ -9,6 +9,7 @@ Reach it as in `REMOTE_ACCESS.md` (`devtool.py ha bg …`).
 |---|---|
 | `whatsapp.yaml` | `script.notify_whatsapp_bg` → WAHA on bnu through bg-proxmox `10.1.3.20:3001` → the **Casa BG** WhatsApp group; switch `input_boolean.notify_whatsapp` |
 | `canteiro_na_tv.yaml` | ARA canteiro mosaic on the Samsung TV `10.1.3.80` (go2rtc via bg-proxmox `10.1.3.20:1984`) |
+| `ac_na_tv.yaml` | **AC na TV** (since 23/12/2026): `script.ac_na_tv` casts the tv-painel page (hall temperature + trend, 2 h graph, liga/desliga bar, bnu/ARA live cameras, Últimos Eventos) from bg-proxmox-docker `10.1.3.25:1984` to the same TV; `script.ac_na_tv_parar` stops whatever the TV is casting — container `scripts/proxmox/docker/bg-docker/tv-painel/`, runbook `tv-painel` |
 | `ar_condicionado.yaml` | **Ar-condicionado** template sensors (since 23/12/2026): temperatura ambiente, modo, termostato modo + limites (faixa liga/desliga), ligado (trigger-based: keeps its state while the Reiri reconnects, so a restart is not a "partida") / compressor, BG temperatura/umidade externa (met.no); **primeiro ciclo** (minutes of the first pull-down after turning on, until the room enters the band; seed with event `ar_condicionado_ciclo_seed`); history_stats **ligado 1h / 24h** (%) and **partidas 24h** — used by the Painel and the thermal log |
 | `thermal_logging.yaml` | **Registro térmico** (since 23/12/2026): HA `influxdb:` → InfluxDB 2 on bg-proxmox-docker (`10.1.3.25:8086`, org `casa-bg`, bucket `house`, secrets `influxdb_host`/`influxdb_token`) — allow-list of AC, weather, sun, door, presence entities for the thermal model; runbook `ar-condicionado-bg` |
 | `battery_alerts.yaml` | **Pilhas fracas / bateria baixa** (since 23/12/2026): every Zigbee battery device → Casa BG, more often the lower it gets (≤25 % Mondays, ≤15 % Mon/Wed/Fri, ≤10 % daily, ≤5 % 10:00 + 19:00, "sem resposta" daily). Porta Sala gets "~N semanas" from `sensor.porta_sala_semanas_de_pilha` (3-week drop rate) |
@@ -35,8 +36,10 @@ it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
   18 / 24 °C on the unit only mean full power; **frozen as config v1, HA only switches the mode**) and `climate.ar_condicionado_1_00` (the unit) through
   the custom integration `custom_components/reiri/` (Reiri for Home controller `10.1.3.70`, local WebSocket
   `:52001`, push updates, no cloud). Deploy, protocol and tests: `custom_components/reiri/README.md`.
-  On the **Painel** dashboard: section *Ar-condicionado* (gauge, termostato, graphs 2 h / 24 h of the room
-  temperature × faixa liga/desliga) — `dashboards/README.md`.
+  On the **Painel** dashboard: section *Ar-condicionado* (slim termostato row, first cycle + % on, 2 h graph of the
+  hall temperature × faixa liga/desliga, synced 2 h on/off strip) — `dashboards/README.md`. On the living-room TV:
+  `script.ac_na_tv` (package `ac_na_tv.yaml`, container `tv-painel`). The temperature the Reiri reports (and the band
+  acts on) is read in the **hall**, not in the Jorge e Silvana bedroom, whose wall remote shows its own reading.
 
 ## Presença do Eduardo — em casa, chegando (since 23/12/2026)
 - **Em casa = Wi-Fi.** `person.eduardo_cenci` = `device_tracker.duda` (iphonedetect: his iPhone on the
