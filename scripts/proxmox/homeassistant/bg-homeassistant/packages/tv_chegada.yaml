@@ -77,12 +77,12 @@ automation:
 
   # TV na saída (Eduardo 24/12/2026): the TV is still casting our tv-painel stream (V1 or V2, URL on
   # 10.1.3.25:1984) and binary_sensor.familia_em_casa_bg (presenca.yaml: anyone of the three "em casa")
-  # goes on → off → stop the cast and switch the TV off. Only on → off: unavailable/unknown after an HA
+  # goes on → off and stays off 2 min → stop the cast and switch the TV off. Only on → off: unavailable/unknown after an HA
   # restart does not count. Anything else on the TV (Netflix, broadcast) is never switched off.
   - id: bg_tv_saida_desliga
     alias: "TV na saída (desliga o tv-painel)"
     description: >-
-      A TV está mostrando o tv-painel (V1 ou V2) e a Família em casa (bg) vira "fora" → para o cast e
+      A TV está mostrando o tv-painel (V1 ou V2) e a Família em casa (bg) fica "fora" por 2 min → para o cast e
       desliga a TV.
     mode: single
     triggers:
@@ -90,6 +90,8 @@ automation:
         entity_id: binary_sensor.familia_em_casa_bg
         from: "on"
         to: "off"
+        for:
+          minutes: 2           # Eduardo 24/12/2026: someone back on the Wi-Fi within 2 min cancels it
     conditions:
       - condition: template
         value_template: >-
