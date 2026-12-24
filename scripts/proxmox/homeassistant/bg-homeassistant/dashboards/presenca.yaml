@@ -2,6 +2,7 @@
 # applied with apply_dashboard.py (creates it if missing, then replaces its whole config).
 #
 # What it shows (Bento, 23/12/2026):
+#   - "Família" = binary_sensor.familia_em_casa_bg (anyone em casa; attribute em_casa = who) on top;
 #   - "Em casa" = binary_sensor.<pessoa>_em_casa_bg of packages/presenca.yaml: Wi-Fi, held on while the
 #     Porta Sala stays shut (phones drop off the Wi-Fi in the quartos) — with its `motivo`;
 #   - the Wi-Fi trackers themselves (iphonedetect, consider_home 300 s) and the Porta Sala sensor;
@@ -27,6 +28,12 @@ config:
             - type: heading
               heading: Em casa
               icon: mdi:home-account
+            - type: tile
+              entity: binary_sensor.familia_em_casa_bg
+              name: Família
+              icon: mdi:home-group
+              state_content: [state, em_casa, last_changed]
+              grid_options: {columns: 12}
             - type: tile
               entity: binary_sensor.eduardo_em_casa_bg
               name: Eduardo

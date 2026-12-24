@@ -126,3 +126,25 @@ template:
             {% elif eu %} {{ 'saiu_pela_porta' if recente else 'sem_wifi_porta_fechada' }}
             {% else %} {{ this.attributes.get('motivo', 'inicio') if this is defined else 'inicio' }}
             {% endif %}
+
+  # Família em casa (pedido Eduardo 23/12/2026): ON while ANY of the three is "em casa" above.
+  # Same meaning as bnu's binary_sensor.family_present (anyone home). `todos` says whether all three are.
+  - binary_sensor:
+      - name: "Família em casa (bg)"
+        unique_id: bg_presenca_familia
+        device_class: presence
+        icon: mdi:home-group
+        state: >-
+          {{ ['binary_sensor.eduardo_em_casa_bg', 'binary_sensor.jorge_em_casa_bg',
+              'binary_sensor.silvana_em_casa_bg'] | select('is_state', 'on') | list | count > 0 }}
+        attributes:
+          em_casa: >-
+            {% set p = [('Eduardo', 'binary_sensor.eduardo_em_casa_bg'), ('Jorge', 'binary_sensor.jorge_em_casa_bg'),
+                        ('Silvana', 'binary_sensor.silvana_em_casa_bg')] %}
+            {{ p | selectattr(1, 'is_state', 'on') | map(attribute=0) | join(', ') or 'ninguém' }}
+          quantos: >-
+            {{ ['binary_sensor.eduardo_em_casa_bg', 'binary_sensor.jorge_em_casa_bg',
+                'binary_sensor.silvana_em_casa_bg'] | select('is_state', 'on') | list | count }}
+          todos: >-
+            {{ ['binary_sensor.eduardo_em_casa_bg', 'binary_sensor.jorge_em_casa_bg',
+                'binary_sensor.silvana_em_casa_bg'] | select('is_state', 'on') | list | count == 3 }}
