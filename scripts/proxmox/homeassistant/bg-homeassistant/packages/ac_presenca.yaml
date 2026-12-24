@@ -1,0 +1,72 @@
+# Ar-condicionado por presença (bg, since 24/12/2026, pedido Eduardo): the Daikin (Reiri) turns ON when
+# the family arrives and OFF when nobody is home — choosing cool or heat by itself.
+#
+#   binary_sensor.familia_em_casa_bg off → on, AC off   → AC on, mode by the rule below
+#   binary_sensor.familia_em_casa_bg on → off for 10 min → AC off   (10 min: a short trip out — trash,
+#       mailbox — and the door rule of presenca.yaml, which reads "nobody home" when the Porta Sala opens
+#       with every phone off the Wi-Fi, do not switch it off; a phone back on the Wi-Fi cancels it)
+#
+# Mode rule (Eduardo 24/12/2026), hall = sensor.ar_condicionado_temperatura_ambiente (the Reiri sensor,
+# in the hall), lá fora = sensor.bg_temperatura_externa:
+#   hall > 21.2 (top of the band) → cool · hall < 21.0 (bottom) → heat
+#   inside the band → cool if lá fora is warmer than the hall, else heat
+#   hall unknown → cool if lá fora > 21.1, else heat
+#
+# Only the MODE changes (climate.ar_condicionado_1_00_termostato off/cool/heat). The band 21.0/21.2 and the
+# setpoints 18/24 are config v1, frozen (decisão Eduardo 23/12/2026) — this package never touches them.
+# Arrival never overrides a mode someone already chose (only acts when the AC is off); leaving switches off
+# whatever mode is on. Thermostat + programs: custom_components/reiri, runbook globalnet `ar-condicionado-bg`.
+automation:
+  - id: bg_ac_presenca_liga
+    alias: "Ar-condicionado: liga na chegada"
+    description: >-
+      Família em casa (bg) vira "em casa" e o ar está desligado → liga em refrigeração ou aquecimento
+      (hall acima de 21,2 → frio; abaixo de 21,0 → quente; na faixa → frio se lá fora está mais quente).
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.familia_em_casa_bg
+        from: "off"
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: climate.ar_condicionado_1_00_termostato
+        state: "off"
+    actions:
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: climate.ar_condicionado_1_00_termostato
+        data:
+          hvac_mode: >-
+            {% set hall = states('sensor.ar_condicionado_temperatura_ambiente') | float(none) %}
+            {% set fora = states('sensor.bg_temperatura_externa') | float(none) %}
+            {% if hall is none %}{{ 'cool' if fora is not none and fora > 21.1 else 'heat' }}
+            {% elif hall > 21.2 %}cool
+            {% elif hall < 21.0 %}heat
+            {% else %}{{ 'cool' if fora is not none and fora > hall else 'heat' }}
+            {% endif %}
+
+  - id: bg_ac_presenca_desliga
+    alias: "Ar-condicionado: desliga sem ninguém em casa"
+    description: >-
+      Família em casa (bg) fica "fora" por 10 min → desliga o ar-condicionado.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.familia_em_casa_bg
+        from: "on"
+        to: "off"
+        for:
+          minutes: 10
+    conditions:
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: climate.ar_condicionado_1_00_termostato
+            state: "off"
+    actions:
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: climate.ar_condicionado_1_00_termostato
+        data:
+          hvac_mode: "off"
