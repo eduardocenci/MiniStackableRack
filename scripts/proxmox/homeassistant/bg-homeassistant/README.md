@@ -28,7 +28,7 @@ it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
 
 ## Other devices
 - Zigbee: ZHA on the SLZB-06 (`socket://10.1.3.12:6638`, channel 20). Porta Sala (Third Reality 3RDS17BZ,
-  2× AAA; last pair ~51 weeks, died 16/12/2026, replaced 23/12/2026), Válvula Registro Água Geral (Aqara).
+  2× AAA; last pair ~51 weeks, died 16/12/2026, replaced 23/12/2026), Válvula Registro Água Geral (Aqara; `switch.valvula_registro_agua_geral`, on = aberto — also shown on the living-room TV page, tv-painel).
 - Tuya Local: `switch.tomada_modem` (HUMAX power-cycle plug, `10.1.3.72`) — `../TUYA_LOCAL.md`, `../../../unifi/bg-udr/README.md`.
 - LG TV: `LG_TV.md`.
 - **Ar-condicionado Daikin** (since 23/12/2026): **`climate.ar_condicionado_1_00_termostato`** (the

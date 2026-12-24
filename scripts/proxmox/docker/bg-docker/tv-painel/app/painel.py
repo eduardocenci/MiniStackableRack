@@ -46,6 +46,11 @@ HOURS = 2
 BOILER_HA_URL = os.environ.get("BOILER_HA_URL", "http://bnu-homeassistant:8123")
 BOILER_HA_TOKEN = os.environ.get("BOILER_HA_TOKEN", "")
 BOILER_ENTITY = os.environ.get("BOILER_ENTITY", "water_heater.boiler_boiler")
+# bg water-mains valve (Aqara Zigbee, bg HA): on = aberto, off = fechado (the bg auto-shutoff
+# automation closes it with switch.turn_off). Anything else = "sem sinal".
+VALVE_HA_URL = os.environ.get("VALVE_HA_URL", "http://bg-homeassistant:8123")
+VALVE_HA_TOKEN = os.environ.get("VALVE_HA_TOKEN", "")
+VALVE_ENTITY = os.environ.get("VALVE_ENTITY", "switch.valvula_registro_agua_geral")
 
 AC = "climate.ar_condicionado_1_00"
 TH = "climate.ar_condicionado_1_00_termostato"
@@ -54,7 +59,7 @@ L1 = "sensor.ar_condicionado_ligado_1h"
 L24 = "sensor.ar_condicionado_ligado_24h"
 PART = "sensor.ar_condicionado_partidas_24h"
 
-BOXC = "#1b1f25"; RED = "#ff6b5b"
+BOXC = "#1b1f25"; RED = "#ff6b5b"; VALVE_RED = "#c42d2d"
 BG = "#111418"; FG = "#e8eaed"; MUTED = "#8a919a"; GRID = "#262b31"
 BLUE = "#4a9cff"; GREEN = "#1baf7a"; ORANGE = "#ff8a3d"; PURPLE = "#b48cff"
 HEAT = "#eb6834"; COOL = "#2a78d6"; OFF = "#3a3f46"
@@ -120,8 +125,22 @@ def collect(now: dt.datetime) -> dict:
         lo=lastf(TH, "target_temp_low") or 21.0,
         hi=lastf(TH, "target_temp_high") or 21.2,
         ext=lastf(EXT), l1=lastf(L1), l24=lastf(L24), part=lastf(PART),
-        boiler=boiler(),
+        boiler=boiler(), valve=valve(),
     )
+
+
+def valve() -> str:
+    """'open' | 'closed' | '' (unknown) for the bg water-mains valve."""
+    if not VALVE_HA_TOKEN:
+        return ""
+    try:
+        r = requests.get(f"{VALVE_HA_URL}/api/states/{VALVE_ENTITY}", timeout=8,
+                         headers={"Authorization": f"Bearer {VALVE_HA_TOKEN}"})
+        r.raise_for_status()
+        return {"on": "open", "off": "closed"}.get(r.json().get("state"), "")
+    except Exception as e:
+        print(f"painel: valve: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        return ""
 
 
 def boiler() -> dict:
@@ -205,21 +224,52 @@ def render(d: dict, out: str, W: int = 1280, H: int = 1080) -> None:
         if sub:
             fig.text(x, Y(175 + 38 * 1.6), sub, color=MUTED, fontsize=14, va="top", linespacing=1.4)
 
-    # --- BNU boiler: its own block, apart from the bg AC (same look as the camera tiles' box)
-    from matplotlib.patches import FancyBboxPatch
-    bx0, by0, bx1, by1 = BOX_X0, 12, W - 2, 356
-    fig.patches.append(FancyBboxPatch((X(bx0), Y(by1)), X(bx1) - X(bx0), Y(by0) - Y(by1),
-                                      boxstyle="round,pad=0,rounding_size=0.01", transform=fig.transFigure,
-                                      facecolor=BOXC, edgecolor="none", zorder=0))
-    b = d.get("boiler") or {}
+    # --- right column of the panel, left of the BNU camera: BNU boiler (top) + bg water valve (below)
+    from matplotlib.patches import FancyBboxPatch, Rectangle as Rect
+    from matplotlib.lines import Line2D
+
+    def rr(x0, y0, x1, y1, col, r=0.006):
+        fig.patches.append(FancyBboxPatch((X(x0), Y(y1)), X(x1) - X(x0), Y(y0) - Y(y1),
+                                          boxstyle=f"round,pad=0,rounding_size={r}", transform=fig.transFigure,
+                                          facecolor=col, edgecolor="none", zorder=0))
+
+    bx0, bx1 = BOX_X0, W - 2
     cx = (bx0 + bx1) / 2
-    fig.text(X(bx0 + 18), Y(26), "●", color=RED, fontsize=16, va="top")
-    fig.text(X(bx0 + 44), Y(22), "BNU · Boiler", color=FG, fontsize=20, fontweight="bold", va="top")
-    fig.text(X(cx), Y(175), f"{comma(b['cur'])}°" if b.get("cur") is not None else "—",
-             color=RED if b.get("cur") is not None else MUTED, fontsize=54, fontweight="bold",
+    # boiler: temperature + alvo only
+    rr(bx0, 12, bx1, 176, BOXC, 0.01)
+    b = d.get("boiler") or {}
+    fig.text(X(bx0 + 18), Y(24), "●", color=RED, fontsize=15, va="top")
+    fig.text(X(bx0 + 42), Y(21), "BNU · Boiler", color=FG, fontsize=19, fontweight="bold", va="top")
+    fig.text(X(cx), Y(102), f"{comma(b['cur'])}°" if b.get("cur") is not None else "—",
+             color=RED if b.get("cur") is not None else MUTED, fontsize=44, fontweight="bold",
              ha="center", va="center")
     if b.get("alvo") is not None:
-        fig.text(X(cx), Y(275), f"alvo {comma(b['alvo'])}°", color=MUTED, fontsize=24, ha="center", va="center")
+        fig.text(X(cx), Y(152), f"alvo {comma(b['alvo'])}°", color=MUTED, fontsize=19, ha="center", va="center")
+    # valve: dark box when open, red box when closed, grey icon + "sem sinal" when unknown
+    vs = d.get("valve", "")
+    vy0, vy1 = 188, 356
+    rr(bx0, vy0, bx1, vy1, VALVE_RED if vs == "closed" else BOXC, 0.01)
+    fig.text(X(cx), Y(vy0 + 12), "Registro de água · BG", color="#ffdcdc" if vs == "closed" else MUTED,
+             fontsize=16, ha="center", va="top")
+    ic = {"open": GREEN, "closed": "#f5f5f5"}.get(vs, MUTED)
+    L, py = 150, vy0 + 86                  # pipe length, pipe centre line
+    px0 = cx - L / 2
+    rr(px0, py - 11, px0 + L, py + 11, "#962828" if vs == "closed" else "#5a626c", 0.004)
+    if vs == "open":                       # water flowing through the pipe
+        rr(px0 + 4, py - 7, px0 + L - 4, py + 7, BLUE, 0.003)
+        for x_ in (px0 + 18, px0 + L - 32):
+            fig.lines.append(Line2D([X(x_), X(x_ + 8), X(x_)], [Y(py - 6), Y(py), Y(py + 6)],
+                                    transform=fig.transFigure, color="#e6f0ff", lw=2.5, zorder=3))
+    rr(cx - 20, py - 21, cx + 20, py + 21, ic, 0.004)                     # valve body
+    fig.patches.append(Rect((X(cx - 3), Y(py - 21)), X(6) - X(0), Y(py - 33) - Y(py - 21),
+                            transform=fig.transFigure, facecolor=ic, edgecolor="none", zorder=2))  # stem
+    if vs == "closed":                      # handle across the pipe = closed (as on a real ball valve)
+        rr(cx - 5, py - 46, cx + 5, py - 30, ic, 0.003)
+    else:                                   # handle along the pipe = open
+        rr(cx - 38, py - 42, cx + 38, py - 32, ic, 0.003)
+    fig.text(X(cx), Y(vy1 - 24), {"open": "Aberto", "closed": "FECHADO"}.get(vs, "sem sinal"),
+             color={"open": GREEN, "closed": "#ffffff"}.get(vs, MUTED), fontsize=24, fontweight="bold",
+             ha="center", va="center")
 
     # --- title + legend
     t_ = fig.text(X(m), Y(392), "Últimas 2 horas", color=FG, fontsize=24, fontweight="bold", va="baseline")
