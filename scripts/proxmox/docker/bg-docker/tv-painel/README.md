@@ -8,6 +8,7 @@ live cameras and the "Últimos Eventos" box:
 
 | Tile | What |
 |---|---|
+| Registro de água · BG | box under the boiler block, same width: the bg water-mains valve (`switch.valvula_registro_agua_geral`, Aqara Zigbee, bg HA; on = **Aberto**: dark box, green valve with water flowing; off = **FECHADO**: red box, white valve, handle across the pipe; anything else = grey "sem sinal"). `VALVE_HA_TOKEN` = `BG_HA_TOKEN` |
 | BNU · Boiler | own block at the top right of the panel (left of the BNU camera, apart from the bg AC): boiler temperature + alvo (set point) of `water_heater.boiler_boiler` on the **bnu HA** (REST over the tailnet, `BOILER_HA_TOKEN` = `BNU_HA_TOKEN`); "—" if bnu HA does not answer |
 | BNU ao vivo | rotates every 15 s: `frente_principal` → `frente_overview` → `fundos_overview` |
 | ARA ao vivo | rotates every 15 s: `canteiro_fixa_sub` → `canteiro_sub` → `canteiro2_fixa_sub` (canteiro 1, canteiro 1 PT, canteiro 2) |
@@ -58,7 +59,7 @@ bg HA script.ac_na_tv ──Cast──▶ TV 10.1.3.80 ──GET http://10.1.3.2
 
 | File | Role |
 |---|---|
-| `docker-compose.yml` | the container: port 1984, `extra_hosts` (`host.docker.internal` → the LXC, `bnu-frigate` and `bnu-homeassistant` → their tailnet IPs), env |
+| `docker-compose.yml` | the container: port 1984, `extra_hosts` (`host.docker.internal` → the LXC, `bnu-frigate`, `bnu-homeassistant` and `bg-homeassistant` → their tailnet IPs), env |
 | `Dockerfile` | `alexxit/go2rtc:1.9.14` (ffmpeg 8 + Python 3) + numpy/pillow/matplotlib/requests |
 | `go2rtc.yaml` | the one stream `tv_painel` = `exec:python3 /app/compositor.py --out {output}#killsignal=15#killtimeout=5` |
 | `app/compositor.py` | builds the frames (painel + live tiles + event GIFs) and feeds the encoder |

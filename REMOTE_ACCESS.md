@@ -1893,7 +1893,7 @@ these hold live copies): `bnu-raspberrypi:~/globalnet/.env` (since 2026-12-05 al
 the NAS compose `.env` + `copyparty.local.conf`, on LXC 101
 `/opt/waha/docker-compose.yml` (hardcoded), `/opt/waha-listener/.env`,
 `/opt/condfy-bridge/.env`, `/opt/psvis-tracker/.env`, `/opt/weather-fusion/.env`,
-on bg LXC 104 `/opt/influxdb/.env` (`BG_INFLUXDB_*`) and `/opt/tv-painel/.env` (`INFLUX_TOKEN` = `BG_INFLUXDB_TOKEN`, `BOILER_HA_TOKEN` = `BNU_HA_TOKEN`),
+on bg LXC 104 `/opt/influxdb/.env` (`BG_INFLUXDB_*`) and `/opt/tv-painel/.env` (`INFLUX_TOKEN` = `BG_INFLUXDB_TOKEN`, `BOILER_HA_TOKEN` = `BNU_HA_TOKEN`, `VALVE_HA_TOKEN` = `BG_HA_TOKEN`),
 on mia LXC 102 `/opt/senior/.env` (the same `MIA_SENIOR_*` names as the
 root `.env`; the WAHA and Postgres values were generated on the LXC, so on
 drift the LXC wins — `scripts/proxmox/docker/mia-docker/senior/README.md`),

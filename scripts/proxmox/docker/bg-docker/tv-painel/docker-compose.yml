@@ -4,7 +4,7 @@
 #
 # Deployed to /opt/tv-painel/ on LXC 104 bg-proxmox-docker (`docker compose up -d --build`).
 # `.env` beside this file (not committed, chmod 600): BOILER_HA_TOKEN = the repo-root
-# BNU_HA_TOKEN; INFLUX_TOKEN = the repo-root
+# BNU_HA_TOKEN; VALVE_HA_TOKEN = BG_HA_TOKEN; INFLUX_TOKEN = the repo-root
 # BG_INFLUXDB_TOKEN (live copy, REMOTE_ACCESS.md §5).
 #
 # Inputs: InfluxDB on this LXC (host.docker.internal:8086) and the bnu Frigate over the
@@ -28,6 +28,8 @@ services:
       - "bnu-frigate:100.116.190.49"
       # The bnu HA (boiler block), also by tailnet IP.
       - "bnu-homeassistant:100.122.81.123"
+      # The bg HA (water-valve box), also by tailnet IP.
+      - "bg-homeassistant:100.99.70.69"
     environment:
       TZ: America/Sao_Paulo
       INFLUX_URL: http://host.docker.internal:8086
@@ -37,6 +39,9 @@ services:
       # BNU boiler block: water_heater.boiler_boiler on the bnu HA (temperature + alvo).
       BOILER_HA_URL: http://bnu-homeassistant:8123
       BOILER_HA_TOKEN: ${BOILER_HA_TOKEN:-}
+      # bg water-mains valve box: switch.valvula_registro_agua_geral on the bg HA (on = aberto).
+      VALVE_HA_URL: http://bg-homeassistant:8123
+      VALVE_HA_TOKEN: ${VALVE_HA_TOKEN:-}
       FRIGATE_URL: http://bnu-frigate:5000
       FRIGATE_RTSP: rtsp://bnu-frigate:8554
       FPS: "10"
