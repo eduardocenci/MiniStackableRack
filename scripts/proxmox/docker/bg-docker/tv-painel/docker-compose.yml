@@ -3,7 +3,8 @@
 # preview GIFs), as ONE 1920x1080 H.264 stream cast by bg HA (script.ac_na_tv).
 #
 # Deployed to /opt/tv-painel/ on LXC 104 bg-proxmox-docker (`docker compose up -d --build`).
-# `.env` beside this file (not committed, chmod 600): INFLUX_TOKEN = the repo-root
+# `.env` beside this file (not committed, chmod 600): BOILER_HA_TOKEN = the repo-root
+# BNU_HA_TOKEN; INFLUX_TOKEN = the repo-root
 # BG_INFLUXDB_TOKEN (live copy, REMOTE_ACCESS.md §5).
 #
 # Inputs: InfluxDB on this LXC (host.docker.internal:8086) and the bnu Frigate over the
@@ -25,12 +26,17 @@ services:
       # the encoder until go2rtc's 30 s exec timeout (23/12/2026). The LXC's own resolver
       # (the UDR, 10.1.3.1) does the public names.
       - "bnu-frigate:100.116.190.49"
+      # The bnu HA (boiler block), also by tailnet IP.
+      - "bnu-homeassistant:100.122.81.123"
     environment:
       TZ: America/Sao_Paulo
       INFLUX_URL: http://host.docker.internal:8086
       INFLUX_ORG: casa-bg
       INFLUX_BUCKET: house
       INFLUX_TOKEN: ${INFLUX_TOKEN:?set in .env}
+      # BNU boiler block: water_heater.boiler_boiler on the bnu HA (temperature + alvo).
+      BOILER_HA_URL: http://bnu-homeassistant:8123
+      BOILER_HA_TOKEN: ${BOILER_HA_TOKEN:-}
       FRIGATE_URL: http://bnu-frigate:5000
       FRIGATE_RTSP: rtsp://bnu-frigate:8554
       FPS: "10"

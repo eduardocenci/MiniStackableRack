@@ -8,6 +8,7 @@ live cameras and the "Últimos Eventos" box:
 
 | Tile | What |
 |---|---|
+| BNU · Boiler | own block at the top right of the panel (left of the BNU camera, apart from the bg AC): boiler temperature + alvo (set point) of `water_heater.boiler_boiler` on the **bnu HA** (REST over the tailnet, `BOILER_HA_TOKEN` = `BNU_HA_TOKEN`); "—" if bnu HA does not answer |
 | BNU ao vivo | rotates every 15 s: `frente_principal` → `frente_overview` → `fundos_overview` |
 | ARA ao vivo | rotates every 15 s: `canteiro_fixa_sub` → `canteiro_sub` → `canteiro2_fixa_sub` (canteiro 1, canteiro 1 PT, canteiro 2) |
 | Últimos Eventos | left column BNU (any camera), right column ARA (any lens): the 2 latest Frigate events of each, playing Frigate's preview GIFs, labelled with time and object (pessoa, carro, caminhão…) |
@@ -57,11 +58,11 @@ bg HA script.ac_na_tv ──Cast──▶ TV 10.1.3.80 ──GET http://10.1.3.2
 
 | File | Role |
 |---|---|
-| `docker-compose.yml` | the container: port 1984, `extra_hosts` (`host.docker.internal` → the LXC, `bnu-frigate` → its tailnet IP), env |
+| `docker-compose.yml` | the container: port 1984, `extra_hosts` (`host.docker.internal` → the LXC, `bnu-frigate` and `bnu-homeassistant` → their tailnet IPs), env |
 | `Dockerfile` | `alexxit/go2rtc:1.9.14` (ffmpeg 8 + Python 3) + numpy/pillow/matplotlib/requests |
 | `go2rtc.yaml` | the one stream `tv_painel` = `exec:python3 /app/compositor.py --out {output}#killsignal=15#killtimeout=5` |
 | `app/compositor.py` | builds the frames (painel + live tiles + event GIFs) and feeds the encoder |
-| `app/painel.py` | the left panel PNG from InfluxDB (`python painel.py --out x.png` renders one) |
+| `app/painel.py` | the left panel PNG from InfluxDB + the BNU boiler block from the bnu HA (`python painel.py --out x.png` renders one) |
 | `app/eventos.py` | the Últimos Eventos feed from the Frigate API |
 | `app/logic.py` | pure helpers (durations, trend, rotation, blocks) — tests in `tests/` |
 
