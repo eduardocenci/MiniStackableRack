@@ -6,7 +6,7 @@
 #     Porta Sala stays shut (phones drop off the Wi-Fi in the quartos) — with its `motivo`;
 #   - the Wi-Fi trackers themselves (iphonedetect, consider_home 300 s) and the Porta Sala sensor;
 #   - the GPS of the phones that have the Companion app on bg (Eduardo, Jorge; Silvana has none):
-#     map with 24 h trail, accuracy, distance and direction to home (Proximity "Bento").
+#     map with 24 h trail, accuracy, address, distance and direction to home (Proximity "Bento" tracks both).
 # Rule: family presence is Wi-Fi only; GPS is for distance / ETA, never for "em casa".
 dashboard:
   url_path: dashboard-presenca
@@ -118,10 +118,22 @@ config:
               name: Direção
               grid_options: {columns: 6}
             - type: tile
+              entity: sensor.cencis_iphone_17_pro_geocoded_location
+              name: Eduardo · endereço
+              grid_options: {columns: 12}
+            - type: tile
               entity: device_tracker.iphone_de_jorge
               name: Jorge · GPS
               state_content: [state, gps_accuracy, last_updated]
               grid_options: {columns: 12}
+            - type: tile
+              entity: sensor.bento_distancia_de_iphone_de_jorge
+              name: Distância de casa
+              grid_options: {columns: 6}
+            - type: tile
+              entity: sensor.bento_direcao_de_deslocamento_de_iphone_de_jorge
+              name: Direção
+              grid_options: {columns: 6}
             - type: tile
               entity: sensor.iphone_de_jorge_geocoded_location
               name: Jorge · endereço
@@ -129,7 +141,7 @@ config:
             - type: markdown
               content: >-
                 Precisão em metros (`gps_accuracy`). Silvana não tem o app no HA de Bento: sem GPS.
-                O centro da zona Bento fica ~470 m do prédio: a distância nunca chega a zero.
+                Distância = até a borda da zona Bento (raio 100 m); em casa marca 0 a algumas dezenas de metros.
         - type: grid
           column_span: 3
           cards:
@@ -173,11 +185,13 @@ config:
                   name: Porta Sala
               grid_options: {columns: full}
             - type: history-graph
-              title: Distância de casa (Eduardo)
+              title: Distância de casa
               hours_to_show: 24
               entities:
                 - entity: sensor.bento_distancia_de_cencis_iphone_17_pro
-                  name: Distância
+                  name: Eduardo
+                - entity: sensor.bento_distancia_de_iphone_de_jorge
+                  name: Jorge
               grid_options: {columns: full}
             - type: logbook
               title: Eventos
