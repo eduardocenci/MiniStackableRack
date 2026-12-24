@@ -54,9 +54,13 @@ it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
   signal it does not matter. A 2 km home radius was rejected: GPS would then say `home` anywhere
   within 2 km while off the Wi-Fi.
 - **Chegando em casa (approaching) = Proximity** integration, entry "Bento" (zone.home, tolerance 50 m),
-  tracking the GPS tracker (not the person: at home the person has no coordinates):
-  `sensor.bento_distancia_de_cencis_iphone_17_pro` (m to zone.home, any distance) and
-  `sensor.bento_direcao_de_deslocamento_de_cencis_iphone_17_pro` (`towards` / `away_from` /
-  `stationary` / `arrived`). It updates only when the app sends a position (significant location
-  change ≈ 500 m, zone crossings), so far away the steps are coarse. At home it reads a few hundred
-  metres, not 0, because of the zone offset above.
+  tracking the GPS trackers (not the persons: at home a person has no coordinates) of Eduardo and,
+  since 23/12/2026, Jorge (`device_tracker.iphone_de_jorge`):
+  `sensor.bento_distancia_de_cencis_iphone_17_pro` / `sensor.bento_distancia_de_iphone_de_jorge`
+  (m to zone.home, any distance) and `sensor.bento_direcao_de_deslocamento_de_<tracker>` (`towards` /
+  `away_from` / `stationary` / `arrived`). Address: `sensor.<phone>_geocoded_location` (Eduardo's
+  was disabled by default; enabled 23/12/2026 — the app fills it from its next location update). It updates only when the app sends a position (significant location
+  change ≈ 500 m, zone crossings), so far away the steps are coarse. The distance is to the zone's **edge**
+  (radius 100 m), not its centre, and 0 once the tracker is inside the zone (accuracy counted):
+  at home it reads 0 to a few tens of metres (23/12/2026 evening: both phones ~110 m from the
+  centre → 0 and 11 m; the earlier fixes ~470 m off were from the afternoon).
