@@ -1,0 +1,120 @@
+# bg HA → dashboard "Automações" (url_path dashboard-automacoes, since 24/12/2026, pedido Eduardo): every
+# automation of the bg HA with its on/off switch, grouped by what it acts on, and when it last ran.
+# Applied with apply_dashboard.py. A NEW automation must be added to a group here; until then the
+# "Fora desta lista" card at the end names it (template over states.automation), so none goes unseen.
+# Switching one off persists across HA restarts.
+dashboard:
+  url_path: dashboard-automacoes
+  title: Automações
+  icon: mdi:robot
+  show_in_sidebar: true
+  require_admin: false
+config:
+  title: Automações
+  views:
+    - title: Bento
+      path: bento
+      type: sections
+      max_columns: 3
+      sections:
+        - type: grid
+          cards:
+            - type: heading
+              heading: Ar-condicionado
+              icon: mdi:air-conditioner
+            - type: entities
+              state_color: true
+              show_header_toggle: false
+              entities:
+                - entity: automation.ar_condicionado_liga_na_chegada
+                  name: Liga na chegada
+                  secondary_info: last-triggered
+                - entity: automation.ar_condicionado_desliga_sem_ninguem_em_casa
+                  name: Desliga sem ninguém (10 min)
+                  secondary_info: last-triggered
+        - type: grid
+          cards:
+            - type: heading
+              heading: TV da sala
+              icon: mdi:television
+            - type: entities
+              state_color: true
+              show_header_toggle: false
+              entities:
+                - entity: automation.tv_na_chegada_v2_cameras
+                  name: Liga na chegada (V2 câmeras)
+                  secondary_info: last-triggered
+                - entity: automation.tv_na_saida_desliga_o_tv_painel
+                  name: Desliga na saída (2 min)
+                  secondary_info: last-triggered
+                - entity: automation.tv_sala_ligar_por_wake_on_lan
+                  name: Ligar por Wake-on-LAN
+                  secondary_info: last-triggered
+                - entity: automation.webhook_canteiro_na_tv_ligar
+                  name: Canteiro na TV — ligar (webhook)
+                  secondary_info: last-triggered
+                - entity: automation.webhook_canteiro_na_tv_parar
+                  name: Canteiro na TV — parar (webhook)
+                  secondary_info: last-triggered
+        - type: grid
+          cards:
+            - type: heading
+              heading: Água
+              icon: mdi:water-pump
+            - type: entities
+              state_color: true
+              show_header_toggle: false
+              entities:
+                - entity: automation.automation_auto_shutoff_water_valve
+                  name: Fecha o registro (vazamento)
+                  secondary_info: last-triggered
+                - entity: automation.automation_auto_open_water_valve_instant_or_retry
+                  name: Reabre o registro
+                  secondary_info: last-triggered
+        - type: grid
+          cards:
+            - type: heading
+              heading: Modem
+              icon: mdi:router-network
+            - type: entities
+              state_color: true
+              show_header_toggle: false
+              entities:
+                - entity: automation.modem_religar_quando_a_decisao_mandar
+                  name: Religa o modem sem internet
+                  secondary_info: last-triggered
+                - entity: automation.modem_garantir_tomada_ligada_depois_de_ciclo_interrompido
+                  name: Garante a tomada ligada
+                  secondary_info: last-triggered
+                - entity: automation.modem_avisar_quando_a_internet_voltar_depois_de_religar
+                  name: Avisa quando a internet volta
+                  secondary_info: last-triggered
+                - entity: automation.modem_zerar_religamentos_do_dia
+                  name: Zera religamentos do dia
+                  secondary_info: last-triggered
+        - type: grid
+          cards:
+            - type: heading
+              heading: Alertas e segurança
+              icon: mdi:shield-home
+            - type: entities
+              state_color: true
+              show_header_toggle: false
+              entities:
+                - entity: automation.security_door_opened_while_trackers_away
+                  name: Porta aberta com todos fora
+                  secondary_info: last-triggered
+                - entity: automation.pilhas_fracas_zigbee_whatsapp_casa_bg
+                  name: Pilhas fracas → WhatsApp
+                  secondary_info: last-triggered
+        - type: grid
+          cards:
+            - type: heading
+              heading: Fora desta lista
+              icon: mdi:help-circle-outline
+            - type: markdown
+              content: >-
+                {% set known = ['automation.ar_condicionado_liga_na_chegada', 'automation.ar_condicionado_desliga_sem_ninguem_em_casa', 'automation.tv_na_chegada_v2_cameras', 'automation.tv_na_saida_desliga_o_tv_painel', 'automation.tv_sala_ligar_por_wake_on_lan', 'automation.webhook_canteiro_na_tv_ligar', 'automation.webhook_canteiro_na_tv_parar', 'automation.automation_auto_shutoff_water_valve', 'automation.automation_auto_open_water_valve_instant_or_retry', 'automation.modem_religar_quando_a_decisao_mandar', 'automation.modem_garantir_tomada_ligada_depois_de_ciclo_interrompido', 'automation.modem_avisar_quando_a_internet_voltar_depois_de_religar', 'automation.modem_zerar_religamentos_do_dia', 'automation.security_door_opened_while_trackers_away', 'automation.pilhas_fracas_zigbee_whatsapp_casa_bg'] %}
+                {% set extra = states.automation | rejectattr('entity_id', 'in', known) | list %}
+                {% if extra %}{% for a in extra %}- **{{ a.name }}** — {{ 'ligada' if a.state == 'on' else 'desligada' }} (`{{ a.entity_id }}`)
+                {% endfor %}Adicione em `dashboards/automacoes.yaml`.{% else %}Todas as automações estão nos grupos acima.{% endif %}
