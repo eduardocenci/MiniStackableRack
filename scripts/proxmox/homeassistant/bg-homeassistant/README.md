@@ -49,7 +49,9 @@ it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
   `person.jorge_cenci` = `device_tracker.jorge` (Wi-Fi) + `device_tracker.iphone_de_jorge`
   (Companion app, location *Always*, precise fixes). Family presence at every home is Wi-Fi only
   (Eduardo, 23/12/2026); GPS is for distance / arrival ETA.
-- **`zone.home` "Bento" is not centred on the building** (a precise fix taken inside it on
+- **`zone.home` "Bento": radius 200 m** (100 m until 23/12/2026; Eduardo chose 200 so GPS noise and the
+  centre offset never put a phone at home outside the zone — Settings → Areas & zones → Home, stored in
+  core config, not in the repo). It **is not centred on the building** (a precise fix taken inside it on
   23/12/2026 was ~470 m from the zone centre). Eduardo chose to leave it; with the Wi-Fi as the home
   signal it does not matter. A 2 km home radius was rejected: GPS would then say `home` anywhere
   within 2 km while off the Wi-Fi.
@@ -61,6 +63,6 @@ it took 20+ min after the boot of 23/12. A reload of the entry does not fix it
   `away_from` / `stationary` / `arrived`). Address: `sensor.<phone>_geocoded_location` (Eduardo's
   was disabled by default; enabled 23/12/2026 — the app fills it from its next location update). It updates only when the app sends a position (significant location
   change ≈ 500 m, zone crossings), so far away the steps are coarse. The distance is to the zone's **edge**
-  (radius 100 m), not its centre, and 0 once the tracker is inside the zone (accuracy counted):
-  at home it reads 0 to a few tens of metres (23/12/2026 evening: both phones ~110 m from the
-  centre → 0 and 11 m; the earlier fixes ~470 m off were from the afternoon).
+  (radius 200 m), not its centre, and 0 once the tracker is inside the zone (in when distance to
+  centre < radius + `gps_accuracy`): at home it reads 0 (23/12/2026 evening, radius still 100 m: both
+  phones ~110 m from the centre → 0 and 11 m; the earlier fixes ~470 m off were from the afternoon).

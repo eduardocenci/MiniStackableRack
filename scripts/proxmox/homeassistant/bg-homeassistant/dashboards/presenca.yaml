@@ -141,7 +141,7 @@ config:
             - type: markdown
               content: >-
                 Precisão em metros (`gps_accuracy`). Silvana não tem o app no HA de Bento: sem GPS.
-                Distância = até a borda da zona Bento (raio 100 m); em casa marca 0 a algumas dezenas de metros.
+                Distância = até a borda da zona Bento (raio 200 m); em casa marca 0. GPS *em casa* = distância ao centro < raio + precisão.
         - type: grid
           column_span: 3
           cards:
