@@ -1,3 +1,6 @@
+# STATUS: both automations switched OFF on 24/12/2026 (Eduardo: problema no equipamento) — switch them back
+# on in the dashboard "Automações" when the AC is fixed.
+#
 # Ar-condicionado por presença (bg, since 24/12/2026, pedido Eduardo): the Daikin (Reiri) turns ON when
 # the family arrives and OFF when nobody is home — choosing cool or heat by itself.
 #
