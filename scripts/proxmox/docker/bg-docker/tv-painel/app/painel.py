@@ -41,6 +41,11 @@ INFLUX_TOKEN = os.environ.get("INFLUX_TOKEN", "")
 AUDIO_NAME = os.environ.get("AUDIO_NAME", "").strip() if os.environ.get("AUDIO_URL", "").strip() else ""
 FOOTER = f"Streaming: {AUDIO_NAME}" if AUDIO_NAME else "Ar-condicionado · Casa BG"
 HOURS = 2
+# BNU boiler block (top right of the panel, left of the BNU camera): read from the bnu HA REST API
+# over the tailnet. No token = the block shows "—".
+BOILER_HA_URL = os.environ.get("BOILER_HA_URL", "http://bnu-homeassistant:8123")
+BOILER_HA_TOKEN = os.environ.get("BOILER_HA_TOKEN", "")
+BOILER_ENTITY = os.environ.get("BOILER_ENTITY", "water_heater.boiler_boiler")
 
 AC = "climate.ar_condicionado_1_00"
 TH = "climate.ar_condicionado_1_00_termostato"
@@ -49,6 +54,7 @@ L1 = "sensor.ar_condicionado_ligado_1h"
 L24 = "sensor.ar_condicionado_ligado_24h"
 PART = "sensor.ar_condicionado_partidas_24h"
 
+BOXC = "#1b1f25"; RED = "#ff6b5b"
 BG = "#111418"; FG = "#e8eaed"; MUTED = "#8a919a"; GRID = "#262b31"
 BLUE = "#4a9cff"; GREEN = "#1baf7a"; ORANGE = "#ff8a3d"; PURPLE = "#b48cff"
 HEAT = "#eb6834"; COOL = "#2a78d6"; OFF = "#3a3f46"
@@ -114,7 +120,24 @@ def collect(now: dt.datetime) -> dict:
         lo=lastf(TH, "target_temp_low") or 21.0,
         hi=lastf(TH, "target_temp_high") or 21.2,
         ext=lastf(EXT), l1=lastf(L1), l24=lastf(L24), part=lastf(PART),
+        boiler=boiler(),
     )
+
+
+def boiler() -> dict:
+    """{cur, alvo} of the BNU boiler (water_heater current_temperature / temperature); None on failure."""
+    if not BOILER_HA_TOKEN:
+        return {"cur": None, "alvo": None}
+    try:
+        r = requests.get(f"{BOILER_HA_URL}/api/states/{BOILER_ENTITY}", timeout=8,
+                         headers={"Authorization": f"Bearer {BOILER_HA_TOKEN}"})
+        r.raise_for_status()
+        a = r.json().get("attributes", {})
+        f = lambda v: float(v) if v not in (None, "", "unknown", "unavailable") else None  # noqa: E731
+        return {"cur": f(a.get("current_temperature")), "alvo": f(a.get("temperature"))}
+    except Exception as e:
+        print(f"painel: boiler: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        return {"cur": None, "alvo": None}
 
 
 # ------------------------------------------------------------------ drawing
@@ -136,6 +159,9 @@ def pchip(x, y, n=12):
         xs.append(x[k] + t * h[k])
         ys.append(h00*y[k] + h10*h[k]*m[k] + h01*y[k+1] + h11*h[k]*m[k+1])
     return np.append(np.concatenate(xs), x[-1]), np.append(np.concatenate(ys), y[-1])
+
+
+BOX_X0 = 1010   # left edge of the BNU boiler block (panel px); the bg AC header stays left of it
 
 
 def render(d: dict, out: str, W: int = 1280, H: int = 1080) -> None:
@@ -161,23 +187,39 @@ def render(d: dict, out: str, W: int = 1280, H: int = 1080) -> None:
     if slope is not None:
         fig.text(X(m + 2), Y(232), f"{'+' if slope > 0 else ''}{comma(slope)}°/h", color=acol, fontsize=16, va="top")
     fig.text(X(m + AW - 8), Y(88), f"{comma(cur)}°" if cur is not None else "—",
-             color=tcol, fontsize=128, fontweight="bold", va="top")
-    xr = m + AW + 590
-    fig.text(X(xr), Y(50), f"●  {st_txt}", color=st_col, fontsize=28, fontweight="bold", va="top")
+             color=tcol, fontsize=120, fontweight="bold", va="top")
+    xr = m + AW + 500
+    fig.text(X(xr), Y(50), f"●  {st_txt}", color=st_col, fontsize=26, fontweight="bold", va="top")
     fig.text(X(xr + 4), Y(98), f"termostato: {MODE_TXT.get(d['th_mode'], d['th_mode'])}",
-             color=MUTED, fontsize=19, va="top")
+             color=MUTED, fontsize=17, va="top")
     lig_sub = ""
     if d["l24"] is not None and d["part"] is not None:
         lig_sub = f"na última hora\n{d['l24']:.0f} % em 24 h\n{int(d['part'])} partidas em 24 h"
-    colw = (W - m - xr) / 2
+    colw = (BOX_X0 - 30 - xr) / 2
     for i, (lab, val, sub, col) in enumerate([
             ("Lá fora", f"{comma(d['ext'])}°" if d["ext"] is not None else "—", "", PURPLE),
             ("Ligado", f"{d['l1']:.0f} %" if d["l1"] is not None else "—", lig_sub, FG)]):
         x = X(xr + i * colw)
         fig.text(x, Y(145), lab, color=MUTED, fontsize=20, va="top")
-        fig.text(x, Y(175), val, color=col, fontsize=44, fontweight="bold", va="top")
+        fig.text(x, Y(175), val, color=col, fontsize=38, fontweight="bold", va="top")
         if sub:
-            fig.text(x, Y(175 + 44 * 1.55), sub, color=MUTED, fontsize=15, va="top", linespacing=1.4)
+            fig.text(x, Y(175 + 38 * 1.6), sub, color=MUTED, fontsize=14, va="top", linespacing=1.4)
+
+    # --- BNU boiler: its own block, apart from the bg AC (same look as the camera tiles' box)
+    from matplotlib.patches import FancyBboxPatch
+    bx0, by0, bx1, by1 = BOX_X0, 12, W - 2, 356
+    fig.patches.append(FancyBboxPatch((X(bx0), Y(by1)), X(bx1) - X(bx0), Y(by0) - Y(by1),
+                                      boxstyle="round,pad=0,rounding_size=0.01", transform=fig.transFigure,
+                                      facecolor=BOXC, edgecolor="none", zorder=0))
+    b = d.get("boiler") or {}
+    cx = (bx0 + bx1) / 2
+    fig.text(X(bx0 + 18), Y(26), "●", color=RED, fontsize=16, va="top")
+    fig.text(X(bx0 + 44), Y(22), "BNU · Boiler", color=FG, fontsize=20, fontweight="bold", va="top")
+    fig.text(X(cx), Y(175), f"{comma(b['cur'])}°" if b.get("cur") is not None else "—",
+             color=RED if b.get("cur") is not None else MUTED, fontsize=54, fontweight="bold",
+             ha="center", va="center")
+    if b.get("alvo") is not None:
+        fig.text(X(cx), Y(275), f"alvo {comma(b['alvo'])}°", color=MUTED, fontsize=24, ha="center", va="center")
 
     # --- title + legend
     t_ = fig.text(X(m), Y(392), "Últimas 2 horas", color=FG, fontsize=24, fontweight="bold", va="baseline")
