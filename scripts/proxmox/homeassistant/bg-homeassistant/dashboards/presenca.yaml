@@ -1,0 +1,194 @@
+# bg HA → dashboard "Presença" (url_path dashboard-presenca), sidebar. Whole dashboard lives here:
+# applied with apply_dashboard.py (creates it if missing, then replaces its whole config).
+#
+# What it shows (Bento, 23/12/2026):
+#   - "Em casa" = binary_sensor.<pessoa>_em_casa_bg of packages/presenca.yaml: Wi-Fi, held on while the
+#     Porta Sala stays shut (phones drop off the Wi-Fi in the quartos) — with its `motivo`;
+#   - the Wi-Fi trackers themselves (iphonedetect, consider_home 300 s) and the Porta Sala sensor;
+#   - the GPS of the phones that have the Companion app on bg (Eduardo, Jorge; Silvana has none):
+#     map with 24 h trail, accuracy, distance and direction to home (Proximity "Bento").
+# Rule: family presence is Wi-Fi only; GPS is for distance / ETA, never for "em casa".
+dashboard:
+  url_path: dashboard-presenca
+  title: Presença
+  icon: mdi:home-account
+  show_in_sidebar: true
+  require_admin: false
+config:
+  title: Presença
+  views:
+    - title: Bento
+      path: bento
+      type: sections
+      max_columns: 3
+      sections:
+        - type: grid
+          cards:
+            - type: heading
+              heading: Em casa
+              icon: mdi:home-account
+            - type: tile
+              entity: binary_sensor.eduardo_em_casa_bg
+              name: Eduardo
+              icon: mdi:account
+              state_content: [state, motivo, last_changed]
+              grid_options: {columns: 12}
+            - type: tile
+              entity: binary_sensor.jorge_em_casa_bg
+              name: Jorge
+              icon: mdi:account
+              state_content: [state, motivo, last_changed]
+              grid_options: {columns: 12}
+            - type: tile
+              entity: binary_sensor.silvana_em_casa_bg
+              name: Silvana
+              icon: mdi:account
+              state_content: [state, motivo, last_changed]
+              grid_options: {columns: 12}
+            - type: tile
+              entity: binary_sensor.third_reality_inc_3rds17bz
+              name: Porta Sala
+              icon: mdi:door
+              state_content: [state, last_changed]
+              grid_options: {columns: 12}
+            - type: markdown
+              content: |-
+                **Em casa** = Wi-Fi, e continua *em casa* enquanto a Porta Sala não abre
+                (o celular cai do Wi-Fi nos quartos). Motivo:
+
+                | motivo | quando |
+                |---|---|
+                | `wifi` | celular no Wi-Fi |
+                | `sem_wifi_porta_fechada` | saiu do Wi-Fi, porta não abriu: continua em casa |
+                | `saiu_pela_porta` | porta abriu e o Wi-Fi perdeu o celular em até 15 min |
+                | `porta_abriu_sem_wifi` | porta abriu com o celular já fora do Wi-Fi: fora até voltar ao Wi-Fi |
+                | `porta_sem_sensor` | sensor da porta sem sinal: só o Wi-Fi conta |
+                | `inicio` | HA reiniciou: segue o Wi-Fi |
+        - type: grid
+          cards:
+            - type: heading
+              heading: Wi-Fi
+              icon: mdi:wifi
+            - type: tile
+              entity: device_tracker.duda
+              name: Eduardo (Duda)
+              state_content: [state, last_changed]
+              grid_options: {columns: 12}
+            - type: tile
+              entity: device_tracker.jorge
+              name: Jorge
+              state_content: [state, last_changed]
+              grid_options: {columns: 12}
+            - type: tile
+              entity: device_tracker.silvana
+              name: Silvana
+              state_content: [state, last_changed]
+              grid_options: {columns: 12}
+            - type: markdown
+              content: >-
+                Rastreadores de Wi-Fi (iphonedetect): *fora* só 5 min depois de o celular sumir da rede.
+                Pessoas no HA: o Wi-Fi em casa vale mais que o GPS.
+            - type: tile
+              entity: person.eduardo_cenci
+              name: Pessoa Eduardo
+              state_content: [state, last_changed]
+              grid_options: {columns: 6}
+            - type: tile
+              entity: person.jorge_cenci
+              name: Pessoa Jorge
+              state_content: [state, last_changed]
+              grid_options: {columns: 6}
+        - type: grid
+          column_span: 1
+          cards:
+            - type: heading
+              heading: GPS
+              icon: mdi:crosshairs-gps
+            - type: tile
+              entity: device_tracker.cencis_iphone_17_pro
+              name: Eduardo · GPS
+              state_content: [state, gps_accuracy, last_updated]
+              grid_options: {columns: 12}
+            - type: tile
+              entity: sensor.bento_distancia_de_cencis_iphone_17_pro
+              name: Distância de casa
+              grid_options: {columns: 6}
+            - type: tile
+              entity: sensor.bento_direcao_de_deslocamento_de_cencis_iphone_17_pro
+              name: Direção
+              grid_options: {columns: 6}
+            - type: tile
+              entity: device_tracker.iphone_de_jorge
+              name: Jorge · GPS
+              state_content: [state, gps_accuracy, last_updated]
+              grid_options: {columns: 12}
+            - type: tile
+              entity: sensor.iphone_de_jorge_geocoded_location
+              name: Jorge · endereço
+              grid_options: {columns: 12}
+            - type: markdown
+              content: >-
+                Precisão em metros (`gps_accuracy`). Silvana não tem o app no HA de Bento: sem GPS.
+                O centro da zona Bento fica ~470 m do prédio: a distância nunca chega a zero.
+        - type: grid
+          column_span: 3
+          cards:
+            - type: heading
+              heading: Mapa (últimas 24 h)
+              icon: mdi:map
+            - type: map
+              entities:
+                - entity: zone.home
+                - entity: device_tracker.cencis_iphone_17_pro
+                  name: Eduardo
+                - entity: device_tracker.iphone_de_jorge
+                  name: Jorge
+              hours_to_show: 24
+              default_zoom: 14
+              theme_mode: auto
+              grid_options: {columns: full, rows: 6}
+        - type: grid
+          column_span: 3
+          cards:
+            - type: heading
+              heading: Histórico (24 h)
+              icon: mdi:chart-timeline
+            - type: history-graph
+              title: Em casa × Wi-Fi × porta
+              hours_to_show: 24
+              entities:
+                - entity: binary_sensor.eduardo_em_casa_bg
+                  name: Eduardo em casa
+                - entity: device_tracker.duda
+                  name: Eduardo Wi-Fi
+                - entity: binary_sensor.jorge_em_casa_bg
+                  name: Jorge em casa
+                - entity: device_tracker.jorge
+                  name: Jorge Wi-Fi
+                - entity: binary_sensor.silvana_em_casa_bg
+                  name: Silvana em casa
+                - entity: device_tracker.silvana
+                  name: Silvana Wi-Fi
+                - entity: binary_sensor.third_reality_inc_3rds17bz
+                  name: Porta Sala
+              grid_options: {columns: full}
+            - type: history-graph
+              title: Distância de casa (Eduardo)
+              hours_to_show: 24
+              entities:
+                - entity: sensor.bento_distancia_de_cencis_iphone_17_pro
+                  name: Distância
+              grid_options: {columns: full}
+            - type: logbook
+              title: Eventos
+              hours_to_show: 24
+              target:
+                entity_id:
+                  - binary_sensor.eduardo_em_casa_bg
+                  - binary_sensor.jorge_em_casa_bg
+                  - binary_sensor.silvana_em_casa_bg
+                  - device_tracker.duda
+                  - device_tracker.jorge
+                  - device_tracker.silvana
+                  - binary_sensor.third_reality_inc_3rds17bz
+              grid_options: {columns: full}
