@@ -14,7 +14,8 @@
 #
 # Only the MODE changes (climate.ar_condicionado_1_00_termostato off/cool/heat). The band 21.0/21.2 and the
 # setpoints 18/24 are config v1, frozen (decisão Eduardo 23/12/2026) — this package never touches them.
-# Arrival never overrides a mode someone already chose (only acts when the AC is off); leaving switches off
+# Arrival never overrides a mode someone already chose, through any interface (only acts when both the
+# thermostat and the unit are off); leaving switches off
 # whatever mode is on. Thermostat + programs: custom_components/reiri, runbook globalnet `ar-condicionado-bg`.
 automation:
   - id: bg_ac_presenca_liga
@@ -29,8 +30,14 @@ automation:
         from: "off"
         to: "on"
     conditions:
+      # Both must be off: the thermostat (Reiri automatic programs — also changed from the Reiri app,
+      # seen within 60 s) AND the unit itself (wall remote, Daikin app, the unit: pushed at once).
+      # Anything ON was chosen by someone, through any interface → leave it alone.
       - condition: state
         entity_id: climate.ar_condicionado_1_00_termostato
+        state: "off"
+      - condition: state
+        entity_id: climate.ar_condicionado_1_00
         state: "off"
     actions:
       - action: climate.set_hvac_mode
