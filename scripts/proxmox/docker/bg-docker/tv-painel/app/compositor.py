@@ -45,6 +45,7 @@ BITRATE = os.environ.get("BITRATE", "3M")
 # local playlist (concat list / file, looped). Since 2026-12-23: Antena 1 Blumenau (FM 88,1),
 # set in docker-compose.yml (decisão Eduardo).
 AUDIO_URL = os.environ.get("AUDIO_URL", "").strip()
+AUDIO_VOLUME = os.environ.get("AUDIO_VOLUME", "1.0").strip() or "1.0"   # gain at the source (0.5 = half)
 W, H = 1920, 1080
 CX, CW, TH = 1290, 612, 344           # camera column x, width, live tile height
 LIVE = [  # (site, [(go2rtc stream on the bnu Frigate, label)], y)
@@ -299,7 +300,7 @@ def main():
         else:                    # local file / playlist: loop forever
             src = ["-stream_loop", "-1"]
         audio_in = [*src, "-thread_queue_size", "1024", "-i", AUDIO_URL]
-        audio_out = ["-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "128k", "-ac", "2"]
+        audio_out = ["-map", "0:v", "-map", "1:a", "-af", f"volume={AUDIO_VOLUME}", "-c:a", "aac", "-b:a", "128k", "-ac", "2"]
     enc = spawn(["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                  "-r", str(FPS), "-i", "-", *audio_in, *audio_out, "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
                  "-g", str(int(FPS * 2)), "-b:v", BITRATE, "-maxrate", BITRATE, "-bufsize", "6M",

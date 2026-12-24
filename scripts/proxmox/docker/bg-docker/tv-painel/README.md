@@ -51,7 +51,7 @@ bg HA script.ac_na_tv ──Cast──▶ TV 10.1.3.80 ──GET http://10.1.3.2
 - **Música (rádio)**: since 23/12/2026 the stream carries **Antena 1 Blumenau (FM 88,1)**
   (`AUDIO_URL` = `https://antenaone.crossradio.com.br/stream/1`, AAC 48 kHz ~96 kb/s, re-encoded
   AAC 128 kb/s; ffmpeg reconnects on drops) and the footer reads "♪ Streaming: Antena 1 Blumenau
-  (FM 88.1)". Set in `docker-compose.yml` (`AUDIO_URL`, `AUDIO_NAME`); empty `AUDIO_URL` = silent
+  (FM 88.1)". Set in `docker-compose.yml` (`AUDIO_URL`, `AUDIO_NAME`, `AUDIO_VOLUME` = gain at the source, **0.5** = half since 24/12/2026); empty `AUDIO_URL` = silent
   stream and the footer goes back to "Ar-condicionado · Casa BG". A file or playlist path in the
   container also works (looped).
 
