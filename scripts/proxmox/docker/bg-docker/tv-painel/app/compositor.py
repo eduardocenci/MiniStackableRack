@@ -125,23 +125,24 @@ def pill(draw, x, y, text, font, dot=None, pad=10):
 class Feed:
     """One ffmpeg decoding a Frigate go2rtc stream to CW x TH RGB at FPS; keeps the latest frame."""
 
-    def __init__(self, stream: str):
-        self.stream, self.frame, self.t = stream, None, 0.0
+    def __init__(self, stream: str, w: int = CW, h: int = TH):
+        self.stream, self.frame, self.t, self.w, self.h = stream, None, 0.0, w, h
         self.stop_ev = threading.Event()
         self.proc = None
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
-        size = CW * TH * 3
+        CW_, TH_ = self.w, self.h
+        size = CW_ * TH_ * 3
         while not self.stop_ev.is_set():
             self.proc = spawn(["ffmpeg", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", f"{FRIGATE_RTSP}/{self.stream}",
-                               "-an", "-vf", f"fps={FPS},scale={CW}:{TH}:force_original_aspect_ratio=increase,crop={CW}:{TH}",
+                               "-an", "-vf", f"fps={FPS},scale={CW_}:{TH_}:force_original_aspect_ratio=increase,crop={CW_}:{TH_}",
                                "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             while not self.stop_ev.is_set():
                 buf = self.proc.stdout.read(size)
                 if len(buf) < size:
                     break
-                self.frame = np.frombuffer(buf, np.uint8).reshape(TH, CW, 3); self.t = time.time()
+                self.frame = np.frombuffer(buf, np.uint8).reshape(TH_, CW_, 3); self.t = time.time()
             self.close_proc()
             if not self.stop_ev.is_set():
                 log(f"feed {self.stream} ended, retry in 3 s")
@@ -305,18 +306,10 @@ def static_base(panel_path):
     return np.asarray(im).copy()
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", required=True, help="rtsp://… (go2rtc {output}) or a local .mp4 for tests")
-    ap.add_argument("--seconds", type=float, default=0, help="stop after N s (tests)")
-    a = ap.parse_args()
-    os.makedirs(os.path.join(WORK, "eventos"), exist_ok=True)
-    panel_path = os.path.join(WORK, "painel.png")
-
-    children = [spawn([sys.executable, os.path.join(HERE, "painel.py"), "--out", panel_path, "--loop", "60"]),
-                spawn([sys.executable, os.path.join(HERE, "eventos.py"), "--dir", os.path.join(WORK, "eventos"), "--loop", "15"])]
-    out_args = (["-f", "rtsp", "-rtsp_transport", "tcp", a.out] if a.out.startswith("rtsp")
-                else ["-movflags", "+faststart", a.out])
+def start_encoder(out: str):
+    """ffmpeg: raw RGB frames on stdin (+ the radio) → H.264 to go2rtc (rtsp://…) or a test .mp4."""
+    out_args = (["-f", "rtsp", "-rtsp_transport", "tcp", out] if out.startswith("rtsp")
+                else ["-movflags", "+faststart", out])
     audio_in, audio_out = [], ["-an"]
     if AUDIO_URL and not audio_ok(AUDIO_URL):
         log(f"audio source unreachable, starting silent: {AUDIO_URL}")
@@ -332,6 +325,21 @@ def main():
                  "-r", str(FPS), "-i", "-", *audio_in, *audio_out, "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
                  "-g", str(int(FPS * 2)), "-b:v", BITRATE, "-maxrate", BITRATE, "-bufsize", "6M",
                  "-pix_fmt", "yuv420p", *out_args], stdin=subprocess.PIPE)
+
+    return enc
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True, help="rtsp://… (go2rtc {output}) or a local .mp4 for tests")
+    ap.add_argument("--seconds", type=float, default=0, help="stop after N s (tests)")
+    a = ap.parse_args()
+    os.makedirs(os.path.join(WORK, "eventos"), exist_ok=True)
+    panel_path = os.path.join(WORK, "painel.png")
+
+    children = [spawn([sys.executable, os.path.join(HERE, "painel.py"), "--out", panel_path, "--loop", "60"]),
+                spawn([sys.executable, os.path.join(HERE, "eventos.py"), "--dir", os.path.join(WORK, "eventos"), "--loop", "15"])]
+    enc = start_encoder(a.out)
 
     t_start = time.time()
     sides = [Side(site, cams, y, t_start) for site, cams, y in LIVE]

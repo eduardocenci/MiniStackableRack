@@ -96,3 +96,9 @@ def ago(age_s: float, start: "dt.datetime | None" = None) -> str:
     if m < 24 * 60:
         return f"há {m // 60} h"
     return start.strftime("%d/%m") if start is not None else f"há {m // 1440} d"
+
+
+def phase(elapsed_s: float, live_s: float = 20, replay_s: float = 5) -> tuple[str, float]:
+    """V2 camera wall cycle: ('live', t) for live_s seconds, then ('replay', t) for replay_s; t = seconds into it."""
+    t = elapsed_s % (live_s + replay_s)
+    return ("live", t) if t < live_s else ("replay", t - live_s)

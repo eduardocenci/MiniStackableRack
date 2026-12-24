@@ -19,6 +19,26 @@ package `scripts/proxmox/homeassistant/bg-homeassistant/packages/ac_na_tv.yaml`.
 globalnet `docs/runbooks/tv-painel.md`. The thermal side (InfluxDB, Reiri, v1 config):
 runbook `ar-condicionado-bg`.
 
+## V2 — parede de câmeras (`tv_parede`, bg HA `script.ac_na_tv_v2`, since 24/12/2026)
+
+The page above is **V1** (`tv_painel`, `script.ac_na_tv`). **V2** (`app/parede.py`) shows all 12
+cameras of the bnu Frigate in a 4×3 wall (8 BNU: frente principal, frente, pedestres, garagem,
+lateral direita/esquerda, fundos, campainha; 4 ARA: canteiro 1, canteiro 1 PT, canteiro 2,
+canteiro 2 PT — the `*_reserva` cameras are left out, same views through the spare Pi) under a
+one-line header: hall + trend arrow, AC status and % on, lá fora, registro de água chip (red when
+closed), boiler BNU chip, clock, ♪ Antena 1.
+
+- **Cycle 30 s**: 20 s **AO VIVO** (every tile live), then 10 s **REPLAY**: each tile whose camera had
+  a detection in the last 24 h plays that event's clip at 2× speed (from 2 s in, 20 s of clip in
+  10 s), amber frame + "⟲ há 15 h · carro"; tiles with no detection in 24 h stay live. A thin bar
+  under the header shows the cycle (red = live, amber = replay). A detection younger than 10 min
+  also gets an amber border + tag while live. `WALL_LIVE_S` / `WALL_REPLAY_S` env.
+- **Cost** (measured 24/12/2026 while casting): ~1.4 core of the LXC's 4, ~800 MB RAM (12 decoders
+  + up to 12 decoded replay clips held in memory, ~44 MB each). The 8 BNU streams are 960×480 HEVC
+  from the NVR; decoding all 12 cameras alone is ~0.6 core.
+- Same container, encoder, radio and header data as V1 (`compositor.start_encoder`,
+  `painel.collect`). `script.ac_na_tv_parar` stops either version.
+
 ## How it works
 
 ```
@@ -62,6 +82,7 @@ bg HA script.ac_na_tv ──Cast──▶ TV 10.1.3.80 ──GET http://10.1.3.2
 | `docker-compose.yml` | the container: port 1984, `extra_hosts` (`host.docker.internal` → the LXC, `bnu-frigate`, `bnu-homeassistant` and `bg-homeassistant` → their tailnet IPs), env |
 | `Dockerfile` | `alexxit/go2rtc:1.9.14` (ffmpeg 8 + Python 3) + numpy/pillow/matplotlib/requests |
 | `go2rtc.yaml` | the one stream `tv_painel` = `exec:python3 /app/compositor.py --out {output}#killsignal=15#killtimeout=5` |
+| `app/parede.py` | **V2** camera wall (12 tiles, 20 s live / 10 s replay of each camera's last detection) |
 | `app/compositor.py` | builds the frames (painel + live tiles + event GIFs) and feeds the encoder |
 | `app/painel.py` | the left panel PNG from InfluxDB + the BNU boiler block from the bnu HA (`python painel.py --out x.png` renders one) |
 | `app/eventos.py` | the Últimos Eventos feed from the Frigate API |
