@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Daikin Reiri for Home",
+        "description": "Local WebSocket on port 52001 of the Reiri controller.",
+        "data": {
+          "host": "Host",
+          "username": "Reiri username",
+          "password": "Reiri password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the Reiri controller",
+      "invalid_auth": "Reiri refused the username or password"
+    },
+    "abort": {
+      "already_configured": "This Reiri controller is already configured"
+    }
+  }
+}

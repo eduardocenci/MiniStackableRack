@@ -30,6 +30,14 @@ há tremor a corrigir). Quando a baseline é anterior a 14/11/2026, a legenda
 ganha uma linha avisando que a linha de cima mostra o enquadramento antigo
 das lentes.
 
+**⏸️ Pausa de fim de ano: 23/12/2026 → 04/01/2027** (pedido Eduardo 23/12/2026). A obra
+parou em 22/12; em 23/12 foram ao grupo, à mão, a Semana de Trabalho (18/12 × 22/12) e o
+Mês de Trabalho (28/11 × 22/12 — baseline em 28/11 e não 26/11 para a lente fixa 2 aparecer
+e a foto não sair noturna), ambas arquivadas como `2026-12-22.jpg`. O cron das 20:10 não emite
+nada até 04/01/2027 (guarda de data em
+[`../docker/canteiro-jobs/crontab-sunset-compare`](../docker/canteiro-jobs/crontab-sunset-compare),
+montado do host desde então). Os alertas de veículos (`canteiro-alertas`) seguem no grupo.
+
 | Produto | Quando | Baseline (linha 1) |
 |---|---|---|
 | 🌇 `Dia de Trabalho (DD/MM)` | seg–sex | ontem; segunda usa SEXTA |

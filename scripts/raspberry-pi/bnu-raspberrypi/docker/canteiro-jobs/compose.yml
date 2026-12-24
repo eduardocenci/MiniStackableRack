@@ -22,6 +22,8 @@ services:
     env_file: env/canteiro-watchdog.env
     environment:
       STATE_DIRECTORY: /var/lib/canteiro-watchdog
+      # the two canteiro Pis, tested directly (the forwarder accepts even with both down)
+      ARA_HOST: "100.65.218.33,100.66.255.82"
     group_add:
       - "984"   # host 'docker' group — the /live auto-heal restarts
                 # go2rtc + canteiro-hls through the socket below
@@ -30,6 +32,9 @@ services:
       # survive the migration, and rollback to the timer needs no re-seed
       - /var/lib/canteiro-watchdog:/var/lib/canteiro-watchdog
       - /var/run/docker.sock:/var/run/docker.sock
+      - /home/eduardocenci/canteiro-jobs/canteiro-watchdog.py:/app/canteiro-watchdog.py:ro
+      # canteiro.relogio (home-ara) for the recording-clock check — the host copy, like canteiro-diario
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     # the script stays a oneshot; the 60 s cadence of the old timer lives here
     command: ["/bin/sh", "-c", "while true; do python3 /app/canteiro-watchdog.py; sleep 60; done"]
 
@@ -43,6 +48,8 @@ services:
     env_file: env/canteiro-presenca.env
     environment:
       TZ: America/Sao_Paulo   # supercronic schedules in this zone
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ARA_NTO_URL: http://127.0.0.1:15000
     command: ["supercronic", "-passthrough-logs", "/app/crontab-presenca"]
 
   canteiro-sunset-compare:
@@ -61,6 +68,8 @@ services:
       # rw on purpose: rclone refreshes the Drive token in place; uid 1000
       # keeps the host file owned by eduardocenci
       - /home/eduardocenci/.config/rclone:/config/rclone
+      # crontab mounted (23/12/2026, year-end pause): changing the schedule needs no build
+      - /home/eduardocenci/canteiro-jobs/crontab-sunset-compare:/app/crontab-sunset-compare:ro
     command: ["supercronic", "-passthrough-logs", "/app/crontab-sunset-compare"]
 
   canteiro-diario:
@@ -80,6 +89,8 @@ services:
       RCLONE_CONFIG: /config/rclone/rclone.conf
       GSA_KEYFILE: /config/gsa.json
       STATE_DIR: /var/lib/canteiro-diario
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ARA_NTO_URL: http://127.0.0.1:15000
       # uid 1000 has no passwd entry in the image → Docker sets HOME=/ (read-only for it) and
       # Chromium headless dies with "Failed to create headless user data directory container"
       # (1st automatic publish, 09/09/2026). /tmp is writable; the render also passes an
@@ -105,7 +116,7 @@ services:
     # Truck alerts from the canteiro camera → WhatsApp obra group "Cenci Céu Azul Casa-Hangar"
     # (home-ara decision 0010, phase 2; decisão Eduardo 09/10/2026, obra group since 13/10/2026;
     # unknown-vehicle alerts stay in "Casa Céu Azul"). Polls Frigate, asks the OpenAI Decisions API, runs the
-    # episode engine from homes/ara/canteiro/ (copied into the image). MODE in the env file:
+    # episode engine from homes/ara/canteiro/ (mounted from ~/canteiro-jobs/canteiro, below). MODE in the env file:
     # log (no sends) → shadow (SmokeTests) → live — each step only with Eduardo's OK.
     image: canteiro-jobs:local
     container_name: canteiro-alertas
@@ -131,25 +142,33 @@ services:
       # Trilha × gravação (home-ara decisão 0011, adendo 08/12/2026; OK do Eduardo 08/12/2026): quadros e
       # fotos dos caminhões e recorte dos carros/vans fora da parede/porta BANHEIRO e buscados em
       # ts − atraso medido no evento; carro/van tenta até 3 instantes. Rollback = tirar as duas linhas,
-      # recriar o container e repor /app (o código vive no container por docker cp até o próximo build).
+      # recriar o container (o código é montado de ~/canteiro-jobs desde 21/12/2026).
       QUADRO_ALINHADO: "1"
       RECORTE_TRAVESSIA: v2
       # Ponto de vista e vaga (home-ara decisão 0011, adendo 08/12/2026 (2); OK do Eduardo 08/12/2026):
       # a galeria compara com fotos do mesmo ponto de vista; o carro parado é o mesmo até sair da vaga.
-      # Rollback = tirar as duas linhas, recriar o container e repor /app (código por docker cp).
+      # Rollback = tirar as duas linhas e recriar o container.
       # GALERIA_DUPLA (adendo 0011, 08/12/2026 (3)): a galeria pergunta nas duas ordens e vale a média.
       VISTAS: "1"
       VAGA: "1"
       GALERIA_DUPLA: "1"
       # A vaga na cerca (adendo 0011, 15/12/2026 (7); OK do Eduardo 15/12/2026): o carro parado na cerca pega
-      # o nome da trilha que terminou ali. Ligada por padrão no código junto com VAGA (por docker cp até o
-      # próximo build); desligar = FIO_CERCA: "0" aqui.
+      # o nome da trilha que terminou ali. Ligada por padrão no código junto com VAGA; desligar =
+      # FIO_CERCA: "0" aqui.
+      # A pergunta rigorosa antes de dar um nome (adendo 0011, 15/12/2026 (8)): ligada por padrão no código;
+      # desligar = GALERIA_RIGOR: "0" aqui.
       # Caminhões no cadastro (adendo 0011, 10/12/2026; pedido Eduardo): cada caminhão alertado é comparado
       # com os já cadastrados e a leitura vai ao veiculos.jsonl - o texto do alerta não muda. Ligado por
-      # padrão no código (por docker cp, com canteiro/caminhoes.py, até o próximo build); desligar =
+      # padrão no código (com canteiro/caminhoes.py); desligar =
       # CAMINHOES_CADASTRO: "0" aqui.
     volumes:
       - /var/lib/canteiro-alertas:/var/lib/canteiro-alertas
+      # Code mounted, not baked (21/12/2026, like canteiro-painel and canteiro-diario): the image dates
+      # from 01/12 and the later code lived only in the container by `docker cp` - a recreate would have
+      # put the 01/12 truck alerts back. Deploy = push the script (and home-ara's canteiro/ into
+      # ~/canteiro-jobs/canteiro) + `up -d --force-recreate --no-deps canteiro-alertas`; no image build.
+      - /home/eduardocenci/canteiro-jobs/canteiro-alertas.py:/app/canteiro-alertas.py:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     command: ["python3", "/app/canteiro-alertas.py"]
 
   canteiro-alertas-sombra2:
@@ -186,6 +205,10 @@ services:
       DESCONHECIDOS: "0"
     volumes:
       - /var/lib/canteiro-alertas-sombra2:/var/lib/canteiro-alertas-sombra2
+      # Same code as the live container, mounted from the same files (21/12/2026): until then it ran the
+      # 03/12 code that was docker-cp'd in when it was created on 04/12 and never updated.
+      - /home/eduardocenci/canteiro-jobs/canteiro-alertas.py:/app/canteiro-alertas.py:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     command: ["python3", "/app/canteiro-alertas.py"]
 
   canteiro-betoneiras:
@@ -197,7 +220,14 @@ services:
     # betoneiras na bomba*" pour by pour + the project volumes (canteiro/concretagens.yaml).
     # Ran by hand inside canteiro-alertas-sombra2 from 01/12 to 04/12/2026 (provisional); its own
     # service since 04/12/2026. Evidence, never state - the real volume is the O.S. (decision 0009).
-    # Code mounted until the next image build copies it in (like canteiro-enquadra).
+    # Code mounted: the whole home-ara canteiro/ package from ~/canteiro-jobs/canteiro, like canteiro-alertas
+    # and canteiro-diario (21/12/2026; until then only betoneiras.py and concretagens.yaml, the rest of the
+    # package being the 01/12 image's). A new pour = edit concretagens.yaml in home-ara and push it there.
+    # PAUSED since 16/12/2026 (OK Eduardo): it asks the API every 20 s all day, pour or no pour (~92 % of
+    # December's Decisions calls), and the project hit its spend limit. The profile keeps a plain
+    # `docker compose up -d` from starting it. On a pour day:
+    #   docker compose up -d canteiro-betoneiras     ... after the pour: docker compose stop canteiro-betoneiras
+    profiles: ["concretagem"]
     image: canteiro-jobs:local
     container_name: canteiro-betoneiras
     network_mode: host
@@ -217,8 +247,7 @@ services:
       - /var/lib/canteiro-betoneiras:/var/lib/canteiro-betoneiras
       - /var/lib/canteiro-alertas:/var/lib/canteiro-alertas:ro
       - /var/lib/canteiro-alertas-sombra2:/var/lib/canteiro-alertas-sombra2:ro
-      - /home/eduardocenci/canteiro-jobs/canteiro/betoneiras.py:/app/canteiro/betoneiras.py:ro
-      - /home/eduardocenci/canteiro-jobs/canteiro/concretagens.yaml:/app/canteiro/concretagens.yaml:ro
+      - /home/eduardocenci/canteiro-jobs/canteiro:/app/canteiro:ro
     working_dir: /app
     command: ["python3", "-m", "canteiro.betoneiras", "loop"]
 
@@ -240,6 +269,12 @@ services:
       RCLONE_CONFIG: /config/rclone/rclone.conf
       GSA_KEYFILE: /config/gsa.json
       STATE_DIR: /var/lib/canteiro-painel
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ARA_NTO_URL: http://127.0.0.1:15000
+      ARA_UPS_URL: http://127.0.0.1:18795
+      ARA_ANT_URL: http://127.0.0.1:18796
+      # the outage record tests the Pis directly (the forwarder accepts even with both down)
+      LINK_HOSTS: "ara-raspberrypi2:8554,ara-raspberrypi2:8795,ara-raspberrypi:8554"
       # supplier-on-the-network notice: off | teste (Casa SmokeTests) | live (obra group).
       # live since 2026-11-15 (Eduardo: "ligar sem a Ariane" - the daily crew does not announce).
       REDE_AVISO: live
@@ -258,6 +293,14 @@ services:
       # VEÍCULOS NA OBRA card (30/11/2026): the day's vehicles as canteiro-alertas knows them
       # (veiculos/veiculos.jsonl + crops, alertas.jsonl, caminhoes/ photos) - read-only
       - /var/lib/canteiro-alertas:/alertas:ro
+      # "AO VIVO · PT2" also from the lens service (15/12/2026): only its public folder (pt2.json),
+      # never the whole state dir - the PTZ key lives there
+      - /var/lib/canteiro-enquadra/publico:/enquadra:ro
+      # The script is mounted, not baked (21/12/2026): the image was last built on 01/12 and the
+      # painel's later code reached the container by `docker cp`, which a recreate throws away -
+      # on 20/12 a `compose up -d` for new env vars put the 01/12 band back on /live for a day.
+      # Mounted, a deploy is push + `up -d --force-recreate canteiro-painel`, no image build.
+      - /home/eduardocenci/canteiro-jobs/canteiro-painel.py:/app/canteiro-painel.py:ro
     command: ["python3", "/app/canteiro-painel.py"]
 
   canteiro-enquadra:

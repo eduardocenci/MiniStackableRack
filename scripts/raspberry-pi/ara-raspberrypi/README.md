@@ -13,20 +13,28 @@ netoverview self-updates via the 5-min pull cron with prune (see
 pinned images, updated deliberately.
 
 **Replacement unit since 2026-09-28.** The original Pi (8 GB, 58 GB SD)
-went offline ~2026-09-21 and was declared dead. A second Pi 4 was flashed
+went offline ~2026-09-21 and was declared dead — wrongly: on 2026-12-20 its hardware
+tested healthy; a restart had left its Wi-Fi profiles empty ([`wifi-guard/`](wifi-guard/)). A second Pi 4 was flashed
 and staged on the **mia** LAN with this whole folder deployed, credentials
 included. Its containers stay dormant until [`site-gate/`](site-gate/)
 sees the ara LAN, so on site it is plug and play: power, Wi-Fi, and
-everything comes up. **Do not power the old unit up on the ara LAN next to
-this one.** Two relays mean two main-stream pulls, which is more than the
-Starlink uplink carries.
+everything comes up. **The old unit is now the spare** (Pi reserva,
+backup): powered on the ara LAN next to this one, with its containers stopped until
+this one fails ([`standby/`](standby/)). Never start its containers by hand while this
+one works: two relays mean two main-stream pulls, more than the Starlink uplink
+carries. [`cable-rescue/`](cable-rescue/): an Ethernet cable between the two repairs
+this one.
+
+**Not on the spare yet:** camera 2 (its key, `ARA_CANTEIRO_CAM2_KEY`, is missing from
+the root `.env`, so its four streams are left out of the spare's `mediamtx.yml`: a
+placeholder key would lock the camera) and the `canteiro-enquadra` key.
 
 | Fact | Value |
 |---|---|
 | Hardware | Raspberry Pi 4 Model B Rev 1.5, **4 GB** RAM, **32 GB** SD. OS hostname `ara-raspberrypi2`; wlan0 `88:a2:9e:3c:7b:9e`, eth0 `88:a2:9e:3c:7b:9d` |
 | OS | Raspberry Pi OS (Debian 13 trixie), aarch64, desktop image (LightDM). Docker 29.8 / Compose v5.5, Tailscale 1.102 |
 | Network | Wi-Fi `wlan0` on the house LAN `192.168.1.0/24` (Starlink router `192.168.1.1`, DHCP). NetworkManager profile `netplan-wlan0-Cenci_starlink`, written by Imager |
-| Tailnet | `ara-raspberrypi2` (100.65.218.33), joined 2026-09-29 as a new node. The dead unit's node `ara-raspberrypi` (100.66.255.82) is still listed offline. Two consumers hardcode the IP because MagicDNS doesn't resolve inside their containers: bnu `canteiro-watchdog` (`ARA_HOST`) and HA `frigate_whatsapp.py`. The rest use the name |
+| Tailnet | `ara-raspberrypi2` (100.65.218.33), joined 2026-09-29 as a new node. The first unit, now the spare, is `ara-raspberrypi` (100.66.255.82). The bnu consumers reach whichever works through [`canteiro-forwarder`](../bnu-raspberrypi/docker/canteiro-forwarder/). Two consumers hardcode the IP because MagicDNS doesn't resolve inside their containers: bnu `canteiro-watchdog` (`ARA_HOST`) and HA `frigate_whatsapp.py`. The rest use the name |
 | SSH | `ssh eduardocenci@ara-raspberrypi2`, **key only**. Imager's public-key mode sets `PasswordAuthentication no`, so the `RASPBERRYPI_PW` fallback does not work over SSH here. Sudo is passwordless |
 | Site gate | [`site-gate/`](site-gate/): the containers start only once the Pi sees the ara LAN |
 
@@ -90,6 +98,7 @@ Starlink uplink carries.
 |---|---|
 | [`docker/canteiro-relay/`](docker/canteiro-relay/) | mediamtx container (pinned 1.20.1): pulls the iM9 camera streams and re-serves them on the tailnet at `rtsp://ara-raspberrypi2:8554/canteiro` (+ `canteiro-alt`, `canteiro-sub`). Tailnet consumers, all on bnu-raspberrypi: `canteiro-hls` (the two HEVC mains) and go2rtc (the two substreams), which fan out to the bnu Frigate NVR (recording + person/vehicle detection of the obra since 2026-08-26) and, as the mosaic `[fixed lens | PT lens]` since 2026-11-14, to the TV and the browser `/live` page. **Single upstream for everything at bnu** — pause the bnu `canteiro-watchdog` container before any restart longer than a blip |
 | [`canteiro-relay-vigia/`](canteiro-relay-vigia/) | systemd unit (2026-11-26): reads the relay's API every 5 s and RECORDS every camera stream whose VIDEO stopped while its audio goes on (`MODE=shadow` since 2026-11-27: reopening the session did not bring the video back; the mosaic shows the lens' substream meanwhile) — the minutes of "SEM SINAL" of one lens of the mosaic that no hop could see (no timeout anywhere). Since 2026-11-27 also the long-term record of the camera at the source: a line a minute (rate of each stream, ping and Wi-Fi of the camera) and a line per event, with the 2 min before every stall, in `/var/lib/canteiro-relay-vigia/{amostras,eventos}-YYYY-MM.jsonl`; `canteiro-camera-saude.py` there joins it with the mosaic's own events into a daily report |
+| [`wifi-guard/`](wifi-guard/) | systemd timer (boot + every 2 min; on this Pi since 2026-12-21): restores the obra Wi-Fi profile if it is lost, and **reconnects a dead link** — Wi-Fi "connected" but no TCP answer from the router nor the internet for ~6 min (the 27 h outage of 20–21/12/2026, when only ping got through). Record: `/var/lib/wifi-guard/eventos.jsonl` |
 | netoverview (Docker) | LAN discovery/ARP monitor of the house LAN `192.168.1.0/24` · web UI `http://ara-raspberrypi2:5000` · standard fleet compose (`netoverview/netoverview_docker/docker-compose.yml` → `~/netoverview/`), self-updates via the 5-min pull cron · its `/api/presence` feeds the daily 20:00 obra-presence WhatsApp report ([`../bnu-raspberrypi/canteiro-presenca/`](../bnu-raspberrypi/canteiro-presenca/)) |
 | [`timelapse/`](timelapse/) | `canteiro-timelapse` container ([`docker/canteiro-timelapse/`](docker/canteiro-timelapse/), supercronic in America/Sao_Paulo): daily construction-timelapse frames off the local relay — 8 solar windows (sunrise T…T+20 + sunset T−20…T+20, NOAA per day), each shot from both lenses together — fixed lens (`lentefixa/`, left half of the mosaic) + PT lens at rest (`posicao1/`, right half); **the camera is never moved** since 2026-11-14 (until 2026-11-13 the PT lens was also walked to `posicao2/`/`posicao3/` and re-anchored — history only); worker-presence frames (PT lens) every 15 min 07:00–18:00 (`trabalho/`) → 20:00 `rclone move` to Google Drive `CeuAzul/Timelapse/` **plus an upload-on-container-start catch-up** (replaces the old timer's `Persistent=true` after shed power cuts), deleting local copies on confirmed transfer (AI ground-truth for build progress; see home-ara CLAUDE.md) |
 | [`starlink-names/`](starlink-names/) | `starlink-names` container ([`docker/starlink-names/`](docker/starlink-names/), 5 min): Starlink router gRPC `wifi_get_clients` → auto-nickname new devices in netoverview with the names the Starlink app shows; never overwrites manual renames. Display-only (presence report names) — the bnu HA Frigate gate suppresses on ANY non-fixed device online |

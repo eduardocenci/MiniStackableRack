@@ -13,7 +13,7 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
    cameras "canteiro" (PT)  recording      │  vehicle event ≥ 10 s (PT) / ≥ 1 s (fixed lens)
    + "canteiro_fixa" (fixed) frames        │  ONE episode per truck across both lenses
                                             ├─▶ OpenAI /v1/decisions (V2 questions, gpt-6-luna)
-                                            ├─▶ canteiro.alertas.Motor (episodes, quiet hours, caps)
+                                            ├─▶ canteiro.alertas.Motor (episodes, caps)
                                             └─▶ WAHA sendImage (LXC 101) ──▶ obra group / SmokeTests
 ```
 
@@ -129,7 +129,18 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   is read at the start of the next round: each unidentified visit becomes a new V-NNN (or joins
   `destino`), its crop becomes a gallery reference, and a `desfecho: promovido` row with the id is
   appended to `veiculos.jsonl`; the file is then deleted. First use: V-018 (Naport) and V-019
-  (Superbeton VA-52), 2026-12-01.
+  (Superbeton VA-52), 2026-12-01. **"Not this one" (2026-12-15, home-ara decision 0011
+  addendum (8))**: an order with `separar: "V-NNN"` says the camera gave that visit to the wrong
+  vehicle — the visit and its photos (`visitas`, `referencias`, `vistas`) leave it, a new V-NNN is
+  born (`grupo`: several visits, one new vehicle) or it joins `destino`, the `promovido` row carries
+  `corrige: V-NNN`, and both vehicles keep each other in `nao_e` (`veiculos.json`): from then on
+  whenever one is a gallery candidate the other is put beside it. First case: a dark-grey Ford
+  Ranger read twice as the Saveiro V-016.
+- **Strict question (`GALERIA_RIGOR`, on by default, 2026-12-15).** The gallery now names each candidate as
+  the register does (`painel/cadastro.json`, "Volkswagen Saveiro, clara") instead of by the camera's own
+  guess, and before a name is given a second question compares model → shade → details in both orders:
+  "nenhum" ≥ 0.6 (`P_RIGOR`) leaves the visit without identification (`rigor` in `veiculos.jsonl`, log line
+  `pergunta rigorosa`). 95 questions on real photos: wrong names 3 → 0, right ones 34 → 32.
 - **Departure confirmed with a delay (home-ara rule 2h, phase 2, 2026-11-22).** Eduardo: the
   "saindo" notice may arrive late, but only when the camera really saw the truck leave. With
   `SAIDA_ESPERA_S` > 0 (seconds; 0 = off, the notice goes at once) an accepted "saindo" track is
@@ -188,7 +199,9 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
 - **Latest frame of an event still running**: an open event ≥ 20 s also classifies the frame
   at now − 10 s ("agora"), even when the first frame said "car" — on 09/11 the PT lens had the
   Poter poliguindaste for 54 s and judged it on the +3 s frame alone (P 0,04).
-- Never: team van, cars, machines; below threshold; 19:00–06:00 (log only).
+- Never: team van, cars, machines; below threshold. **Any hour** (horário silencioso desligado, Eduardo
+  2026-12-15): trucks alert at night too, arrivals and departures; until then 19:00–06:00 was
+  log only. Switch: `quiet_from`/`quiet_to` in home-ara `canteiro/alertas.py` (24/0 = off).
 - Caps: 6/hour, 15/day — one "alertas pausados" note to SmokeTests.
 - OpenAI failure (key, IP, credits, network) = no alert, only a log line.
 - Concrete pours (start + end summary): **retired 29/10/2026** — the pour happens out of
@@ -216,6 +229,19 @@ Frigate (bnu LXC 105) ──/api/events──▶ canteiro-alertas (bnu-raspberry
   three Saveiro crossings with good crops stay undecided because the gallery splits its vote
   between V-016 and V-021 (one car, two ids). Trucks: no type changed, measured delay 0–1.75 s.
 
+- **The camera clock corrects a recording that drifted (home-ara decision 0011, addendum
+  2026-12-21).** On 21/12/2026 the record ffmpeg of the first camera (`canteiro`,
+  `canteiro_fixa`), running since 19/12, had not restarted through the canteiro-forwarder
+  switch of 20/12 (mediamtx `alwaysAvailable` keeps readers connected) and stamped each
+  segment ~9 s after what it shows: the carroceria truck of 08:17/08:32 was judged on frames of
+  the empty road ("nenhum" 0.6) and the obra group got no alert (only the PT2 shadow saw it).
+  The fine search above only looks 0–3 s back. Now `quadro_gravacao` reads the
+  `DD-MM-AAAA HH:MM:SS` the camera burns into the frame (`canteiro.relogio`); when the frame
+  shows ≥ 4 s off the requested instant the lens gets a correction (`relogio.CORRECAO`, also
+  used by `canteiro.veiculos` crops) and the frame is fetched again — log line
+  `relógio de <lens>: a gravação mostra …`. The correction follows the last reading and drops
+  back to 0 by itself (a 404 at the corrected instant → the uncorrected one is read). `RELOGIO=0`
+  = as before. The `canteiro-watchdog` alarms SmokeTests when a lens drifts.
 - **Viewpoint references and parking spots (`VISTAS`, `VAGA`; home-ara decision 0011, addendum
   2026-12-08 (2)).** The Saveiro parked beside the barracão on 08/12 (07:12–10:07, seen from
   behind, half hidden by the BANHEIRO door) became three "sem identificação" items: the gallery
@@ -321,6 +347,29 @@ off during the two-week learning window (decisão Eduardo 09/10/2026). When on, 
 goes to `INTERNO_JID` ("Casa Céu Azul"), **never** to the obra group: the registry
 is internal (an empty `INTERNO_JID` fails that send, it does not fall back).
 
+## Deploy — the code is mounted, never `docker cp` (since 21/12/2026)
+
+`canteiro-alertas.py` and the home-ara `canteiro/` package are bind-mounted read-only from
+`~/canteiro-jobs/` (`canteiro-alertas.py`, `canteiro/`; the same folder `canteiro-diario` mounts).
+The `canteiro-jobs:local` image dates from 01/12/2026. Until 21/12 every later change was
+`docker cp`-ed into the container, which a recreate throws away. On 20/12 that is how
+`canteiro-painel` lost three weeks of code; the `docker cp` notes above describe that old
+practice. To deploy:
+
+```bash
+MSYS_NO_PATHCONV=1 python scripts/devtool.py push bnu-raspberrypi scripts/raspberry-pi/bnu-raspberrypi/canteiro-alertas/canteiro-alertas.py canteiro-jobs/canteiro-alertas.py
+# a changed engine file: push it from home-ara main, e.g. homes/ara/canteiro/veiculos.py → canteiro-jobs/canteiro/veiculos.py
+python scripts/devtool.py run bnu-raspberrypi "cd ~/canteiro-jobs && docker compose up -d --force-recreate --no-deps canteiro-alertas"
+```
+
+`canteiro-alertas-sombra2` mounts the same two paths, so it runs the live container's code (until
+21/12 it ran the 03/12 version it was created with). After a deploy, recreate it too:
+`… up -d --force-recreate --no-deps canteiro-alertas canteiro-alertas-sombra2`.
+`canteiro-betoneiras` (paused, compose profile `concretagem`) mounts the whole `canteiro/` folder
+as well. Its pour list `concretagens.yaml` is the home-ara copy: a new pour is written there and
+pushed to `~/canteiro-jobs/canteiro/`. Do not edit it on the Pi: on 21/12 the Pi's copy lacked
+the 04/12 and 10/12 pours.
+
 ## Modes — each step only with Eduardo's OK
 
 | `MODE` | sends to |
@@ -345,6 +394,19 @@ python scripts/devtool.py run bnu-raspberrypi "tail -5 /var/lib/canteiro-alertas
 # sample alert with the latest vehicle snapshot — ALWAYS pass the SmokeTests JID explicitly
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-alertas python3 /app/canteiro-alertas.py --test-alert <SMOKETESTS_JID>"
 ```
+
+**One loop per `STATE_DIR` (since 2026-12-18).** The script accepts only
+`--selftest`, `--test-alert <JID>` and `--once`; `-h`/`--help` prints the usage and
+any other argument exits with an error — none of them starts the loop. The loop
+itself holds an exclusive `flock` on `STATE_DIR/lock` and a second one refuses to
+start ("já há um canteiro-alertas rodando"). Why: until then an unknown argument
+was ignored, so a `docker exec canteiro-alertas python3 /app/canteiro-alertas.py --help`
+on 16/12/2026 became a SECOND live loop inside the container (invisible in
+`docker logs` — its output went to the exec's terminal) and the Poter truck of
+18/12 got every alert twice in the obra group (mensagem dobrada / duplicada /
+alerta em dobro). Diagnosis of a doubled alert: `docker top canteiro-alertas`
+must show exactly one `python3 /app/canteiro-alertas.py`, and
+`alertas.jsonl` shows two lines with `mensagens` for the same event.
 
 `--selftest` failing with `401 ip_not_authorized` = the Pi left bnu's allowlisted IP;
 `429 insufficient_quota` = the OpenAI account (shared with bnu HA) is out of credits.

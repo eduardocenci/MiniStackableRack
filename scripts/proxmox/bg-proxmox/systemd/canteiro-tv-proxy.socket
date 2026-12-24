@@ -1,0 +1,9 @@
+[Unit]
+Description=bg LAN :1984 -> bnu-raspberrypi go2rtc (canteiro cast to the bg TV; the TV cannot reach the tailnet)
+
+[Socket]
+ListenStream=10.1.3.20:1984
+FreeBind=true
+
+[Install]
+WantedBy=sockets.target

@@ -122,6 +122,33 @@ Heal manual (o remédio do runbook em um comando):
 python scripts/devtool.py run bnu-raspberrypi "docker exec canteiro-watchdog python3 /app/canteiro-watchdog.py --heal-now"
 ```
 
+## Relógio da gravação (2026-12-21)
+
+A cada 10 min (`RELOGIO_INTERVALO_S`) o watchdog lê, nas quatro lentes do
+Frigate (`RELOGIO_LENTES` = `canteiro,canteiro_fixa,canteiro2_pt,canteiro2_fixa`),
+o relógio que a câmera escreve no quadro do segmento gravado mais novo
+(até 30 min; a lente que só grava com movimento e não gravou nada fica sem
+leitura) e compara com o instante pedido — `canteiro.relogio` do home-ara,
+montado do host (`~/canteiro-jobs/canteiro` → `/app/canteiro:ro`, como no
+`canteiro-diario`). Desvio ≥ 4 s em 2 leituras seguidas → **⏱️ Gravação da
+lente X atrasada N s** no `HEAL_JID` (SmokeTests) com o remédio; abaixo de 2 s
+de novo → ✅. Estado em `state.json` → `relogio`; a linha `relógio da
+gravação: {…}` sai no `docker logs canteiro-watchdog` a cada leitura.
+
+**Remédio** (o watchdog não mexe no Frigate): matar o ffmpeg de GRAVAÇÃO da
+lente no LXC 105 — o Frigate o recria em segundos:
+
+```bash
+python scripts/devtool.py guest bnu 105 "pgrep -af 'ffmpeg.*8554/canteiro_fixa'"   # o de gravação tem -f segment
+python scripts/devtool.py guest bnu 105 "kill <pid>"
+```
+
+Precedente: 21/12/2026, a gravação da 1ª câmera ~9 s atrasada desde a troca
+de caminhão do stream (canteiro-forwarder, 20/12); o caminhão de carroceria das
+08:17 não foi avisado no grupo. Os alertas de caminhão se corrigem sozinhos
+(`canteiro-alertas`, chave `RELOGIO`), mas o diário, o vigia e as fotos
+guardadas não — por isso o aviso. Decisão 0011, adendo 21/12/2026 (9), no home-ara.
+
 ## Por que não é uma automação no Home Assistant
 
 Sensores de rede no HA (`command_line`/`ping`) exigem editar
@@ -139,6 +166,7 @@ rollback por uma onda, depois somem.
 |---|---|
 | [`canteiro-watchdog.py`](canteiro-watchdog.py) | `~/canteiro-jobs/canteiro-watchdog.py` (COPY no build da imagem) |
 | estado | `/var/lib/canteiro-watchdog/` (bind mount — o mesmo dir da era systemd) |
+| `canteiro.relogio` | `~/canteiro-jobs/canteiro/` (bind mount `:ro`, a mesma cópia do `canteiro-diario`) |
 | credenciais | `~/canteiro-jobs/env/canteiro-watchdog.env` (600 — WAHA_URL/KEY/SESSION, GROUP_JID, ARA_HOST/PORT, FAILS_TO_ALERT, HEAL_JID; espelho do `.env` `BNU_WAHA_*` + `SMOKETESTS_WHATSAPP_GROUP_JID`) |
 
 ## Operar

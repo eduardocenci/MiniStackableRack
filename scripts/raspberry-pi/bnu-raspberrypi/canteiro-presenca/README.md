@@ -4,7 +4,8 @@ Every day at **20:00 America/Sao_Paulo** the `canteiro-presenca` container
 on bnu-raspberrypi (supercronic — see
 [`../docker/canteiro-jobs/`](../docker/canteiro-jobs/); a systemd timer
 until 2026-08-29) asks the ara Pi's netoverview who was on the canteiro
-Starlink LAN since 00:00 (`GET http://ara-raspberrypi2:5000/api/presence`)
+Starlink LAN since 00:00 (`GET /api/presence` on :5000, through
+[`canteiro-forwarder`](../docker/canteiro-forwarder/): the main Pi or the spare)
 and posts the summary to the WhatsApp group via WAHA — same LAN path, env
 pattern and test convention as [`../canteiro-watchdog/`](../canteiro-watchdog/).
 

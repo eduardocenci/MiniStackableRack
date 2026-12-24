@@ -15,12 +15,23 @@ services:
     network_mode: host   # WAHA on the bnu LAN, Frigate + ara Pi over the tailnet
     user: "1000:1000"
     restart: unless-stopped
+    # Pin the resolver to Tailscale MagicDNS: after a power cut the container can start
+    # before tailscaled rewrites the host's resolv.conf and be left with the router, which
+    # does not know `ara-raspberrypi2` — no Wi-Fi list, every detection unjudged (2026-12-16,
+    # same fix as go2rtc and canteiro-hls). Only MagicDNS here, no second nameserver.
+    dns:
+      - 100.100.100.100
+    dns_search:
+      - woodpecker-shark.ts.net
     init: true
     env_file: env/canteiro-vigia.env
     environment:
       TZ: America/Sao_Paulo
       PYTHONUNBUFFERED: "1"
       STATE_DIR: /var/lib/canteiro-vigia
+      # through canteiro-forwarder: whichever canteiro Pi is working
+      ROUTER_GRPC: 127.0.0.1:19000
+      ARA_NTO_URL: http://127.0.0.1:15000
     volumes:
       # state.json (seen events, open episode, send counters — a restart never re-alerts),
       # vigia.jsonl, heartbeat.json; owned by uid 1000 on the host

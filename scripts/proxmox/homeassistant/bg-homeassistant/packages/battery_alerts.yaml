@@ -1,0 +1,84 @@
+# Low-battery alerts (pilha fraca / bateria baixa) for every battery device on bg's Zigbee (ZHA),
+# sent to the Casa BG WhatsApp group through script.notify_whatsapp_bg (whatsapp.yaml).
+# Crescendo: the lower the battery, the more often it repeats (10:00 run, plus 19:00 at <= 5 %):
+#   <= 25 %  Mondays           <= 15 %  Mon / Wed / Fri
+#   <= 10 %  every day         <=  5 %  10:00 and 19:00
+#   no answer (unavailable)  every day at 10:00, "pilha acabou?"
+# New Zigbee devices are covered automatically (integration_entities('zha'), device_class battery).
+# Why: on 16/12/2026 the Porta Sala door sensor went 7 % -> 0 % and died; nobody was told for 6 days.
+# Porta Sala also gets "~N semanas" (weeks left): sensor.porta_sala_semanas_de_pilha keeps one reading a
+# day for 3 weeks and divides the level by the weekly drop over that window (no estimate before 10 days
+# of readings or while the level is not falling; a jump of 20+ points = new batteries, starts over).
+# The last pair lasted ~51 weeks (22/12/2025 -> 16/12/2026); its end went 25 % -> 0 in ~5 weeks.
+
+template:
+  - triggers:
+      - trigger: time
+        at: "09:55:00"
+    sensor:
+      - name: "Porta Sala semanas de pilha"
+        unique_id: bg_porta_sala_semanas_de_pilha
+        icon: mdi:battery-clock
+        unit_of_measurement: semanas
+        state: >-
+          {% set r = this.attributes.get('readings', []) if this is defined and this.attributes is defined else [] %}
+          {% set v = states('sensor.third_reality_inc_3rds17bz_bateria') %}
+          {% if is_number(v) %}
+            {% set r = [] if (r and v | float > r[-1][1] + 20) else r %}
+            {% set r = (r + [[now().date() | string, v | float]])[-22:] %}
+          {% endif %}
+          {% if r | length >= 2 %}
+            {% set days = ((r[-1][0] | as_datetime) - (r[0][0] | as_datetime)).days %}
+            {% set perweek = (r[0][1] - r[-1][1]) / days * 7 if days > 0 else 0 %}
+            {% if days >= 10 and perweek > 0.1 %}{{ (r[-1][1] / perweek) | round(0) | int }}{% else %}unknown{% endif %}
+          {% else %}unknown{% endif %}
+        attributes:
+          readings: >-
+            {% set r = this.attributes.get('readings', []) if this is defined and this.attributes is defined else [] %}
+            {% set v = states('sensor.third_reality_inc_3rds17bz_bateria') %}
+            {% if is_number(v) %}
+              {% set r = [] if (r and v | float > r[-1][1] + 20) else r %}
+              {% set r = (r + [[now().date() | string, v | float]])[-22:] %}
+            {% endif %}
+            {{ r }}
+
+automation:
+  - id: bg_battery_alerts
+    alias: "Pilhas fracas (Zigbee) → WhatsApp Casa BG"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "10:00:00"
+      - trigger: time
+        at: "19:00:00"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.notify_whatsapp
+        state: "on"
+    variables:
+      lines: >-
+        {% set ns = namespace(lines=[]) %}
+        {% set wd = now().isoweekday() %}
+        {% set evening = now().hour >= 18 %}
+        {% for e in integration_entities('zha') | select('is_state_attr', 'device_class', 'battery') %}
+          {% set d = device_id(e) %}
+          {% set name = device_attr(d, 'name_by_user') or device_attr(d, 'name') or e %}
+          {% set s = states(e) %}
+          {% if s in ['unavailable', 'unknown'] %}
+            {% if not evening %}{% set ns.lines = ns.lines + ['• ' ~ name ~ ': sem resposta (pilha acabou?)'] %}{% endif %}
+          {% else %}
+            {% set v = s | float(100) %}
+            {% set due = v <= 5 or (not evening and (v <= 10 or (v <= 15 and wd in [1, 3, 5]) or (v <= 25 and wd == 1))) %}
+            {% if due %}
+              {% set wk = states('sensor.porta_sala_semanas_de_pilha') if e == 'sensor.third_reality_inc_3rds17bz_bateria' else '' %}
+              {% set ns.lines = ns.lines + ['• ' ~ name ~ ': ' ~ (v | round(0) | int) ~ ' %' ~ (' (~' ~ wk ~ ' semana' ~ ('' if wk | int == 1 else 's') ~ ')' if is_number(wk) else '') ~ (' — trocar já' if v <= 5 else (' — trocar logo' if v <= 10 else '')) ] %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.lines | join('\n') }}
+    actions:
+      - condition: template
+        value_template: "{{ lines | length > 0 }}"
+      - action: script.notify_whatsapp_bg
+        data:
+          message: "🔋 Pilhas fracas — Casa BG\n{{ lines }}"

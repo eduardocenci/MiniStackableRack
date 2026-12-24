@@ -25,6 +25,7 @@ per refused older image).
 | `bnu-proxmox-docker` | bnu, mia | `netoverview /root/netoverview-agent netoverview-agent` |
 | `bg-raspberrypi` | bnu, mia | `netoverview ~/netoverview` |
 | `ara-raspberrypi2` | bnu, mia | `netoverview ~/netoverview` |
+| `ara-raspberrypi` (spare) | bnu, mia | no cron: `ara-standby` runs it every 5 min while active (a cron would start netoverview while dormant) |
 | `mia-raspberrypi` | mia, bnu | `netoverview ~/netoverview` |
 | `fln-raspberrypi` | — | offline since 09/2026: still on the old DockerHub line; switch it when it is back |
 

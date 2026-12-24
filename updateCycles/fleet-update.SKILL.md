@@ -14,7 +14,8 @@ use the actuals as the next cycle's estimates). This file is the canonical skill
 1. Survey the WHOLE architecture: 4× HA (core/OS/supervisor/add-on/HACS update entities via
    `devtool.py ha <site> POST /api/template` over `states.update`), 4× Proxmox hosts (`pveversion`, apt),
    5× Pis (apt, docker, tailscale), LXC apps (Frigate, Plex, WAHA stack), NAS, GL-KVMs, Win11 (QEMU guest
-   agent — SSH key auth to win11 is broken). Capture config-entry states per HA site = verification baseline.
+   agent — SSH key auth to win11 is broken; bnu and mia Win11 are stopped → excluded, see §2b), the Claude Linux
+   VMs `<site>-proxmox-linux` (§2b). Capture config-entry states per HA site = verification baseline.
    **Also every running LXC's own OS, whether or not its app is in scope**: on each host
    `for c in $(pct list | awk 'NR>1 && $2=="running"{print $1}'); do pct exec $c -- bash -c 'tailscale version
    | head -1; apt-get update -qq; apt list --upgradable | wc -l'; done` — tailscale gets its own row
@@ -137,6 +138,72 @@ add-ons → running + function probe (ingress page / tracker data / device scan)
 WAHA stack → containers Up + SmokeTests delivery on both paths; Frigate → `/api/version` + `/api/stats`
 detector fps; Pi → containers auto-restarted + tailscale up + kernel; host → pveversion, kernel, expected
 guests running, HA API answering.
+
+## 2b. Claude Linux VMs (`<site>-proxmox-linux`) — every cycle
+
+bnu VM 107 since 2026-12-17; the mia twin `mia-proxmox-linux` is being built (2026-12-20) and gets the same
+treatment once it is in `architecture.yaml`. They are **redundant twins**: Claude Remote Control and cloud
+sessions run on them, and each is the fallback when the other region drops. Folder:
+`scripts/proxmox/linux/` (README, installed config; drift check/apply script once the twin work lands).
+
+**Plan-time survey (one row each, ages shown like everything else):**
+- Ubuntu 24.04 packages: `apt-get update -qq; apt list --upgradable` (security set its own row),
+  `/var/run/reboot-required`, `uname -r`; `getent hosts archive.ubuntu.com` (DNS, as for LXCs).
+- **Claude Desktop** (apt repo `downloads.claude.ai`): `dpkg -s claude-desktop` vs `apt-cache policy` candidate.
+  Same 2-week age rule. Also note the bundled Claude Code version
+  (`ls ~/.config/Claude/claude-code/`) — it self-updates; record it, don't pin it.
+- **rclone** is a `.deb` from downloads.rclone.org, NOT apt (Ubuntu's apt is 1.60): compare `rclone version`
+  with the GitHub release list; same age rule; changelog read for the `drive` and `onedrive` backends and VFS.
+- **Tailscale** (apt, pkgs.tailscale.com) and its key expiry (`tailscale status --json | jq .Self.KeyExpiry`
+  — `null` = expiry disabled, as on bnu 2026-12-20; a date means it will expire: flag it).
+- Python tooling used by devtool (`python3-paramiko`, `-yaml`, `-requests`) comes with apt — nothing extra.
+- Live config = `main`: md5 of `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, `~/.claude/hooks/*`,
+  `~/.config/systemd/user/{rclone-gdrive.service,onedrive-scripts.*}`, `~/.config/rclone/onedrive-scripts.filter`
+  against `git show origin/main:scripts/proxmox/linux/<site>-proxmox-linux/...` (or run the drift check when
+  it exists). A difference is an unfinished change: fix it in the plan, don't update over it.
+
+**Gate and order:**
+- **Never take both twins down in the same window.** Update one, verify it fully, then the other. They follow
+  the normal site order (mia twin in the mia slot, bnu twin in the bnu slot), so the bnu twin is the last guest
+  touched before the bnu host.
+- **Do not run the wave from a session that lives on the VM being updated** — restarting Claude Desktop or
+  rebooting kills that session mid-step. Run the wave from mia-desktop or from the other twin.
+- **Busy check before touching it**: `pgrep -af 'claude-code/.*/claude '` and the newest lines of
+  `~/.config/Claude/logs/remote-control.log`. Active sessions (worktrees under
+  `~/repos/*/.claude/worktrees/` with uncommitted work) → wait or ask; never delete a worktree or branch.
+- Backup gate: `qm snapshot <vmid> pre-<wave>` (qemu-guest-agent → fsfreeze is fine). Snapshots contain the
+  synced `.env` copies and `rclone.conf` tokens — they stay on local-lvm, never exported.
+- apt via detached `systemd-run --unit=<wave>apt` like the Pis (user `claude` has passwordless sudo);
+  `apt-get install --only-upgrade claude-desktop` is part of it. The running app keeps the old version until
+  it restarts. Restart it by **rebooting the VM** (`sudo reboot`; autologin + XFCE autostart bring the app back,
+  verified 2026-12-19). XFCE autostart runs only at login, so a plain `pkill` leaves the app closed.
+- rclone upgrade: `dpkg -i` the new `.deb`, then `systemctl --user restart rclone-gdrive` (the mount drops
+  for a few seconds; open files on it fail).
+
+**Per-step verify (all of it, after every update or reboot of the VM):**
+1. `dpkg -s claude-desktop` = target and the running binary is the new one (`/usr/lib/claude-desktop/claude-desktop` up).
+2. Remote Control re-registered every folder after the restart: `remote-control.log` shows `registered` for
+   `repos/MiniStackableRack`, `repos/Senior`, `claude-workspace` and `no-folder`, with timestamps after the restart.
+3. Still signed in and still offering cloud sessions: `~/.claude/state/unattended-serving-consent.json` exists;
+   `jq .permissions.defaultMode ~/.claude/settings.json` = `"auto"`; start a cloud session against the VM
+   (Eduardo's [HUMAN] spot check if no session can do it) — if the app asks to sign in again, that is Eduardo's.
+4. `systemctl --user is-active rclone-gdrive onedrive-scripts.timer` both active; `ls ~/GoogleDrive | wc -l` > 0;
+   `systemctl --user start onedrive-scripts.service` → `Result=success`; no new `ERROR` in
+   `~/.cache/rclone-onedrive/sync.log` beyond a single transient.
+5. `tailscale status` shows the node online; `ssh -o BatchMode=yes -T git@github.com` greets eduardocenci.
+6. From a fresh worktree of MiniStackableRack: `python3 scripts/devtool.py run <site>-proxmox hostname` works
+   (reads the main clone's `.env` through `scripts/repo_env.py`).
+7. Main clones `~/repos/*` on `main`, clean; list (don't delete) stale worktrees.
+8. Desktop: no lock/blanking (screendump via `qm monitor <vmid>` → `screendump` if in doubt); autologin
+   reached XFCE after a reboot (`loginctl list-sessions` has `claude` on seat0).
+9. Resources: `free -m` (8 GB + 2 GB swap, swap nearly unused), `df -h /` (< 80 %), VFS cache
+   `du -sh ~/.cache/rclone-gdrive` (≤ 10 GB cap).
+10. Live config = `main` again (the md5 check above / drift check exit 0).
+
+**Excluded on purpose (each wave lists them with the reason):** bnu-win11 (VM 103, stopped since 2026-12-19,
+disks kept, Eduardo: "keep stopped") and mia-win11 (VM 101, stopped since 2026-12-05) — no OS updates while
+stopped; never start them for a wave without Eduardo's say-so. Host reboot step: VM 107 (and the mia twin)
+have `onboot 1`; after the host comes back, re-run verify 2–5 for the twin on that host.
 
 ## 3. Parallelization plan (observed in wave 1 — apply next cycle)
 

@@ -1,0 +1,2 @@
+DOMAIN = "reiri"
+PLATFORMS = ["climate"]

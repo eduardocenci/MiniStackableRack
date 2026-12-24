@@ -552,8 +552,16 @@ FC = {"id": 0, "fornecedor": 3, "descricao": 5, "parcela": 9, "data_nf": 10, "nu
 # `aguardando` - its own kind, "aguardando entrega/NF": never overdue, never "pagar", after the dated
 # titles. A row without the mark stays out (contract parcels "por medição" / "na entrega" would flood
 # the card); home-ara scripts/pendencias.py lists those with a payment code in T for the round to mark.
-# Expected date: "entrega / prevista / chega DD/MM" in the mark (then the note), else the first open
-# delivery of the last Diário for the same contract, else none ("sem data").
+# Expected date (21/12/2026, pedido Eduardo): the first still-open delivery of the same contract in the
+# last Diário WINS - the Diário is rewritten every night from the group and follows each reschedule;
+# the "entrega / prevista / chega DD/MM" written in the mark (then the note) is only the fallback when
+# the Diário has no open delivery for that contract. Until then the mark won: CON-092 Tupi Guarani was
+# marked on 07/12 with "entrega qua 16/12", the delivery moved to 17/12 and then to 11/01/2027 (Diário
+# "remarcada 11/01") and the card showed "entrega qua 16/12 · aguardando NF" right next to FORNECEDORES
+# NA OBRA saying 11/01. The date is shown once, in front of the line: the mark's own date segments are
+# taken out of the text drawn (`sem_data`), and when the mark disagrees with the Diário the row carries
+# `previsto_marca` (+ `previsto_conflito`) in /painel.json - home-ara scripts/pendencias.py asks the
+# round to rewrite such a mark.
 PREVISTO_RE = re.compile(r"(?:entrega|entregue|previst[oa]|chega(?:da)?|despacho)\D{0,14}?(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?",
                          re.I)
 VALOR_RE = re.compile(r"R\$\s*([\d.]+,\d{2})")
@@ -596,16 +604,23 @@ def previsto_de(textos: list[str], hoje: dt.date) -> dt.date | None:
     return None
 
 
-def previsto_diario(cid: str, dj: dict | None, hoje: dt.date) -> dt.date | None:
-    """The expected date of the first delivery of contract `cid` the last Diário has still open."""
+def previsto_diario(cid: str, dj: dict | None, hoje: dt.date) -> tuple[bool, dt.date | None]:
+    """(the last Diário has an open delivery of contract `cid`, its expected date or None when the
+    Diário says "a definir" / gives no date). The first open delivery of the contract counts."""
     for e in (dj or {}).get("entregas") or []:
         m = re.search(r"CON-0*(\d+[A-Z]?)", e.get("contrato") or "")
         if not m or m.group(1).lstrip("0") != cid.lstrip("0") or e.get("status") == "ok":
             continue
-        mp = re.search(r"(\d{1,2})/(\d{1,2})", e.get("previsto") or "")
-        if mp:
-            return previsto_de([f"entrega {mp.group(1)}/{mp.group(2)}"], hoje)
-    return None
+        mp = re.search(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", e.get("previsto") or "")
+        return True, (previsto_de([f"entrega {mp.group(0)}"], hoje) if mp else None)
+    return False, None
+
+
+def sem_data(txt: str) -> str:
+    """The mark's text without its " · "-separated date segments ("entrega qua 16/12"): the card
+    draws the expected date once, in front of the line, from the Diário when it has one."""
+    partes = [p for p in (txt or "").split(" · ") if not PREVISTO_RE.search(p)]
+    return " · ".join(partes)
 
 
 def _money(s: str) -> float:
@@ -699,17 +714,20 @@ def src_venc() -> dict:
                 if not v:
                     mv = VALOR_RE.search(desc) or VALOR_RE.search(nota)
                     v = _money(mv.group(1)) if mv else 0.0
-                prev = previsto_de([desc, nota], hoje)
-                fonte = "observação" if prev else ""
-                if not prev:
-                    prev = previsto_diario(cid, dj, hoje)
-                    fonte = "diário" if prev else ""
+                marca = previsto_de([desc, nota], hoje)
+                no_diario, prev = previsto_diario(cid, dj, hoje)
+                if no_diario:
+                    fonte = "diário" if prev else "diário (a definir)"
+                else:
+                    prev, fonte = marca, ("observação" if marca else "")
                 num = r[FC["numero"]].strip().lstrip("0")
                 espera.append({"quem": _vendor(forn), "contrato": cid,
                                "o_que": ("NF " + num if num else "parcela " + parcela if parcela else "pedido"),
                                "descricao": " ".join(r[FC["descricao"]].split())[:160], "valor": round(v, 2),
                                "previsto": prev.isoformat() if prev else None, "previsto_fonte": fonte,
-                               "pagar": pagar, "desc": desc, "obs": nota,
+                               "previsto_marca": marca.isoformat() if marca else None,
+                               "previsto_conflito": bool(no_diario and marca and marca != prev),
+                               "pagar": pagar, "desc": desc, "desc_card": sem_data(desc), "obs": nota,
                                "pix": r[FC["pagamento"]].strip().startswith("000201"),
                                "codigo": bool(r[FC["pagamento"]].strip())})
             continue
@@ -1206,7 +1224,9 @@ def _iso_ts(s: str) -> float:
         return 0.0
 
 
-SOURCES = {"rede": src_rede, "tags": src_tags, "venc": src_venc, "diario": src_diario, "plano": src_plano,
+# "diario" before "venc": src_venc reads the Diário's open deliveries from the cache (the date of AGUARDANDO
+# ENTREGA/NF); in the other order a restart drew the sheet mark's stale date for 15 min (21/12/2026).
+SOURCES = {"rede": src_rede, "tags": src_tags, "diario": src_diario, "venc": src_venc, "plano": src_plano,
            "hoje": src_hoje}
 if ARA_UPS_URL:
     SOURCES["ups"] = src_ups
@@ -1616,18 +1636,20 @@ def render() -> Image.Image:
                 dr.text((xa, y), fit(dr, t["quem"], fb, int(xb - xa - vw - 14)), font=fb, fill=FG)
                 y += LN
                 pv = dt.date.fromisoformat(t["previsto"]) if t.get("previsto") else None
-                st = "aguardando entrega" if pv and pv >= hoje else "aguardando NF"
+                # an open delivery in the Diário = not delivered yet, whatever its date (late or "a definir")
+                st = ("aguardando entrega" if (pv and pv >= hoje) or (t.get("previsto_fonte") or "").startswith("diário")
+                      else "aguardando NF")
                 sw = dr.textlength(st, font=fbs)
                 dr.ellipse((xb - sw - 20, y + 5, xb - sw - 10, y + 15) if cv else (xb - sw - 22, y + 6, xb - sw - 10, y + 18),
                            fill=BLUE)
                 dr.text((xb - sw, y), st, font=fbs, fill=BLUE)
                 quando = f"entrega {WD_PT[pv.weekday()]} {pv:%d/%m}" if pv else "sem data"
-                sobre = t.get("desc") or t.get("descricao") or t["o_que"]
+                sobre = t.get("desc_card") or t.get("descricao") or t["o_que"]
                 dr.text((xa, y), fit(dr, f"{quando} · {sobre}", fbs, int(xb - xa - sw - 34)), font=fbs, fill=DIM)
                 y += LS
                 zonas.append({"x": int(xa), "y": int(y0), "w": int(xb - xa), "h": int(y - y0),
                               "titulo": f"{t['quem']} · R$ {brl(t['valor'])} · {quando} · aguardando entrega/NF",
-                              "pagar": f"AGUARDANDO — {t['desc']}" if t.get("desc") else "",
+                              "pagar": f"AGUARDANDO — {t['desc_card']}" if t.get("desc_card") else "",
                               "texto": t.get("obs", "")})
             y += 4
         # The room the tall panel leaves (28/11/2026): the open titles OLDER than the window, one
@@ -2399,7 +2421,9 @@ def tv_loop_yuv(key: str) -> bytes | None:
 # Frigate sees a vehicle there, for as long as it does (an event open, or one ended less than
 # VEIC_PT2_HOLD_S ago: its events come in pieces with gaps of up to ~5 min, 30/11/2026), shown
 # live at one frame per second and held VEIC_LIVE_SLIDE_S (30 s) on screen each turn instead of
-# the 5 s of the other slides (pedido Eduardo 01/12/2026).
+# the 5 s of the other slides (pedido Eduardo 01/12/2026). A truck that was already parked when
+# Frigate restarted has no event at all, so the item also shows while canteiro-enquadra (the lens
+# service, which asks the Decisions API) says there is a vehicle there (15/12/2026).
 # The card is drawn HERE, as a picture (VEIC_GEO): the PNG carries the slide of its minute, /live
 # lays /veic/card.jpg over the PNG (and opens a big view on click), and the TV gets the same
 # picture as raw I420 (/veic/tv.json + /veic/tv/<key>.yuv), burned in by canteiro-mosaico.
@@ -2417,6 +2441,8 @@ VEIC_NOVO_S = int(E("VEIC_NOVO_S", "600"))
 VEIC_MESMO_S = int(E("VEIC_MESMO_S", "1800"))   # unidentified car with the same description ≤ this from a shown one = it
 VEIC_PT2 = E("VEIC_PT2", "canteiro2_pt")                       # "" = no live item
 VEIC_PT2_HOLD_S = int(E("VEIC_PT2_HOLD_S", "300"))
+VEIC_PT2_LENTE = Path(E("VEIC_PT2_LENTE", "/enquadra/pt2.json"))   # what canteiro-enquadra publishes
+VEIC_PT2_LENTE_S = int(E("VEIC_PT2_LENTE_S", "420"))            # it looks at least every 5 min; older = ignored
 VEIC_PT2_LABELS = {s.strip() for s in E("VEIC_PT2_LABELS", "car,truck,bus").split(",") if s.strip()}
 VEIC_AGORA = E("VEIC_AGORA")                                    # "YYYY-MM-DDTHH:MM[:SS]": a fake clock (tests)
 VEIC_LOCK = threading.Lock()
@@ -2647,13 +2673,21 @@ def _na_cerca(r: dict) -> bool:
     return r.get("zona") == "cerca" or r.get("dom") == "cerca"
 
 
+def _sem_corrigidas(rows: list[dict]) -> list[dict]:
+    """Drop what the camera first said of a sighting Eduardo corrected in the cockpit ("não é este",
+    home-ara decision 0011 adendo (8)): the line with ``corrige`` is the one that holds."""
+    vale = {r["visita"]: i for i, r in enumerate(rows) if r.get("corrige") and r.get("visita")}
+    return [r for i, r in enumerate(rows)
+            if i >= vale.get(r.get("visita"), 0) or r.get("tipo") or not r.get("veiculo")]
+
+
 def _carros(dia: dt.date, t0: float, t1: float) -> list[dict]:
     """One item per vehicle the fixed lens learned today (V-NNN), first arrival first — plus one
     per visit it saw but could NOT identify (desfecho "indeterminado", or "ignorado" when the car
     was parked across the street at the fence: pedido Eduardo 01/12/2026, the Superbeton pickup
     and the Naport hatch were seen and never reached the card). A doubt about WHO never hides
     that someone came; the owner of a V-NNN still never comes here."""
-    rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
+    rows = _sem_corrigidas(_jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"))
     cad = _cadastro()
     cad_v, cad_k = cad.get("veiculos") or {}, cad.get("visitas") or {}
     antes: dict[str, float] = {}       # V-NNN -> last visit before today
@@ -2909,15 +2943,29 @@ def veic_refresh() -> None:
         log(f"aviso veículo (smoke): {ex.__class__.__name__}: {ex}")
 
 
+def _pt2_lente(agora: float) -> tuple[float | None, float]:
+    """(since when canteiro-enquadra sees a vehicle in the lens, or None; when it last saw the lens
+    EMPTY, 0 = never). No file, broken or stale = (None, 0)."""
+    try:
+        d = json.loads(VEIC_PT2_LENTE.read_text(encoding="utf-8"))
+        visto, desde, vazio = float(d["visto_em"]), float(d["desde"]), float(d.get("vazio_em") or 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, 0.0
+    vivo = d.get("veiculo") and abs(agora - visto) < VEIC_PT2_LENTE_S
+    return (min(desde, visto) if vivo else None), (vazio if vazio <= agora else 0.0)
+
+
 def pt2_refresh() -> None:
     """Is there a vehicle under the PT lens of the 2nd camera? An event of a vehicle open now, or
-    one that ended less than VEIC_PT2_HOLD_S ago (they come in pieces)."""
+    one that ended less than VEIC_PT2_HOLD_S ago (they come in pieces) - or the lens service sees one. An event that ended before the lens service
+    saw the lens empty is over: no tolerance (15/12/2026: the card stayed live on an empty yard)."""
     if not VEIC_PT2:
         return
     agora = veic_agora()
+    lente, vazio = _pt2_lente(agora)
     q = urllib.parse.urlencode({"cameras": VEIC_PT2, "labels": ",".join(sorted(VEIC_PT2_LABELS)), "limit": 50,
                                 "after": int(agora - VEIC_PT2_HOLD_S - 3600), "before": int(agora) + 1})
-    evs = json.loads(_frigate(f"/api/events?{q}"))
+    evs = [e for e in json.loads(_frigate(f"/api/events?{q}")) if e.get("end_time") is None or e["end_time"] > vazio]
     vivos = [e for e in evs if e.get("label") in VEIC_PT2_LABELS and e["start_time"] <= agora
              and (e.get("end_time") is None or e["end_time"] > agora - VEIC_PT2_HOLD_S)]
     pt2 = None
@@ -2926,7 +2974,9 @@ def pt2_refresh() -> None:
         for e in sorted(evs, key=lambda e: -e["start_time"]):     # the whole run, back through short gaps
             if e.get("label") in VEIC_PT2_LABELS and e["start_time"] < ini and (e.get("end_time") or ini) > ini - VEIC_PT2_HOLD_S:
                 ini = e["start_time"]
-        pt2 = {"desde": ini, "label": vivos[0].get("label")}
+        pt2 = {"desde": min(ini, lente or ini), "label": vivos[0].get("label"), "fonte": "frigate"}
+    elif lente:
+        pt2 = {"desde": lente, "label": "car", "fonte": "lente"}
     with VEIC_LOCK:
         VEIC["pt2"], VEIC["pt2_erro"] = pt2, None
 
@@ -3284,7 +3334,7 @@ def veic_cockpit() -> dict:
         _VCK["data"], _VCK["mtime"] = json.loads(f.read_text(encoding="utf-8")), mt
     doc = json.loads(json.dumps(_VCK["data"]))                   # a copy: the live visits go in below
     card = {m["id"]: v for v in doc["veiculos"] for m in v["ids"]}
-    rows = _jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl")
+    rows = _sem_corrigidas(_jsonl(VEIC_DIR / "veiculos" / "veiculos.jsonl"))
     fim: dict[str, float] = {}
     for r in rows:
         if r.get("tipo") == "fim" and r.get("visita"):
@@ -3315,18 +3365,19 @@ def veic_cockpit() -> dict:
         if t0 <= corte.get(vid, 0.0) + 60:
             hit = next((x for x in v["visitas"] if x["vid"] == vid and not x.get("visita") and abs(x["t"] - t0) <= 120), None)
             if hit:
-                hit.update(info)
+                hit.update(info, obs=[k])
             continue
         a = aberta.get(vid)
         if a and t0 - a["_t1"] <= VCK_JUNTA_S:
             a["_t1"] = max(a["_t1"], t1)
             a["fim"] = f"{dt.datetime.fromtimestamp(a['_t1'], TZ):%H:%M}"
+            a["obs"].append(k)                   # every sighting folded in: the cockpit corrects them together
             if not a["crop"] and info["crop"]:
                 a.update(info)
             continue
         d = dt.datetime.fromtimestamp(t0, TZ)
         a = {"dia": f"{d:%Y-%m-%d}", "ini": f"{d:%H:%M}", "fim": f"{dt.datetime.fromtimestamp(t1, TZ):%H:%M}", "t": t0,
-             "vid": vid, "cam": r.get("dom") or "nova", "ao_vivo": True, **info, "_t1": t1}
+             "vid": vid, "cam": r.get("dom") or "nova", "ao_vivo": True, **info, "obs": [k], "_t1": t1}
         aberta[vid] = a
         v["visitas"].append(a)
     for v in doc["veiculos"]:

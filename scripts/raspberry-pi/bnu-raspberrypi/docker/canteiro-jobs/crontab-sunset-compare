@@ -3,4 +3,8 @@
 # emitir: Dia de Trabalho (seg–sex), + Semana de Trabalho (sexta),
 # + Mês de Trabalho (dia 25, qualquer dia da semana — janela de medição
 # da empreiteira, 26→25). Fim de semana sem produto = sai quieto.
-10 20 * * * python3 /app/canteiro-sunset-compare.py
+# PAUSA DE FIM DE ANO (pedido Eduardo 23/12/2026): a obra parou em 22/12 e a Semana
+# (21-22/12) e o Mês (28/11-22/12) já foram ao grupo em 23/12. Nada sai até 04/01/2027;
+# os alertas de veículos (canteiro-alertas) seguem no grupo. Para mudar a data de volta,
+# edite 20270104 abaixo (arquivo montado pelo compose: basta reiniciar o container).
+10 20 * * * [ "$(date +%Y%m%d)" -lt 20270104 ] && echo "pausa de fim de ano: sem grade ate 04/01/2027" || python3 /app/canteiro-sunset-compare.py

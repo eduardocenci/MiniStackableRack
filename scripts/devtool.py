@@ -5,9 +5,11 @@ If you are an LLM: do NOT invent your own SSH/API calls, and do NOT try several
 methods until one works. This tool already encodes every credential lookup and
 device quirk. See REMOTE_ACCESS.md at the repo root for the full access map.
 
-Auth: key first (~/.ssh/id_ed25519, authorized on every Linux/Windows device),
-password from the repo-root .env as fallback. plink/sshpass are NOT installed
-on this machine; paramiko is.
+Auth: ~/.ssh/id_ed25519 and the password from the repo-root .env, offered on one
+connection. The key is NOT authorized everywhere: from mia-desktop and
+bnu-proxmox-linux, the Proxmox hosts, Pis, KVMs and NAS take the password, so plain
+`ssh` to them fails (REMOTE_ACCESS.md section 3, "Which key opens what").
+plink/sshpass are NOT installed; paramiko is.
 
 Usage (run from anywhere):
   python scripts/devtool.py test [all|<region>|<device>]   # verify connectivity
@@ -22,27 +24,29 @@ Usage (run from anywhere):
   <region> = bnu | mia | bg | fln
   <device> = <region>-<component>, component =
              proxmox | homeassistant | raspberrypi | glkvm | win11 | nas | proxmox-docker
-             (e.g. bnu-proxmox, mia-raspberrypi, bg-win11, mia-nas, bg-proxmox-docker)
+             | proxmox-linux
+             (e.g. bnu-proxmox, mia-raspberrypi, bg-win11, mia-nas, bg-proxmox-docker,
+              bnu-proxmox-linux)
 
 Examples:
   python scripts/devtool.py test all
   python scripts/devtool.py run bnu-proxmox "qm list"
-  python scripts/devtool.py run bg-win11 "Get-Service sshd | Format-List"
   python scripts/devtool.py run mia-nas "sudo -S docker ps"
   python scripts/devtool.py list bnu
   python scripts/devtool.py guest bnu 101 "docker ps"          # LXC -> pct exec
-  python scripts/devtool.py guest bnu 103 "Get-Process | select -First 3"  # VM -> guest agent
+  python scripts/devtool.py guest bnu 107 "uptime"             # VM -> guest agent (VM must be on)
   python scripts/devtool.py lan bnu 10.1.1.132 http://10.1.1.132/  # Zigbee GW via host hop
   python scripts/devtool.py ha bnu GET /api/states/sun.sun
   python scripts/devtool.py push bnu-homeassistant ./automations.yaml /config/automations.yaml
 
 Device facts this tool encodes (do not rediscover these):
   - All hosts are Tailscale MagicDNS names (<region>-<component>), port 22.
-  - proxmox:        ssh root         - key auth OK, SFTP OK
-  - raspberrypi:    ssh eduardocenci - key auth OK, SFTP OK
-  - glkvm:          ssh root         - key auth OK (dropbear), SFTP may fail -> auto fallback
-  - win11:          ssh eduardocenci - key auth OK, default shell is PowerShell, NO SFTP
-  - nas:            ssh (MIA_NAS_SSH_LOGIN) - key auth OK; docker needs `sudo -S` with
+  - proxmox:        ssh root         - password (PROXMOX_PW), SFTP OK
+  - raspberrypi:    ssh eduardocenci - password (RASPBERRYPI_PW), SFTP OK
+  - glkvm:          ssh root         - password (GLKVM_PW), dropbear, SFTP may fail -> auto fallback
+  - win11:          ssh eduardocenci - key auth REJECTED (since 2026-08), no password fallback:
+                    use `guest` while the VM is on. PowerShell, NO SFTP
+  - nas:            ssh (MIA_NAS_SSH_LOGIN) - password (MIA_NAS_SSH_PW); docker needs `sudo -S` with
                     MIA_NAS_SSH_PW piped in; compose v1 binary is /usr/local/bin/docker-compose
   - homeassistant:  prefer REST API (<REGION>_HA_URL + <REGION>_HA_TOKEN).
                     SSH is the "Advanced SSH & Web Terminal" add-on: user hassio
@@ -51,6 +55,11 @@ Device facts this tool encodes (do not rediscover these):
                     `base64 -d | sudo tee`. After pushing package/helper YAML,
                     reload the right domain, e.g.
                     `ha <region> POST /api/services/automation/reload`.
+  - proxmox-linux:  ssh claude (bnu only: Claude's Ubuntu desktop VM 107, tailnet
+                    bnu-proxmox-linux) - KEY ONLY: Eduardo's Mac and mia-desktop keys are
+                    authorized (from the VM itself this check fails: expected).
+                    No password fallback (sshd refuses passwords). Holds the rclone
+                    remotes gdrive: / onedrive:. See REMOTE_ACCESS.md section 4.
   - <site>-proxmox-docker (the Docker LXCs) falls back by itself: when the
     tailnet SSH cannot connect, run/push/pull go through `pct exec` on the
     site's Proxmox host (a note on stderr says so); `test` does not fall back.
@@ -58,9 +67,10 @@ Device facts this tool encodes (do not rediscover these):
     bnu-frigate): reach them through their Proxmox host with `list` / `guest`
     (pct exec for LXC, QEMU guest agent for VMs - enabled fleet-wide 2026-07-30).
   - NOT everything is on the tailnet. Zigbee gateways, the NVR, the doorbell,
-    the routers and the bnu docker/ollama LXCs are LAN-only (10.1.1.x /
-    192.168.0.x): their bare names do NOT resolve. Reach them with `lan`, which
-    hops through the site's Proxmox host. See REMOTE_ACCESS.md section 2.
+    the routers and the bnu Ollama proxy are LAN-only (10.1.1.x / 192.168.0.x):
+    their bare names do NOT resolve. From bnu-proxmox-linux the bnu ones answer
+    directly by IP; from elsewhere use `lan`, which hops through the site's
+    Proxmox host. See REMOTE_ACCESS.md section 2.
 """
 
 import base64
@@ -80,8 +90,10 @@ try:
 except ImportError:
     sys.exit("paramiko missing. Fix: pip install --user paramiko")
 
+from repo_env import env_file
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
-ENV_FILE = REPO_ROOT / ".env"
+ENV_FILE = env_file(REPO_ROOT)   # in a git worktree: the main clone's .env
 KEY_FILE = Path.home() / ".ssh" / "id_ed25519"
 
 REGIONS = ["bnu", "mia", "bg", "fln"]
@@ -96,12 +108,15 @@ COMPONENTS = {
     # Docker LXC on the site's Proxmox, joined to the tailnet as <region>-proxmox-docker
     # (key auth as root): bg LXC 104, bnu LXC 101, mia LXC 102. fln has none yet.
     "proxmox-docker": (None, None),
+    # Claude's Ubuntu desktop VM on bnu-proxmox (VM 107, since 2026-12-17), joined to the
+    # tailnet as bnu-proxmox-linux; user claude, key auth only (no password in .env).
+    "proxmox-linux": (None, None),
 }
 # Components whose tailnet hostname is not "<region>-<component>".
 HOSTNAME_OVERRIDES = {"nas": "{region}-nas-ds918plus"}
 # Components that exist only at some sites.
-ONLY_AT = {"nas": ["mia"], "proxmox-docker": ["bnu", "mia", "bg"]}
-STATIC_USER = {"win11": "eduardocenci", "proxmox-docker": "root"}
+ONLY_AT = {"nas": ["mia"], "proxmox-docker": ["bnu", "mia", "bg"], "proxmox-linux": ["bnu"]}
+STATIC_USER = {"win11": "eduardocenci", "proxmox-docker": "root", "proxmox-linux": "claude"}
 # Tailnet guests that can also be reached through their Proxmox host
 # (pct exec <vmid>) when the tailnet SSH cannot connect - Eduardo 2026-12-05.
 GUEST_FALLBACK = {"proxmox-docker": {"bnu": 101, "mia": 102, "bg": 104}}
@@ -111,7 +126,7 @@ SSH_TIMEOUT = 12
 
 def load_env():
     if not ENV_FILE.exists():
-        sys.exit(f"Missing {ENV_FILE}. Copy .env.example to .env and fill in credentials.")
+        sys.exit(f"Missing {ENV_FILE} (and none in the main clone). Copy .env.example to .env and fill in credentials.")
     env = {}
     for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
         m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line.strip())
@@ -182,8 +197,8 @@ def ssh_client(device):
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     common = dict(hostname=host, port=22, username=user, timeout=SSH_TIMEOUT,
                   banner_timeout=SSH_TIMEOUT, auth_timeout=SSH_TIMEOUT)
-    # Key (works on every device except the HA add-on) with the .env password
-    # as fallback - offered on ONE connection: paramiko tries the key, then the
+    # Key (authorized only on some devices - REMOTE_ACCESS.md section 3) with the
+    # .env password as fallback - offered on ONE connection: paramiko tries the key, then the
     # password, on the same transport. A separate key-only connect costs one
     # failed-auth disconnect per call wherever the key is not authorized, and
     # OpenSSH >= 9.8 PerSourcePenalties then drops the source for a while
@@ -196,7 +211,10 @@ def ssh_client(device):
                        look_for_keys=False, **common)
     except paramiko.AuthenticationException:
         if not pw:
-            raise RuntimeError(f"key auth failed for {host} and {pw_key} missing in .env")
+            raise RuntimeError(
+                f"key auth failed for {host} and {pw_key} missing in .env" if pw_key else
+                f"key auth failed for {host} ({user}@, key-only device): authorize "
+                f"{KEY_FILE}.pub on it - REMOTE_ACCESS.md section 3")
         raise
     except socket.gaierror:
         raise Unreachable(f"'{host}' does not resolve. Is it on the tailnet? "

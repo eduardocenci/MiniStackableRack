@@ -5,10 +5,16 @@ If you are an LLM: read this file, then use `scripts/devtool.py`. Do not try
 several methods until one works — every working method is recorded here, and
 every method *not* listed here has already been tried and failed.
 
-Last verified end-to-end: **2026-08-31** (post ply→mia rename, `.env` renamed)
+Last run: **2026-12-19, from `bnu-proxmox-linux`** → **13/29**. Everything that is
+powered on at bnu and mia passed. The 16 fails: bg (7) and fln (6) are offline sites,
+`bnu-win11` and `mia-win11` are stopped VMs, and `bnu-proxmox-linux` refuses its own key
+(it was testing itself). OK means "key **or** password": most devices took the
+password — §3 *Which key opens what*.
+
+Previous end-to-end run: **2026-08-31** (post ply→mia rename, `.env` renamed)
 — `python scripts/devtool.py test all` → **21/25**, identical to the
 pre-migration baseline: the only fails are the 4 win11 nodes (known fleet-wide
-key-auth breakage — use the guest agent). Full 25/25 baseline: 2026-07-30.
+key-auth breakage). Full 25/25 baseline: 2026-07-30.
 
 ---
 
@@ -92,8 +98,17 @@ public).** Two of the docker LXCs also serve a container registry over
   tailnet-probed node offline and the WAN panel null for all sites while the
   LAN-IP-probed bnu nodes stayed green. Fix: pin `dns: [100.100.100.100]` +
   `dns_search: [woodpecker-shark.ts.net]` in the compose file (done for
-  globalnet, 2026-09-04) and `docker compose up -d` to recreate. Diagnose with
+  globalnet, 2026-09-04; go2rtc, canteiro-hls and canteiro-vigia, 2026-12-16 — after
+  a power cut at bnu they lost `ara-raspberrypi2` and every canteiro lens stayed down) and
+  `docker compose up -d` to recreate. Only MagicDNS in the list: with the router as
+  a second nameserver its "no such host" can win. Diagnose with
   `docker exec <c> cat /etc/resolv.conf` — look at the `ExtServers:` line.
+  **Alpine/musl images: use the full name.** With `dns:` pinned, Docker writes
+  `ndots:0`, and musl then never applies `dns_search` — bare `bnu-frigate` fails
+  ("bad address") while `nslookup` works. **And on a host without MagicDNS
+  (`--accept-dns=false`, e.g. bg-proxmox-docker) `100.100.100.100` answers only
+  tailnet names: public names get SERVFAIL.** bg `tv-painel` (2026-12-23) therefore
+  pins no `dns:` and maps `bnu-frigate:100.116.190.49` in `extra_hosts` instead.
 
 ### ⚠ Not every device is on the tailnet
 
@@ -105,15 +120,22 @@ list on 2026-12-05: they are `<site>-proxmox-docker` now. `bnu-docker` and
 
 | LAN-only device | Address | What it is |
 |---|---|---|
-| `bnu_ollama` | `10.1.1.50:11434` | Ollama LXC 106 |
-| `bnu_frigate` | `10.1.1.160` | Frigate LXC 105 — *also* a tailnet node (`bnu-frigate`), so either route works. **REST API without auth at `http://bnu-frigate:5000/api`** (Frigate 0.17.1, used 2026-09-08 to find who held a tablet at the ARA canteiro): `/api/events?camera=canteiro&after=<epoch>&before=<epoch>&label=person` → `/api/events/<id>/snapshot.jpg?bbox=1&crop=0` (640×480, the *detect* substream); `/api/canteiro/recordings/<epoch, fractional ok>/snapshot.jpg` → **full-res 2304×1296** frame from the *record* stream (404 where nothing was recorded — recordings only exist around motion/alerts; `/api/canteiro/recordings?after&before` lists the 10 s segments); `/api/review?cameras=canteiro&after&before` (GenAI `metadata` was null). Fetch frames every 2–15 s in a 4-thread loop, tile them with PIL and read the sheet — the 15-min Drive timelapse almost never catches the moment **Consumers of the canteiro events (2026-10-29)** — who to read before concluding from Frigate alone: `canteiro-alertas` on bnu-raspberrypi decides the truck TYPE (caçamba · munck · poliguindaste com caçamba (para retirar entulho) · carroceria · prancha · betoneira · bomba — V3 on recording frames since 29/10/2026 18:56) with the OpenAI Decisions API and posts one WhatsApp alert per truck — verdicts: `python scripts/devtool.py run bnu-raspberrypi "tail -5 /var/lib/canteiro-alertas/alertas.jsonl"`, runbook globalnet `docs/runbooks/canteiro-alertas.md` (globalnet#57, open); `canteiro-diario` (which also archives full-resolution vehicle photos every night → private Drive folder `CeuAzulInterno/Veiculos`), `canteiro-vigia` and HA `frigate_whatsapp.py` also read these events |
+| `bnu_ollama` | `10.1.1.50:11434` | `ollama-proxy.service` (socat) on bnu-proxmox → Ollama on **mia-desktop** (`100.119.15.101:11434`); LXC 106 is stopped. The port opens even when mia-desktop's Ollama is down (no HTTP answer on 2026-12-19) |
+| `bnu_frigate` | `10.1.1.160` | Frigate LXC 105 — *also* a tailnet node (`bnu-frigate`), so either route works. **REST API without auth at `http://bnu-frigate:5000/api`** (Frigate 0.17.1, used 2026-09-08 to find who held a tablet at the ARA canteiro): `/api/events?camera=canteiro&after=<epoch>&before=<epoch>&label=person` → `/api/events/<id>/snapshot.jpg?bbox=1&crop=0` (640×480, the *detect* substream); `/api/canteiro/recordings/<epoch, fractional ok>/snapshot.jpg` → **full-res 2304×1296** frame from the *record* stream (404 where nothing was recorded — recordings only exist around motion/alerts; `/api/canteiro/recordings?after&before` lists the 10 s segments); `/api/review?cameras=canteiro&after&before` (GenAI `metadata` was null). Fetch frames every 2–15 s in a 4-thread loop, tile them with PIL and read the sheet — the 15-min Drive timelapse almost never catches the moment **Consumers of the canteiro events (2026-10-29)** — who to read before concluding from Frigate alone: `canteiro-alertas` on bnu-raspberrypi decides the truck TYPE (caçamba · munck · poliguindaste com caçamba (para retirar entulho) · carroceria · prancha · betoneira · bomba — V3 on recording frames since 29/10/2026 18:56) with the OpenAI Decisions API and posts one WhatsApp alert per truck — verdicts: `python scripts/devtool.py run bnu-raspberrypi "tail -5 /var/lib/canteiro-alertas/alertas.jsonl"`, runbook globalnet `docs/runbooks/canteiro-alertas.md` (globalnet#57, open); `canteiro-diario` (which also archives full-resolution vehicle photos every night → private Drive folder `CeuAzulInterno/Veiculos`), `canteiro-vigia` and HA `frigate_whatsapp.py` also read these events. **Recording lag (2026-12-21)**: a recorded frame can show another instant than the one asked — the record ffmpeg of `canteiro`/`canteiro_fixa` kept running through the 20/12 source switch and stamped segments ~9 s late. Measure it from any tailnet machine with the camera's burned clock: `cd homes/ara && python -m canteiro.relogio canteiro_fixa` (desvio ≈ 0 ± 1 s is normal; the `canteiro-watchdog` checks the four lenses every 10 min and warns SmokeTests ⏱️). Remedy: `python scripts/devtool.py guest bnu 105 "pgrep -af 'ffmpeg.*8554/<lens>'"` → `kill` the one with `-f segment` (record); Frigate respawns it and the lag is gone (no docker in LXC 105 — Frigate runs natively, logs `/dev/shm/logs/frigate/current`) **Consumer since 2026-12-23: bg `tv-painel`** (bg-proxmox-docker) reads its go2rtc RTSP `:8554` and `/api/events` + `preview.gif` over the tailnet while the bg TV casts *AC na TV* — `scripts/proxmox/docker/bg-docker/tv-painel/README.md`. |
 | `bnu_zb` | `10.1.1.132` | SLZB-06 Zigbee gateway (same pattern at other sites) |
-| `bnu_nvr` | `192.168.0.22` | Hikvision NVR + 8 cameras |
+| `bnu_nvr` | `192.168.0.22` | Hikvision NVR + 8 cameras, on non-default ports: **admin portal (web) `http://192.168.0.22:7999/`**, **video (RTSP) `:5554`**. The usual 80, 443, 554 and 8000 are closed, so probing those looks like a dead NVR. Also open, purpose not identified: 7000, 7681, 9010, 9020. **Never port-scan it**: right after a full TCP scan on 2026-12-19 it refused every connection for about a minute and Frigate lost its 7 cameras. Routed through `10.1.1.2` |
 | `bnu_doorbell` | `10.1.1.65` | Hikvision doorbell (ISAPI) |
 | `bnu_gw` | `10.1.1.2` | EdgeRouter X (EdgeOS 3.0.1) — SSH `BNU_EDGEROUTERX_USER`/`_PASSWORD`, see *bnu EdgeRouter* below |
+| `bg_gw` | `10.1.3.1` | **UniFi Dream Router** (since 22/12/2026). Read it and set fixed IPs with **`python scripts/unifi/unifi_api.py bg health\|clients\|fixed <tsv> [--apply]`**: an SSH tunnel through bg-proxmox, login with the *local* admin `claude-bg` from `.env` (`BG_UNIFI_URL`/`_USER`/`_PW`). A UI (SSO) account fails with `499 MFA_AUTH_REQUIRED`. (A `BG_UNIFI_USER` set in the shell overrides the `.env` one.) Reservations: `scripts/unifi/bg-udr/fixed-ips.tsv` |
+| bg modem | `192.168.100.1` (through the UDR) | Claro HUMAX **HGB10R-02** in **bridge** since 22/12/2026. Whether its UPnP IGD (`:5431`) still answers in bridge was not checked. As a router, before the cutover: the web UI logs in through CryptoJS (AES/PBKDF2), so it is not scriptable with plain `curl`; the RF/event log sits behind that login. **Uptime and WAN state need no login over UPnP IGD** (checked 2026-12-21 from bg-proxmox): the device URL `http://192.168.0.1:5431/dyndev/uuid:<uuid>` (the uuid changes on every router boot, so take the latest from `journalctl -u tailscaled \| grep portmapper` on bg-proxmox) → SOAP `WANIPConnection:1#GetStatusInfo` at its `controlURL` → `NewConnectionStatus`, `NewUptime` (s since the WAN came up). A uuid change in that log marks a router reboot |
 
-Reach them by hopping through the site's Proxmox host, which sits on both
-networks — `devtool.py lan` does exactly that:
+**From `bnu-proxmox-linux` (`10.1.1.23`) the bnu devices above answer directly** — no
+hop, use the address as is (`curl http://10.1.1.132/`). Checked 2026-12-19: Frigate,
+Zigbee gateway, doorbell, EdgeRouter and the NVR, same result as from bnu-proxmox.
+This holds for bnu only: the mia LAN does not answer from there.
+
+**From anywhere else** (mia-desktop, the Mac, another site's LAN), hop through the
+site's Proxmox host, which sits on both networks — `devtool.py lan` does exactly that:
 
 ```bash
 python scripts/devtool.py lan bnu 10.1.1.132 "curl -sS --max-time 10 http://10.1.1.132/"
@@ -305,13 +327,23 @@ Each address below is a `static-mapping` **and** an `exclude` of the pool:
 | bnu-raspberrypi | `10.1.1.123` | `d8:3a:dd:cb:5a:ad` |
 | bnu-homeassistant (VM 100) | `10.1.1.124` | `bc:24:11:7e:84:3d` |
 | bnu-proxmox-docker (LXC 101, static) | `10.1.1.126` | `bc:24:11:55:f1:b1` |
-| bnu-win11 (VM 103) | `10.1.1.127` | `bc:24:11:b3:ea:0c` |
+| bnu-win11 (VM 103, **stopped since 2026-12-19**) | `10.1.1.127` | `bc:24:11:b3:ea:0c` |
+| bnu-proxmox-linux (VM 107; mapping only — `.23` is outside the pool, no exclude needed; 2026-12-17) | `10.1.1.23` | `bc:24:11:6e:ae:1d` |
 | SLZB-06 Zigbee gateway | `10.1.1.132` | `6c:c8:40:32:9d:ff` |
 | UPS Wi-Fi module | `10.1.1.159` | `14:33:5c:1e:df:04` |
 | bnu-frigate (LXC 105, static) | `10.1.1.160` | `bc:24:11:71:1b:c5` |
-| Tuya plug 16A (rack power meter) | `10.1.1.164` | `20:f1:b2:82:c9:4a` |
+| Tuya plug 16A (rack power meter), HA `switch.escritorio_tomada_c_monitoramento_de_energia_16a_ministackablerack_socket_1` — **local** through Tuya Local since 21/12/2026 (TCP 6668; `scripts/proxmox/homeassistant/TUYA_LOCAL.md`); it feeds the rack itself, never toggle it | `10.1.1.164` | `20:f1:b2:82:c9:4a` |
+| Tholz TLZ Smart — boiler controller (Sotão), polled by HA on `:4000` | `10.1.1.43` | `10:06:1c:e9:1f:a4` |
+| Tuya plug 16A "Tomada Boiler" (Sotão), HA `switch.tomada_boiler` — feeds ONLY the boiler controller; HA cuts it on its own when the controller goes offline (`packages/boiler_religamento.yaml`, WhatsApp Casa Blumenau), so never plug a modem, router or AP into it. **Local** since 21/12/2026: HA reaches it through Tuya Local on TCP 6668, no cloud at run time (the cloud `tuya` entry is disabled, entities `*_nuvem`; method and key handling in `scripts/proxmox/homeassistant/TUYA_LOCAL.md`); its meter reads 0 W with the controller running | `10.1.1.185` | `30:48:7d:46:c0:e1` |
+| Eduardo's iPhone 17 Pro Max — HA presence `device_tracker.duda` | `10.1.1.112` | private Wi-Fi MAC, see the router (`bnu-iphone-cenci`) |
+| Jorge's iPhone — HA presence `device_tracker.jorge` | `10.1.1.113` | private Wi-Fi MAC, see the router (`bnu-iphone-jorge`) |
+| Silvana's iPhone — HA presence `device_tracker.silvana` (2026-12-21; netoverview nickname `iPhone (Silvana)`, DHCP hostname `iPhone`) | `10.1.1.134` | private Wi-Fi MAC `9a:ed:39:58:f4:00` (`bnu-iphone-silvana`) |
+| Ivani's phone — **Android, not an iPhone** (no lockdown port 62078, no mDNS, no DHCP hostname); HA presence `device_tracker.ivani` (2026-12-21; netoverview `Celular Android (Ivani)`) | `10.1.1.140` | private Wi-Fi MAC `a2:c9:e9:04:69:02` (`bnu-phone-ivani`) |
+| Sueli's phone — another employee; HA presence `device_tracker.sueli` + "Sueli chegou/saiu" (`packages/sueli_presence.yaml`, 2026-12-21; DHCP hostname `Sueli`, netoverview `Celular (Sueli)`; drops off the Wi-Fi for 30 s–2.5 min every few minutes while idle, inside `consider_home` 300 s) | `10.1.1.130` | private Wi-Fi MAC `c6:88:c0:b7:9f:ab` (`bnu-phone-sueli`) |
 
-Config before the change: `/config/config.boot.pre-reservas-20261215` on the router.
+Config before each change, on the router: `/config/config.boot.pre-reservas-20261215` (rack),
+`…pre-tomada-boiler-20261215` (boiler plug), `…pre-boiler-20261215` (boiler controller),
+`…pre-silvana-20261221` (Silvana's iPhone), `…pre-ivani-sueli-20261221` (Ivani's and Sueli's phones).
 
 ### bnu rack — safe power off / on (desligar o rack)
 
@@ -395,11 +427,34 @@ sites' Pis over the tailnet** every 10 s and keeps the transitions:
 `ara-raspberrypi2` is a tailnet node (the "computadorzinho" in the canteiro
 shed): reach it with plain `ssh eduardocenci@ara-raspberrypi2`.
 
+**"Connected" but dark — the dead Wi-Fi link (20–21/12/2026, 27 h).** The obra went offline at
+03:14 while the Starlink app listed `ara-raspberrypi2` as connected and the Pi never rebooted: on
+the 2.4 GHz BSSID it rejoined after the router's nightly restart, only ping and DHCP got through —
+no TCP or UDP to the router, the cameras or the internet. A "Reboot Router" from the app did
+nothing on the Pi; the next nightly router restart healed it. Signature: every watcher loses it,
+the app shows it connected, no photos reach Drive. Since 2026-12-21 **`wifi-guard`** (systemd timer,
+2 min) tests TCP to the router and the internet and re-associates after ~6 min of silence; its
+record survives reboots: `ssh eduardocenci@ara-raspberrypi2 'sudo wifi-guard --check; tail
+/var/lib/wifi-guard/eventos.jsonl'`. Details: `scripts/raspberry-pi/ara-raspberrypi/wifi-guard/`.
+Its journal is in RAM: read it over SSH before anyone power-cycles the Pi. SSH by **name** — the
+`100.65.218.33` IP is not in the known_hosts of `bnu-proxmox-linux`.
+
+**canteiro-forwarder (since 2026-12-20).** The bnu consumers reach the canteiro Pi
+through haproxy on `bnu-raspberrypi` (`:15000` netoverview, `127.0.0.1:18554` streams,
+`:18795` nobreak, `:18796` antenna; who answers: `http://bnu-raspberrypi:18404/stats`),
+which uses `ara-raspberrypi2` or, when it is down, the standby. Table:
+`scripts/raspberry-pi/bnu-raspberrypi/docker/canteiro-forwarder/README.md`.
+
 **Replacement unit since 2026-09-28.** The original `ara-raspberrypi`
-(`100.66.255.82`) went offline around 2026-09-21 and was declared dead. Its
-node still sits offline in the tailnet. The successor joined as its own
+(`100.66.255.82`) went offline around 2026-09-21 and was declared dead, wrongly: its hardware
+tested healthy on 2026-12-20, and a restart had left its Wi-Fi profiles with 0 bytes. It
+is now the **spare** (Pi reserva): dormant while the main one works
+(`ssh eduardocenci@ara-raspberrypi "sudo ara-standby --check"`; password login
+`RASPBERRYPI_PW` works there; folders `standby/`, `wifi-guard/`, `cable-rescue/` under
+`scripts/raspberry-pi/ara-raspberrypi/`). Until it goes to the obra it is at bnu, on the
+Wi-Fi `CENCI`. The successor joined as its own
 node, **`ara-raspberrypi2` (`100.65.218.33`)**, and every consumer was
-repointed the same day:
+repointed the same day (since 2026-12-20 they go through canteiro-forwarder instead):
 - bnu go2rtc (since 2026-10-29 only `canteiro-sub`, plus `canteiro-alt-sub`
   since 2026-11-04; the two main streams, `canteiro` and — since 2026-11-14 —
   `canteiro-alt`, are pulled by bnu `canteiro-hls`, see below);
@@ -581,6 +636,65 @@ cap); a Starlink plan with more **upload** (download is irrelevant: 0.3 Mbps use
 `speed.cloudflare.com` and the TCP sink test saturate the uplink for ~10 s — run
 them at night.
 
+### BG site specifics (learned 2026-10-29)
+
+- **bg HA can hang in `NOT_RUNNING` after a boot** waiting for the `smlight` integration
+  (SLZB-06 over Wi-Fi, slow web API) — seen 23/12/2026 for 20+ min; automations (incl. the
+  modem religamento) do not run meanwhile. Check `devtool.py ha bg GET /api/config` → `state`;
+  the system log says `Waiting for integrations to complete setup: smlight`.
+- **Daikin Reiri for Home (ar-condicionado) at `10.1.3.70`** (learned 2026-12-23): port 80
+  serves only the web app; control is a local WebSocket `ws://10.1.3.70:52001/` with an RSA →
+  AES-128-CBC handshake and a login (`.env` `BG_REIRI_HOST/_LOGIN/_PW`, Admin account).
+  bg HA uses it through `custom_components/reiri`. The comfort band is NOT the unit setpoint
+  (18 °C = full cooling, 24 °C = full heating) but four **interlock** programs (intertravamento,
+  rt > 21.2 on / < 21.0 off). **Frozen as config v1** (decisão Eduardo 23/12/2026, `config_v1.json`):
+  HA refuses band/setpoint changes; automations only switch the mode of
+  `climate.ar_condicionado_1_00_termostato`.
+  To read it without HA, run the read-only probe
+  `scripts/proxmox/homeassistant/bg-homeassistant/tools/reiri_probe.py` **on bg-proxmox**
+  (it has python3 + `cryptography`; this machine cannot reach the bg LAN directly). Protocol:
+  `custom_components/reiri/protocol.py`.
+- **bg-proxmox is the bg LAN's door to the tailnet** (`10.1.3.20`
+  static since the UDR cutover of 22/12/2026, before `192.168.0.120`; firewall off): bg HA and the TV cannot originate to the tailnet,
+  so bg-proxmox re-serves bnu services on its LAN IP — `waha-proxy.service`
+  (socat `:3001` → bnu WAHA) and `canteiro-tv-proxy.socket`
+  (`systemd-socket-proxyd` `:1984` → bnu-raspberrypi go2rtc). Unit files and
+  deploy steps: `scripts/proxmox/bg-proxmox/`.
+- **Living-room TV** = Samsung QN50Q7FAAGXZD (2025 Tizen, Wi-Fi, MAC
+  `28:07:08:02:db:c1`) at fixed `10.1.3.80` on the UDR (before 22/12/2026:
+  `192.168.0.111`, `scripts/unifi/bg-udr/`).
+  Identify it with `devtool.py run bg-proxmox "curl -s
+  http://10.1.3.80:8001/api/v2/"` (`modelName`, `PowerState`). It has a
+  **native Google Cast receiver** (`:8008/:8009`, HA
+  `media_player.50_qled`, cast model "Q70F"); the samsungtv entity is
+  `media_player.tv_sala_qn50q7faagxzd`, DLNA `media_player.50_qled_2`.
+- **Cast "timed out after 30 s" on a Samsung = a pending on-screen
+  authorization**, not a network problem. The receiver answers `LAUNCH` with
+  `LAUNCH_STATUS: USER_PENDING_AUTHORIZATION` and waits for someone to press
+  *Permitir/Allow* with the remote (once per sender; HA's cast integration is
+  one sender). HA only logs `CastMediaPlayerEntity._quick_play Failed …
+  timed out`. To see the real status, run pychromecast inside the HA Core
+  container through the guest agent — pipe a script on stdin (`docker cp`
+  into the container did not work):
+  `echo <base64> | base64 -d | docker exec -i homeassistant python3 -` via
+  `devtool.py guest bg 100 "…"`, with `pychromecast.socket_client` logging at
+  DEBUG and `cast.start_app("CC1AD845")`. Do not answer the prompt blind with
+  `remote.send_command` — landing on *Negar* puts HA on the TV's block list
+  (Settings → Connection → Device Connection Manager).
+- **HA webhook bookmarks use the full MagicDNS name over plain http**
+  (`http://bg-homeassistant.woodpecker-shark.ts.net:8123/api/webhook/<id>`)
+  so the link says which device it talks to (decisão Eduardo 2026-10-29).
+  bg HA has no `tailscale serve` (`:443` refused), but desktop Chrome loads
+  `http://…ts.net:8123` without upgrading it to https (checked 2026-10-29),
+  so the HSTS problem described in the bnu go2rtc README does not hit it;
+  iPhone Safari not tested yet.
+- **Finding a webhook id in the HA UI:** Automações → the automation → the
+  *Webhook* trigger card under *Quando* shows *ID do webhook* with a copy
+  button (or ⋮ → *Editar em YAML* → `webhook_id`).
+- Bare `curl` from this machine to a tailnet host is refused by the
+  permission rules — reach the HTTP APIs through `devtool.py run <host>
+  "curl -s http://127.0.0.1:…"`.
+
 ### MIA site specifics (learned 2026-08-26 as PLY; site renamed 2026-08-31)
 
 **mia LXC 102 (docker, stack senior) — memória 4096 MB since 2026-11-28** (was 3072 MB; swap 1024 MB
@@ -672,6 +786,27 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
     but that strip is driven by the Matter server in mia HA, which runs on
     this same minipc, so with the minipc off only the Tapo app could do it,
     and outlet 4 also feeds the rest of the rack.
+- **Presence at bnu** (presença, quem está em casa; 2026-12-15): `iphonedetect` entries
+  Duda `.112`, Jorge `.113` and Silvana `.134` (all three reserved on the EdgeRouter; Silvana's
+  since 2026-12-21 — identified by netoverview's nickname on MAC `9a:ed:39:58:f4:00` and by her
+  tracker going `not_home` with the family's that morning) and Ivani `.140` (reserved 2026-12-21;
+  until then the entry sat on a parked `.250`) and Sueli `.130` (entry and reservation
+  2026-12-21). Ivani and Sueli are employees: `packages/ivani_presence.yaml` and its twin
+  `sueli_presence.yaml` post "<nome> chegou/saiu" to the Casa Blumenau group, each behind its own
+  `input_boolean.notify_<nome>_presence` (on) and `…_family_away_only` (off for both since
+  2026-12-21, decisão Eduardo: every arrival and departure is posted, family home or not);
+  neither counts toward `binary_sensor.family_present`. **Ivani's phone is an Android**: `iphonedetect`
+  still works for it (it only reads the router's ARP table after a UDP probe), and the phone
+  answered every 30-s ARP ping from 12:03 on 2026-12-21 without a drop. To find a person's phone, list the weekday-only
+  devices in netoverview's `device_events` (`docker exec -i netoverview python3 -` on
+  bnu-raspberrypi, `/data/devices.db`) and probe TCP 62078 — open on an iPhone, closed on Android.
+  Simultaneous `offline` rows for several devices there are scanner misses, not departures.
+  **Before repointing an entry while the person is home, turn its notify toggle off**
+  (`input_boolean.notify_<nome>_presence`; a new package's toggles start off): the not_home→home edge would post a late
+  "chegou" to the group. Change an address with the entry's
+  **Reconfigure** (the options form only has `consider_home`); two entries cannot share one.
+  A reservation holds only while the phone keeps its per-network MAC (iPhone: *Private Wi-Fi
+  Address* Fixed or Off; Android: *Randomized MAC* per network, not per connection).
 - **Presence at mia** (2026-09-05): HACS **`mudape/iphonedetect` 2.5.0** ("iPhone
   Device Tracker", the same integration bnu/bg/fln use — polls a fixed LAN IP with
   UDP-5353 probes + the ARP table) with one entry **Duda** = Eduardo's iPhone 17 Pro
@@ -679,13 +814,21 @@ name lookup on the host time out. Not fixed. Workaround used: resolve via the ro
   `device_tracker.duda`, `source_type: router` — went `home` within 5 s of the
   entry being created while the phone sat on SSID `Cenci`). `person.eduardo_cenci`
   = `device_tracker.duda` + the Companion-app tracker
-  `device_tracker.cencis_iphone_15_pro_2` (that `mobile_app` registration is model
-  `iPhone18,2` = the 17 Pro Max; its device and config-entry title were renamed
-  "Cenci's iPhone 17 Pro Max" in HA, entity ids left as they were). The older
-  `…_15_pro` registration (model iPhone16,1, idle since 2026-04-21) was dropped
-  from the person but its entry was not deleted. The `mobile_app` trackers report
-  `unknown` on every site (the app never sends a location) — LAN presence via
-  iphonedetect is the one that actually works.
+  `device_tracker.cencis_iphone_17_pro`. **Eduardo's Companion app (23/12/2026)**:
+  the phone (model `iPhone18,2`) is named "Cenci's iPhone 17 Pro" in the app and is
+  registered on bg, bnu and mia (bg only since 23/12/2026: the app had no bg server
+  until Eduardo pressed *Sync* on the "Bento" server). On all three its entities were
+  renamed `*.cencis_iphone_17_pro*` (device_tracker, notify, sensors; before:
+  `…_15_pro_2`, and `…_17_pro_max_cencis_iphone_15_pro_*` on mia), and
+  `person.eduardo_cenci` follows `device_tracker.cencis_iphone_17_pro` (bg and mia: plus
+  `device_tracker.duda`, Eduardo's phone on the LAN — on bg confirmed by Eduardo 23/12/2026). Entity renames do **not** update the person — re-save its
+  `device_trackers` with websocket `person/update`. The older `…_15_pro` registrations
+  (model iPhone16,1, idle since 2026-04-21) were deleted on bg, bnu and mia on 23/12/2026
+  (Eduardo: the 17 Pro is his phone now). fln
+  (whole rack offline on the tailnet for 86 days) was not checked or renamed. Location is sent
+  "Always"; on 23/12/2026 the first bg fix came with *Precise Location* off (±4.7 km,
+  which HA adds to the zone radius → `home` anywhere within ~4.8 km), then Eduardo
+  turned Precise on. LAN presence via iphonedetect stays the reliable home signal.
 - **mia-proxmox cannot resolve public DNS names** (2026-09-05): its
   `/etc/resolv.conf` is Tailscale-managed and lists only `100.100.100.100`
   (MagicDNS); `getent hosts updates.smlight.tech` fails while `ping 8.8.8.8`
@@ -1027,9 +1170,18 @@ at every site** — `.20` is always the Proxmox host, `.21` always the HA VM.
 |---|---|---|---|
 | bnu | `10.1.1.0/24` | `.2` EdgeRouter (`.1` unused) | stays; rack devices **reserved at their current addresses** 2026-12-15, not moved into the blocks |
 | mia | `192.168.2.0/24` | `.1` UCG Max | **cut over 2026-09-04** — reservations on the UCG |
-| bg | `192.168.0.0/24` | `.1` Claro HUMAX | stays; blocks not applied yet |
-| fln | `192.168.0.0/24` → `192.168.3.0/24` | `.1` Claro HUMAX | to do — check the modem can hold reservations, else a router behind it in bridge mode |
+| bg | **`10.1.3.0/24`** (was `192.168.0.0/24`) | `.1` UniFi Dream Router (HUMAX in bridge) | **cut over 2026-12-22** — reservations on the UDR, list in `scripts/unifi/bg-udr/fixed-ips.tsv` |
+| fln | `192.168.0.0/24` → **`10.1.4.0/24`** (was planned `192.168.3.0/24`) | `.1` Claro HUMAX → `.1` UniFi Dream Router (bought 2026-12-21) | to do, same plan as bg; site offline since 2026-09-28 |
 | ara | `192.168.1.0/24` | `.1` Starlink | fixed (Starlink subnet not configurable) |
+
+**Fleet range for tailnet subnet routes (decided, Eduardo 2026-12-21, over `192.168.3`/`.4`):** `10.1.0.0/16`, third octet =
+site number in the usual order (bnu 1, mia 2, bg 3, fln 4; ara 5 if it ever gets its own router).
+Each site's LAN must be unique **and** unlikely on networks a laptop roams onto. `192.168.0.x`/`1.x`
+fail both: bnu's modem side (NVR `192.168.0.22`), bg and fln all use `192.168.0.0/24`, and ara and
+mia's ISP side use `192.168.1.0/24`. `10.1.x` was chosen over `192.168.3`/`.4` because one `/16` covers the
+whole fleet in a single ACL or route, `192.168.4.1` is the setup hotspot of every ESP device (WLED,
+Tasmota, ESPHome), and `192.168.3.1` is a common consumer-router default. UniFi Teleport per site = `192.168.20<n>.0/24` (mia `.202`). Full
+table of ranges in use: `scripts/unifi/bg-udr/README.md` → *Fleet IP ranges*.
 
 | Block | Category | Fixed slots |
 |---|---|---|
@@ -1038,7 +1190,7 @@ at every site** — `.20` is always the Proxmox host, `.21` always the HA VM.
 | `.10–.19` | Rack | `.10` Pi · `.11` GL KVM · `.12` Zigbee gateway · `.15` NAS · `.16` NAS VM |
 | `.20–.29` | Proxmox | `.20` host (static) · `.21` HA VM · `.22` win11 VM · `.23+` LXCs |
 | `.30–.39` | Computers | desktops, laptops (`.30` desktop wired, `.31` its Wi-Fi NIC) |
-| `.40–.49` | Cellphones | phones, watches, e-readers — reserve the SSID's *private* (per-network) MAC; it is stable unless the phone's *Rotate Wi-Fi Address* is on (mia `.40`–`.44` are reserved this way). HA presence (`iphonedetect`, every site) targets these fixed IPs: mia Duda `.40`; bnu Jorge `.113`, Duda `.152`, Silvana `.134`, Ivani `.112`; bg Duda `.48`, Jorge `.126`, Silvana `.125`; fln Duda `.142` (`device_tracker.my_iphone`) — the non-mia ones are pre-plan pool addresses to move into this block when each site is renumbered (reconfigure flow: `POST /api/config/config_entries/flow {"handler":"iphonedetect","entry_id":…}` → `{"ip_address":…}`) |
+| `.40–.49` | Cellphones | phones, watches, e-readers — reserve the SSID's *private* (per-network) MAC; it is stable unless the phone's *Rotate Wi-Fi Address* is on (mia `.40`–`.44` are reserved this way). HA presence (`iphonedetect`, every site) targets these fixed IPs: mia Duda `.40`; bnu Jorge `.113`, Duda `.112`, Silvana `.134`, Ivani `.140` (Android), Sueli `.130` (all five reserved on the EdgeRouter); bg Duda `.40`, Jorge `.41`, Silvana `.42` (UDR reservations since the 22/12/2026 cutover; Jorge's and Silvana's phones still had a hand-typed `192.168.0.x` on 23/12 — `scripts/unifi/bg-udr/README.md`); fln Duda `.142` (`device_tracker.my_iphone`) — the bnu/fln ones are pre-plan pool addresses to move into this block when each site is renumbered (reconfigure flow: `POST /api/config/config_entries/flow {"handler":"iphonedetect","entry_id":…}` → `{"ip_address":…}`) |
 | `.50–.59` | IoT power control | HS300s, Tapo P316M |
 | `.60–.69` | IoT lights | WLED, bulbs, LED strips |
 | `.70–.79` | IoT other | thermostat, sensors, printer, robot, 3D printer |
@@ -1170,17 +1322,51 @@ Key expiry is disabled on every node, and every Windows node runs Tailscale in
 ## 3. Access matrix
 
 Credentials are key names from the repo-root `.env` (gitignored) — never values.
-"Key auth" means this machine's `~/.ssh/id_ed25519` is authorized on the device,
-so plain `ssh` works non-interactively.
+"Key" in the Auth column means the device accepts keys; **whether it accepts yours
+depends on the machine you are on** — see the next table. `devtool.py` offers the key
+and the `.env` password on one connection, so it works either way; plain `ssh` works
+only where the key is authorized.
+
+#### Which key opens what (read from each `authorized_keys`, 2026-12-19)
+
+| Device | `bnu-proxmox-linux` key | `mia-desktop` key | `cenci-surface9` key |
+|---|---|---|---|
+| `bnu-proxmox`, `mia-proxmox` | no → password | no → password | yes |
+| `bnu-raspberrypi`, `mia-raspberrypi` | no → password | no → password | yes |
+| `bnu-glkvm`, `mia-glkvm` | no → password | no → password | yes |
+| `mia-nas-ds918plus` | no → password | no → password | yes |
+| `bnu-proxmox-docker`, `mia-proxmox-docker` | **yes** | **yes** | no |
+| `ara-raspberrypi2` | **yes** | **yes** | no |
+| `bnu-proxmox-linux` | no (itself) | **yes** | no (Eduardo's Mac: yes) |
+| `mia-proxmox-runner` | no → `devtool.py guest mia 103` | no → same | yes |
+| `bnu-frigate` | no → `devtool.py guest bnu 105` | no → same | no (no `authorized_keys`) |
+| `bg-proxmox-docker` | not checked | **no** — key rejected (2026-12-21, `devtool.py test bg`); reach it with `devtool.py guest bg 104` | no |
+| bg (other devices) | not checked | `devtool.py test bg` OK on 2026-12-21 for bg-proxmox, -raspberrypi, -glkvm, -homeassistant (key or password, not told apart); bg-win11 key rejected | — |
+| fln (all devices) | not checked: site offline | not checked | not checked |
+
+Keys: `bnu-proxmox-linux` = `SHA256:TE2BOfJN…`; mia-desktop = `SHA256:6XWdkUVx…`
+(comment `netoverview-deploy`); cenci-surface9 = `SHA256:3K+ZE532…`. The
+`bnu-proxmox-linux` column was also confirmed by a key-only login to each device.
+
+Restricted keys on `ara-raspberrypi2` (2026-12-21), besides the two above:
+`cable-rescue@ara-raspberrypi` = `SHA256:JFgbtfrL…`, the spare Pi's rescue key (private half only
+on the spare, `/etc/ara-cable-rescue/id_ed25519`). It is limited to `from="10.42.77.1"`, the spare's
+side of a cable plugged straight between the two Pis, with no forwarding. It is a full login of
+`eduardocenci` (passwordless sudo), approved by Eduardo on 2026-12-20, so the cable rescue can
+install wifi-guard and the Wi-Fi settings ([`cable-rescue/`](scripts/raspberry-pi/ara-raspberrypi/cable-rescue/)).
+And `canteiro-enquadra@bnu` = `SHA256:aYENr6+p…`: `restrict`, only from bnu-raspberrypi, forced
+command `canteiro-ptz2-guard`. Backup before the 2026-12-21 change:
+`~/.ssh/authorized_keys.bak-20261221`.
 
 | Device | Host name | LLM interface (in priority order) | User | Auth | Notes |
 |---|---|---|---|---|---|
-| Proxmox | `<region>-proxmox` | SSH → web `https://<host>:8006` | `root` | **key**, else `PROXMOX_PW` | SFTP OK. Gateway to all guests (§4). `prometheus-node-exporter` on `:9100` (bnu, bg, mia since 2026-11-28; fln not yet — offline that day) — `curl http://<host>:9100/metrics`, `node_hwmon_temp_celsius` = cpu/nvme/gpu/nic temperatura do MiniPC; consumer: globalnet `/api/node-stats` `temps` |
-| Home Assistant | `<region>-homeassistant` | **REST API** → SSH add-on → web `:8123` | `hassio` | REST: `<REGION>_HA_TOKEN`; SSH: `HA_SSH_PW` **password only** | Add-on SSH has **no key auth** and **no SFTP**; `/config` needs `sudo` → `push` uses `base64 -d \| sudo tee`. **MagicDNS names do NOT resolve inside HA containers** (add-on shell and core alike, seen 2026-08-26: `ara-raspberrypi` → HTTP 000 while `100.66.255.82` → 200) — scripts under `/config` must use tailnet `100.x` IPs. The add-on shell also lacks `requests`; the core container (where `shell_command` runs) has it — test scripts via `shell_command` + `?return_response`, **or run `sudo /config/scripts/venv/bin/python`**: that venv has requests+yaml, so a `/config/scripts/*.py` module can be imported and unit-tested straight from the add-on shell (`sudo` because the scripts and their logs are root-owned — `rm` under `/config/scripts` needs it too; `devtool push` already sudo-tees). The add-on has **no ffmpeg** and **no docker** (protection mode ON), so image ops and `docker ps` exist only inside the core container (2026-09-01). **`ha core check` over devtool SSH fails** (`unauthorized: missing or invalid API token` — the non-login shell has no `SUPERVISOR_TOKEN`); validate and reload through REST instead: `devtool.py ha <site> POST /api/config/core/check_config` → `{"result":"valid"}`, then `POST /api/services/homeassistant/reload_all` (picks up new `packages/` files and helpers without a restart; a brand-new `input_number` starts at its `min`, so set it right after the reload — seen 2026-09-04 on mia). **`reload_all` cannot load an integration that was not loaded yet** — the first `template:` block on mia needed `POST /api/services/homeassistant/restart` (the call itself times out because the API goes down; poll `/api/states/<new entity>` until it answers, ~1 min). **Storage-mode dashboards** (`/config/.storage/lovelace.<id>`) are not editable through REST and are cached in memory, so do not edit the file: use the websocket API (`lovelace/config` → `lovelace/config/save`, url_path from `.storage/lovelace_dashboards`) — `python scripts/ha_lovelace_add_entities.py <site> <url_path> <entity…>` does it for a history-graph card (2026-09-04). **HACS plugins install over the same websocket** (`hacs/repositories/list` → `hacs/repository/download`, resource auto-registered under `/hacsfiles/…`): `python scripts/ha_hacs_install.py <site> <owner/repo>` — used for `dbuezas/lovelace-plotly-graph-card` and `punxaphil/custom-sonos-card` on mia (2026-09-04). **HACS integrations** use the same script with a third argument — `python scripts/ha_hacs_install.py <site> <owner/repo> integration` — then `POST /api/services/homeassistant/restart` (a freshly downloaded custom component has **no config flow until the restart**; mia was back in ~40 s, `GET /api/config/config_entries/flow_handlers` lists the domain once it is loadable) and the entry via `POST /api/config/config_entries/flow {"handler": "<domain>"}` → `POST …/flow/<flow_id> {fields}` — used for `mudape/iphonedetect` on mia (2026-09-05). **Person entities** are storage-based: edit over the websocket with `person/list` → `person/update {person_id, name, user_id, device_trackers}`; device/entry renames with `config/device_registry/update {device_id, name_by_user}` and `config_entries/update {entry_id, title}` (entity ids untouched). **Whole dashboards** (create + config) are applied from yaml by `scripts/proxmox/homeassistant/mia-homeassistant/dashboards/apply_dashboard.py <file.yaml>` (`dashboard:` + `config:` blocks; see that folder's README). **Reload an integration** with REST `POST /api/config/config_entries/entry/<entry_id>/reload` (entry ids from websocket `config_entries/get`; there is no websocket `config_entries/reload`) — needed e.g. for Sonos to re-read favorites added in the Sonos app (2026-09-04). Sonos speakers answer UPnP directly on the LAN (`http://<ip>:1400`, SOAP `ContentDirectory#Browse` of `FV:2` = favorites) via `devtool.py lan mia <ip> "curl …"`; IPs are in the HA device registry `configuration_url` (mia: living room .82 Arc Ultra, study .83 Era 100 — zone renamed Den → Study on the speaker 2026-09-06, kitchen .84 Era 100; the **Sub 4** bonded to the Arc Ultra is invisible to HA — `ZoneGroupTopology#GetZoneGroupState` on the Arc lists it as a `Satellite`, `RINCON_F85C240023E0…`, MAC `f8:5c:24:00:23:e0` — reserved `.85` `sonos-sub-4` on the UCG 2026-09-06). **WLED** controllers (mia `.60/.61/.64/.65/.66`, Gledopto, WLED 16.0.1; `.66` = guest bedroom, 24 LEDs, MAC `68:fe:71:81:49:b0`, UCG reservation `wled-WLED-Gledopto`, added to HA + `light.all_wled` 2026-09-08; `.64` (MAC `88:57:21:bb:db:84`) has been offline since 2026-09-08 18:08Z) answer `http://<ip>/json/info` (and `/presets.json`, `/json/state`) on the LAN; in HA they are `wled_60/61/64/65` (renamed 2026-09-05/06). `.65` (127 RGBW LEDs: rack 0–68 = *Front of Rack* 0–38 + *Side of Rack* 38–68, tail 68–127 whose cap/plate light is 77–117; MAC `88:57:21:bc:01:9c`; presets 3 "Print Issue" / 4 "Default (Day-Night blend)" (three layers: 0 *Day (Flow Stripe)* 0–68, 1 *Night (Colorwaves)* 0–68 with `bm` 2 additive since 2026-09-08, 2 *Cap/Plate* 77–117; stored as pure day) / 5 "Door Open" / 7 "Discrete (Colorwaves)" = the pure night look / 9 "Default + Cap/Plate" = the pure day look / 8 "Selective Cap/Plate" obsolete) is driven by the P2S through `packages/p2s_led.yaml` on mia HA — door open → 5, print issue → 3, else 4 with its three layers dialled by the shared sun dial `sensor.sun_night_mix` (`packages/sun_night_mix.yaml`: 0 % above `input_number.sun_day_elevation` 0°, 100 % below `input_number.sun_night_elevation` −6°, 1 % steps every 20 s from `custom_templates/sun_model.jinja`, which interpolates the elevation between HA's sunset/dusk timestamps because `sun.sun` only samples every 2 min in twilight; `sensor.p2s_led_layers` → `rest_command.wled_65_mix`, 20 s crossfade per step); the same dial drives the guest strip `.66` brightness (`packages/guest_led.yaml`, `rest_command.wled_66_brightness`, only while the strip is on); the decision is `sensor.p2s_led_preset`, applied **by preset id** with a `rest_command` to `/json/state` `{"ps": id}` (HA's WLED `select` only takes preset *names* and a rename broke the first version), names read back with a `rest` sensor on `/presets.json`; see the mia dashboards README. Note `rest_command`/`rest` are start-up-only domains — a package that introduces them needs `POST /api/services/homeassistant/restart`, `reload_all` is not enough (same as the first `template:` block). Once they are loaded, `reload_all` does pick up a **new** `rest_command` and new `json_attributes` on a `rest` sensor (2026-09-07: `rest_command.wled_65_mix` and attribute `7` appeared without a restart). A zeroconf WLED discovery can carry a stale host (the `.65` entry landed in `setup_retry`); the fix is the same as for `.64`: user flow with the right `host` → `already_configured` repoints it → reload. **WLED preset mechanics (learned on `.65`, 2026-09-06)**: a preset holding a per-LED pixel map (`"i":[start,stop,"RRGGBB",…]`, what preset 8 is) can only be stored as a raw API command — POST the object to `/json/state` with `"psave":<id>,"o":true,"n":"<name>"` (`"o"` = save the object as sent; a plain `psave` serialises the current state and drops the map; presets can be read back from `/presets.json`). The map only sticks on a segment that already exists: when the same request creates or re-bounds the segment, `setGeometry` marks it for reset and the next frame clears its pixel buffer — preset 8 works on top of 4, but a merged copy applied after 3 or 5 (both delete segment 3) came up black every time. For a static area use a plain solid segment instead: preset 9 = preset 4 + segment 3 `77–117`, fx 0, col `[255,227,125,0]` — verified lit from 3, 4 and 5 and it survives boot. `{"ps":N}` is a no-op while N is already the current preset (`presetCycCurr != currentPreset` in json.cpp) — POST the state itself to re-apply. `transition` is in 100 ms units (preset 4's 50 = 5 s), so read pixels ≥ 6 s after a switch or you see the crossfade. **Segment blending (measured 2026-09-07 with solid colours)**: overlapping segments composite in id order; `bm` = 0 top (alpha over), 1 bottom, 2 add, 3 subtract, 4 difference, 5 average, 6 multiply, 7 divide, 8 lighten, 9 darken, 10 screen, 11 overlay, 12 hardlight, 13 softlight, 14 dodge, 15 burn, 16 stencil (order from the `blendMode` comment in FX.h). Segment opacity is applied in gamma space — a layer at `bri` renders raw = colour × (bri/255)^(1/2.8) (colour gamma 2.8 is on in `/json/cfg` `light.gc.col`), so `bri` 128 reads 199 in the buffer and the light output is linear in `bri`; with `bm` 0 the result is top×α + below×(1−α), α = (bri/255)^(1/2.8). A linear dissolve between two full-length layers: do NOT use `bm` 0 with only the top layer dialled — its smallest non-zero opacity (`bri` 1 → α 0.14) already cuts the layer below by 40 %, the harsh step seen at dusk 2026-09-07; use `bm` 2 (add) on the upper layer and dial both, lower `bri` = 255·(1−m)^2.8, upper 255·m^2.8 (raw factors sum to one, no clipping, and the integer steps sit where a layer is physically negligible); `bri` 0 turns a segment off (and `bri` > 0 back on, both transitioned); dialling opacities clears `ps` to −1 (HA's preset select goes blank). **A WLED strip can silently ignore a `/json/state` command**: on 2026-09-08 `.66` answered `{"success":true}` to brightness increases for ~10 min while keeping its old value (decreases and, later, everything went through; ARP/MAC consistent, no nightlight/sync/live, nothing in the firmware refuses a value — cause unknown), so the LED executors read the strip back (`rest_command` **GET** `/json/state` with `response_variable`, `after.content.bri` / `after.content.seg[i]`) 3 s after each command and re-send once, counting it (`counter.p2s_led_resends`, `counter.guest_led_resends` on the dashboards) — and they check on/off the same way, because **HA's mirror of a WLED entity can go stale**: `light.wled_66` showed `off`/no brightness for minutes while the strip was on at 255 (2026-09-08; an HA restart or a reload of the WLED config entry refreshes it). `counter:` was a new integration on mia HA, so its first appearance needed a restart (26 s), like the first `template:`/`rest_command:` blocks. Commands sent *during* a running fade are fine (tested: global `bri` and segment `bri` with `tt`). The UniFi controller's client list is readable with the `.env` view-only account through the socat relay: from mia-proxmox `POST https://127.0.0.1:8443/api/auth/login` (cookie + `X-CSRF-Token`), then `GET /proxy/network/api/s/default/stat/sta` (connected) and `rest/user` (known; `use_fixedip`/`fixed_ip` = the reservations) — how the WLED reservations were confirmed 2026-09-08. `GET /json/live` is gone in WLED 16 (501): `python scripts/wled_live.py <site> <ip>` reads the live pixels over the websocket peek (`{"lv":true}` → binary `L` frames of RGB triplets) through the site's Proxmox host and prints lit ranges per segment. **Config flows over REST**: `POST /api/config/config_entries/flow {handler}` → `POST …/flow/<flow_id> {step data}` (confirm a zeroconf discovery with `{}`), options with `POST /api/config/config_entries/options/flow {handler: <entry_id>}`; reload with `POST /api/config/config_entries/entry/<id>/reload`. **`192.168.2.63` FancyLEDs (Tuya chip) has no open port and no LAN broadcasts — cloud-only, do not retry local control** (probed 2026-09-05 from mia-proxmox). **`/api/error_log` is gone in HA 2026.8** (404) — read the log over the websocket (`system_log/list`; entries carry the `exception` traceback). **Integration diagnostics**: `GET /api/diagnostics/config_entry/<entry_id>` returns the JSON download (full device state + feature table — how the P2S facts were read, 2026-09-05). `GET /api/config/config_entries/flow` is 405 and websocket `config_entries/flow/progress` lists only *discovery* flows — a user-started flow whose `flow_id` you dropped is invisible; it expires harmlessly, start another. **HA config flows over REST**: fields with a `number` text selector still expect **strings**, and an `expandable` section is submitted as a **dict** under its name (seen on `bambu_lab`, 2026-09-05) **The SSH app cannot update itself** (2026-12-04): `ha apps update a0d7b954_ssh` → "App a0d7b954_ssh can't update itself!" (the `ha` CLI runs inside it). Update it over REST instead: `devtool.py ha <site> POST /api/services/update/install '{"entity_id":"update.advanced_ssh_web_terminal_update","backup":true}'` (admin token). Its shell is **zsh**: quote globs (`'--include=*.yaml'`) or zsh aborts with "no matches found"; `ha addons` still works but `ha apps` is the current name. **HACS is gone since HA 2026.11** (bnu/bg/mia on 2026.11.3 since 2026-12-05): it became the built-in **`marketplace`** integration (`custom_components/hacs` removed, `.storage/marketplace.*`; update entities keep their `update.<name>_update` ids). `update.install` refuses with "Open the Marketplace and read the warning first…" until the **calling user** has accepted the first-run warning — websocket `{"type": "marketplace/warning/accept"}` (admin; what the UI's Continue button sends): `python scripts/ha_marketplace_accept.py <site>…`. **Standing rule (Eduardo 2026-12-05): always accept this warning, never ask — and read each item's README + release notes yourself before installing/updating it.** Accepted for Eduardo's user on bnu, bg, mia 2026-12-05. The `hacs/*` websocket commands above and `scripts/ha_hacs_install.py` predate this and were **not re-tested** on 2026.11 — expect to port them to `marketplace/*` |
-| Windows 11 VM | `<region>-win11` | ~~SSH~~ → guest agent (§4) → RDP | `eduardocenci` | ~~key~~ **broken** | **SSH key auth REJECTED on all four win11 VMs since ≤2026-08-28** (paramiko AuthenticationException; no password fallback). Use the QEMU guest agent (`devtool.py guest <site> <vmid>`), which works on all four. Default shell is **PowerShell**. No SFTP — `push`/`pull` go through base64 |
-| Raspberry Pi | `<region>-raspberrypi` | SSH | `eduardocenci` | **key**, else `RASPBERRYPI_PW` | SFTP OK. `sudo` is passwordless on bnu/mia/bg but **asks a password on fln** (seen 2026-08-26, mia confirmed 2026-08-29) — plain `docker` works everywhere (user in `docker` group); for root-only cmds on fln pipe the password: `devtool.ssh_run(dev, "sudo -S <cmd>", input_bytes=(ENV["RASPBERRYPI_PW"]+"\n").encode())`. **Plain OpenSSH from this machine is NOT reliable on the rack Pis** (2026-09-01): bnu/bg answered `Permission denied (publickey)` to the key, mia/fln had no known host key — `devtool.py run` (paramiko, key → `RASPBERRYPI_PW` fallback) worked on all four; ara-raspberrypi accepts plain `ssh` with the key. **Git Bash rewrites POSIX-looking arguments before Python sees them (MSYS path conversion)**: `devtool.py pull bnu-proxmox /tmp/x.tgz out.tgz` was asked for `C:/Users/eduar/AppData/Local/Temp/x.tgz` (remote `/tmp` → Windows temp, 2026-10-29) and long local `/c/Users/.../AppData/Local/Temp/claude/...` paths come out truncated — prefix the call with `MSYS_NO_PATHCONV=1` (or run it from PowerShell) and `push`/`pull` work as designed (SFTP, a 57 KB file OK). The `echo <base64> \| base64 -d > /tmp/x.sh` trick through `run` is capped by the Windows command line (`Argument list too long` at ~75 KB of base64) — bigger files go `push` → `/tmp` on the Proxmox host → `pct push 101 /tmp/x <path in the LXC>`. `run`/`guest` read the channel with a 120 s timeout (`ssh_run(timeout=120)`): a longer remote job dies with `PipeTimeout` while the job itself may keep running — launch anything slow with `nohup … > log 2>&1 &` and poll (psvis `render_test.py`, 2026-10-29). **Line endings (2026-09-10)**: this checkout has `core.autocrlf=true` — the index is LF but working-tree text files are CRLF (`git ls-files --eol <path>` → `i/lf w/crlf`), so anything shipped verbatim from the tree (`cat f \| ssh … 'cat > f'`, scp, base64) lands with `\r`; a `#!/usr/bin/env python3` shebang then dies with `env: 'python3\r': No such file or directory` (the rebuilt `canteiro-timelapse` on ara lost the 16:00 grab that way). Ship the raw blob — `git cat-file -p HEAD:<path>` (NOT `git show HEAD:<path>`, which applies the CRLF conversion here) — or run `sed -i 's/\r$//' <file>` on the target before building. **WAN speedtest on demand**: `curl -X POST "http://<site>-raspberrypi:5000/api/speedtest/run?wait=1"` (~20 s, returns the stored row; Ookla CLI → Cloudflare fallback), history at `GET /api/speedtest?limit=N` — see globalnet `docs/runbooks/monitoring.md` → *WAN speedtest* |
-| GL-KVM | `<region>-glkvm` | SSH → web `http://<host>` | `root` | **key**, else `GLKVM_PW` | **mia: no ATX power board** — the KVM cannot press the minipc's power button; power-on is Wake-on-LAN from the Pi (MIA site specifics). Runs **dropbear**: keys live in `/etc/dropbear/authorized_keys`, not just `~/.ssh`. SFTP may fail → devtool falls back to base64 |
-| Synology NAS | `mia-nas-ds918plus` (alias `mia-nas`) | SSH → DSM web `:5000` | `MIA_NAS_SSH_LOGIN` | **key**, else `MIA_NAS_SSH_PW` | Only at mia. Power off/on remotely: `synopoweroff` (stop VMM guests first — it refuses silently while one runs) + WoL `python3 ~/wol.py nas` on mia-raspberrypi (not after the NAS lost power while off — press its button); see `scripts/synology/mia-synology/README.md`. Docker still needs root: `echo $PW \| sudo -S docker …`; compose is v1 at `/usr/local/bin/docker-compose` |
+| Proxmox | `<region>-proxmox` | SSH → web `https://<host>:8006` | `root` | `PROXMOX_PW` (key only from cenci-surface9 at bnu/mia) | SFTP OK. Gateway to all guests (§4). `prometheus-node-exporter` on `:9100` (bnu, bg, mia since 2026-11-28; fln not yet — offline that day) — `curl http://<host>:9100/metrics`, `node_hwmon_temp_celsius` = cpu/nvme/gpu/nic temperatura do MiniPC; consumer: globalnet `/api/node-stats` `temps` |
+| Home Assistant | `<region>-homeassistant` | **REST API** → SSH add-on → web `:8123` | `hassio` | REST: `<REGION>_HA_TOKEN`; SSH: `HA_SSH_PW` **password only** | Add-on SSH has **no key auth** and **no SFTP**; `/config` needs `sudo` → `push` uses `base64 -d \| sudo tee`. **MagicDNS names do NOT resolve inside HA containers** (add-on shell and core alike, seen 2026-08-26: `ara-raspberrypi` → HTTP 000 while `100.66.255.82` → 200) — scripts under `/config` must use tailnet `100.x` IPs. The add-on shell also lacks `requests`; the core container (where `shell_command` runs) has it — test scripts via `shell_command` + `?return_response`, **or run `sudo /config/scripts/venv/bin/python`**: that venv has requests+yaml, so a `/config/scripts/*.py` module can be imported and unit-tested straight from the add-on shell (`sudo` because the scripts and their logs are root-owned — `rm` under `/config/scripts` needs it too; `devtool push` already sudo-tees). The add-on has **no ffmpeg** and **no docker** (protection mode ON), so image ops and `docker ps` exist only inside the core container (2026-09-01). **`ha core check` over devtool SSH fails** (`unauthorized: missing or invalid API token` — the non-login shell has no `SUPERVISOR_TOKEN`); validate and reload through REST instead: `devtool.py ha <site> POST /api/config/core/check_config` → `{"result":"valid"}`, then `POST /api/services/homeassistant/reload_all` (picks up new `packages/` files and helpers without a restart; a brand-new `input_number` starts at its `min`, so set it right after the reload — seen 2026-09-04 on mia). **`reload_all` cannot load an integration that was not loaded yet** — the first `template:` block on mia needed `POST /api/services/homeassistant/restart` (the call itself times out because the API goes down; poll `/api/states/<new entity>` until it answers, ~1 min). **Storage-mode dashboards** (`/config/.storage/lovelace.<id>`) are not editable through REST and are cached in memory, so do not edit the file: use the websocket API (`lovelace/config` → `lovelace/config/save`, url_path from `.storage/lovelace_dashboards`) — `python scripts/ha_lovelace_add_entities.py <site> <url_path> <entity…>` does it for a history-graph card (2026-09-04). **HACS plugins install over the same websocket** (`hacs/repositories/list` → `hacs/repository/download`, resource auto-registered under `/hacsfiles/…`): `python scripts/ha_hacs_install.py <site> <owner/repo>` — used for `dbuezas/lovelace-plotly-graph-card` and `punxaphil/custom-sonos-card` on mia (2026-09-04). **HACS integrations** use the same script with a third argument — `python scripts/ha_hacs_install.py <site> <owner/repo> integration` — then `POST /api/services/homeassistant/restart` (a freshly downloaded custom component has **no config flow until the restart**; mia was back in ~40 s, `GET /api/config/config_entries/flow_handlers` lists the domain once it is loadable) and the entry via `POST /api/config/config_entries/flow {"handler": "<domain>"}` → `POST …/flow/<flow_id> {fields}` — used for `mudape/iphonedetect` on mia (2026-09-05). **Person entities** are storage-based: edit over the websocket with `person/list` → `person/update {person_id, name, user_id, device_trackers}`; device/entry renames with `config/device_registry/update {device_id, name_by_user}` and `config_entries/update {entry_id, title}` (entity ids untouched). **Whole dashboards** (create + config) are applied from yaml by `scripts/proxmox/homeassistant/mia-homeassistant/dashboards/apply_dashboard.py <file.yaml>` (`dashboard:` + `config:` blocks; see that folder's README). **Reload an integration** with REST `POST /api/config/config_entries/entry/<entry_id>/reload` (entry ids from websocket `config_entries/get`; there is no websocket `config_entries/reload`) — needed e.g. for Sonos to re-read favorites added in the Sonos app (2026-09-04). Sonos speakers answer UPnP directly on the LAN (`http://<ip>:1400`, SOAP `ContentDirectory#Browse` of `FV:2` = favorites) via `devtool.py lan mia <ip> "curl …"`; IPs are in the HA device registry `configuration_url` (mia: living room .82 Arc Ultra, study .83 Era 100 — zone renamed Den → Study on the speaker 2026-09-06, kitchen .84 Era 100; the **Sub 4** bonded to the Arc Ultra is invisible to HA — `ZoneGroupTopology#GetZoneGroupState` on the Arc lists it as a `Satellite`, `RINCON_F85C240023E0…`, MAC `f8:5c:24:00:23:e0` — reserved `.85` `sonos-sub-4` on the UCG 2026-09-06). **WLED** controllers (mia `.60/.61/.64/.65/.66`, Gledopto, WLED 16.0.1; `.66` = guest bedroom, 24 LEDs, MAC `68:fe:71:81:49:b0`, UCG reservation `wled-WLED-Gledopto`, added to HA + `light.all_wled` 2026-09-08; `.64` (MAC `88:57:21:bb:db:84`) has been offline since 2026-09-08 18:08Z) answer `http://<ip>/json/info` (and `/presets.json`, `/json/state`) on the LAN; in HA they are `wled_60/61/64/65` (renamed 2026-09-05/06). `.65` (127 RGBW LEDs: rack 0–68 = *Front of Rack* 0–38 + *Side of Rack* 38–68, tail 68–127 whose cap/plate light is 77–117; MAC `88:57:21:bc:01:9c`; presets 3 "Print Issue" / 4 "Default (Day-Night blend)" (three layers: 0 *Day (Flow Stripe)* 0–68, 1 *Night (Colorwaves)* 0–68 with `bm` 2 additive since 2026-09-08, 2 *Cap/Plate* 77–117; stored as pure day) / 5 "Door Open" / 7 "Discrete (Colorwaves)" = the pure night look / 9 "Default + Cap/Plate" = the pure day look / 8 "Selective Cap/Plate" obsolete) is driven by the P2S through `packages/p2s_led.yaml` on mia HA — door open → 5, print issue → 3, else 4 with its three layers dialled by the shared sun dial `sensor.sun_night_mix` (`packages/sun_night_mix.yaml`: 0 % above `input_number.sun_day_elevation` 0°, 100 % below `input_number.sun_night_elevation` −6°, 1 % steps every 20 s from `custom_templates/sun_model.jinja`, which interpolates the elevation between HA's sunset/dusk timestamps because `sun.sun` only samples every 2 min in twilight; `sensor.p2s_led_layers` → `rest_command.wled_65_mix`, 20 s crossfade per step); the same dial drives the guest strip `.66` brightness (`packages/guest_led.yaml`, `rest_command.wled_66_brightness`, only while the strip is on); the decision is `sensor.p2s_led_preset`, applied **by preset id** with a `rest_command` to `/json/state` `{"ps": id}` (HA's WLED `select` only takes preset *names* and a rename broke the first version), names read back with a `rest` sensor on `/presets.json`; see the mia dashboards README. Note `rest_command`/`rest` are start-up-only domains — a package that introduces them needs `POST /api/services/homeassistant/restart`, `reload_all` is not enough (same as the first `template:` block). Once they are loaded, `reload_all` does pick up a **new** `rest_command` and new `json_attributes` on a `rest` sensor (2026-09-07: `rest_command.wled_65_mix` and attribute `7` appeared without a restart). A zeroconf WLED discovery can carry a stale host (the `.65` entry landed in `setup_retry`); the fix is the same as for `.64`: user flow with the right `host` → `already_configured` repoints it → reload. **WLED preset mechanics (learned on `.65`, 2026-09-06)**: a preset holding a per-LED pixel map (`"i":[start,stop,"RRGGBB",…]`, what preset 8 is) can only be stored as a raw API command — POST the object to `/json/state` with `"psave":<id>,"o":true,"n":"<name>"` (`"o"` = save the object as sent; a plain `psave` serialises the current state and drops the map; presets can be read back from `/presets.json`). The map only sticks on a segment that already exists: when the same request creates or re-bounds the segment, `setGeometry` marks it for reset and the next frame clears its pixel buffer — preset 8 works on top of 4, but a merged copy applied after 3 or 5 (both delete segment 3) came up black every time. For a static area use a plain solid segment instead: preset 9 = preset 4 + segment 3 `77–117`, fx 0, col `[255,227,125,0]` — verified lit from 3, 4 and 5 and it survives boot. `{"ps":N}` is a no-op while N is already the current preset (`presetCycCurr != currentPreset` in json.cpp) — POST the state itself to re-apply. `transition` is in 100 ms units (preset 4's 50 = 5 s), so read pixels ≥ 6 s after a switch or you see the crossfade. **Segment blending (measured 2026-09-07 with solid colours)**: overlapping segments composite in id order; `bm` = 0 top (alpha over), 1 bottom, 2 add, 3 subtract, 4 difference, 5 average, 6 multiply, 7 divide, 8 lighten, 9 darken, 10 screen, 11 overlay, 12 hardlight, 13 softlight, 14 dodge, 15 burn, 16 stencil (order from the `blendMode` comment in FX.h). Segment opacity is applied in gamma space — a layer at `bri` renders raw = colour × (bri/255)^(1/2.8) (colour gamma 2.8 is on in `/json/cfg` `light.gc.col`), so `bri` 128 reads 199 in the buffer and the light output is linear in `bri`; with `bm` 0 the result is top×α + below×(1−α), α = (bri/255)^(1/2.8). A linear dissolve between two full-length layers: do NOT use `bm` 0 with only the top layer dialled — its smallest non-zero opacity (`bri` 1 → α 0.14) already cuts the layer below by 40 %, the harsh step seen at dusk 2026-09-07; use `bm` 2 (add) on the upper layer and dial both, lower `bri` = 255·(1−m)^2.8, upper 255·m^2.8 (raw factors sum to one, no clipping, and the integer steps sit where a layer is physically negligible); `bri` 0 turns a segment off (and `bri` > 0 back on, both transitioned); dialling opacities clears `ps` to −1 (HA's preset select goes blank). **A WLED strip can silently ignore a `/json/state` command**: on 2026-09-08 `.66` answered `{"success":true}` to brightness increases for ~10 min while keeping its old value (decreases and, later, everything went through; ARP/MAC consistent, no nightlight/sync/live, nothing in the firmware refuses a value — cause unknown), so the LED executors read the strip back (`rest_command` **GET** `/json/state` with `response_variable`, `after.content.bri` / `after.content.seg[i]`) 3 s after each command and re-send once, counting it (`counter.p2s_led_resends`, `counter.guest_led_resends` on the dashboards) — and they check on/off the same way, because **HA's mirror of a WLED entity can go stale**: `light.wled_66` showed `off`/no brightness for minutes while the strip was on at 255 (2026-09-08; an HA restart or a reload of the WLED config entry refreshes it). `counter:` was a new integration on mia HA, so its first appearance needed a restart (26 s), like the first `template:`/`rest_command:` blocks. Commands sent *during* a running fade are fine (tested: global `bri` and segment `bri` with `tt`). The UniFi controller's client list is readable with the `.env` view-only account through the socat relay: from mia-proxmox `POST https://127.0.0.1:8443/api/auth/login` (cookie + `X-CSRF-Token`), then `GET /proxy/network/api/s/default/stat/sta` (connected) and `rest/user` (known; `use_fixedip`/`fixed_ip` = the reservations) — how the WLED reservations were confirmed 2026-09-08. `GET /json/live` is gone in WLED 16 (501): `python scripts/wled_live.py <site> <ip>` reads the live pixels over the websocket peek (`{"lv":true}` → binary `L` frames of RGB triplets) through the site's Proxmox host and prints lit ranges per segment. **Config flows over REST**: `POST /api/config/config_entries/flow {handler}` → `POST …/flow/<flow_id> {step data}` (confirm a zeroconf discovery with `{}`), options with `POST /api/config/config_entries/options/flow {handler: <entry_id>}`; reload with `POST /api/config/config_entries/entry/<id>/reload`. **`192.168.2.63` FancyLEDs (Tuya chip) has no open port and no LAN broadcasts — cloud-only, do not retry local control** (probed 2026-09-05 from mia-proxmox). **`/api/error_log` is gone in HA 2026.8** (404) — read the log over the websocket (`system_log/list`; entries carry the `exception` traceback). **Integration diagnostics**: `GET /api/diagnostics/config_entry/<entry_id>` returns the JSON download (full device state + feature table — how the P2S facts were read, 2026-09-05). `GET /api/config/config_entries/flow` is 405 and websocket `config_entries/flow/progress` lists only *discovery* flows — a user-started flow whose `flow_id` you dropped is invisible; it expires harmlessly, start another. **HA config flows over REST**: fields with a `number` text selector still expect **strings**, and an `expandable` section is submitted as a **dict** under its name (seen on `bambu_lab`, 2026-09-05) **The SSH app cannot update itself** (2026-12-04): `ha apps update a0d7b954_ssh` → "App a0d7b954_ssh can't update itself!" (the `ha` CLI runs inside it). Update it over REST instead: `devtool.py ha <site> POST /api/services/update/install '{"entity_id":"update.advanced_ssh_web_terminal_update","backup":true}'` (admin token). Its shell is **zsh**: quote globs (`'--include=*.yaml'`) or zsh aborts with "no matches found"; `ha addons` still works but `ha apps` is the current name. **HACS is gone since HA 2026.11** (bnu/bg/mia on 2026.11.3 since 2026-12-05): it became the built-in **`marketplace`** integration (`custom_components/hacs` removed, `.storage/marketplace.*`; update entities keep their `update.<name>_update` ids). `update.install` refuses with "Open the Marketplace and read the warning first…" until the **calling user** has accepted the first-run warning — websocket `{"type": "marketplace/warning/accept"}` (admin; what the UI's Continue button sends): `python scripts/ha_marketplace_accept.py <site>…`. **Standing rule (Eduardo 2026-12-05): always accept this warning, never ask — and read each item's README + release notes yourself before installing/updating it.** Accepted for Eduardo's user on bnu, bg, mia 2026-12-05. The `hacs/*` websocket commands above and `scripts/ha_hacs_install.py` predate this and no longer exist on 2026.11 (`hacs/repositories/list` → `unknown_command`, bnu 2026-12-21). The `marketplace/*` equivalents that work (bnu 2026-12-21): `marketplace/repositories/list {categories}`, `marketplace/repositories/add {repository: owner/name, category}` (custom repository), `marketplace/repository/info {repository_id}`, `marketplace/repository/install {repository: <id>}` — then restart for an integration. **Tuya devices go local with Tuya Local** (not in the default list; added as custom repo): `scripts/proxmox/homeassistant/TUYA_LOCAL.md` |
+| Windows 11 VM | `<region>-win11` | ~~SSH~~ → guest agent (§4) → RDP | `eduardocenci` | ~~key~~ **broken** | **None of the four is reachable (2026-12-19)**: bnu VM 103 and mia VM 101 are stopped (onboot off), bg and fln are offline sites. When one is running, use the QEMU guest agent (`devtool.py guest <site> <vmid>`) — it needs the VM on. SSH key auth was REJECTED on all four since ≤2026-08-28 (paramiko AuthenticationException; no password fallback). Default shell is **PowerShell**. No SFTP — `push`/`pull` go through base64 |
+| Raspberry Pi | `<region>-raspberrypi` | SSH | `eduardocenci` | `RASPBERRYPI_PW` (key only from cenci-surface9 at bnu/mia) | SFTP OK. `sudo` is passwordless on bnu/mia/bg but **asks a password on fln** (seen 2026-08-26, mia confirmed 2026-08-29) — plain `docker` works everywhere (user in `docker` group); for root-only cmds on fln pipe the password: `devtool.ssh_run(dev, "sudo -S <cmd>", input_bytes=(ENV["RASPBERRYPI_PW"]+"\n").encode())`. **Plain OpenSSH from this machine is NOT reliable on the rack Pis** (2026-09-01): bnu/bg answered `Permission denied (publickey)` to the key, mia/fln had no known host key — `devtool.py run` (paramiko, key → `RASPBERRYPI_PW` fallback) worked on all four; ara-raspberrypi accepts plain `ssh` with the key. **Git Bash rewrites POSIX-looking arguments before Python sees them (MSYS path conversion)**: `devtool.py pull bnu-proxmox /tmp/x.tgz out.tgz` was asked for `C:/Users/eduar/AppData/Local/Temp/x.tgz` (remote `/tmp` → Windows temp, 2026-10-29) and long local `/c/Users/.../AppData/Local/Temp/claude/...` paths come out truncated — prefix the call with `MSYS_NO_PATHCONV=1` (or run it from PowerShell) and `push`/`pull` work as designed (SFTP, a 57 KB file OK). The `echo <base64> \| base64 -d > /tmp/x.sh` trick through `run` is capped by the Windows command line (`Argument list too long` at ~75 KB of base64) — bigger files go `push` → `/tmp` on the Proxmox host → `pct push 101 /tmp/x <path in the LXC>`. `run`/`guest` read the channel with a 120 s timeout (`ssh_run(timeout=120)`): a longer remote job dies with `PipeTimeout` while the job itself may keep running — launch anything slow with `nohup … > log 2>&1 &` and poll (psvis `render_test.py`, 2026-10-29). **Line endings (2026-09-10)**: this checkout has `core.autocrlf=true` — the index is LF but working-tree text files are CRLF (`git ls-files --eol <path>` → `i/lf w/crlf`), so anything shipped verbatim from the tree (`cat f \| ssh … 'cat > f'`, scp, base64) lands with `\r`; a `#!/usr/bin/env python3` shebang then dies with `env: 'python3\r': No such file or directory` (the rebuilt `canteiro-timelapse` on ara lost the 16:00 grab that way). Ship the raw blob — `git cat-file -p HEAD:<path>` (NOT `git show HEAD:<path>`, which applies the CRLF conversion here) — or run `sed -i 's/\r$//' <file>` on the target before building. **WAN speedtest on demand**: `curl -X POST "http://<site>-raspberrypi:5000/api/speedtest/run?wait=1"` (~20 s, returns the stored row; Ookla CLI → Cloudflare fallback), history at `GET /api/speedtest?limit=N` — see globalnet `docs/runbooks/monitoring.md` → *WAN speedtest* |
+| GL-KVM | `<region>-glkvm` | SSH → web `http://<host>` | `root` | `GLKVM_PW` (key only from cenci-surface9 at bnu/mia) | **mia: no ATX power board** — the KVM cannot press the minipc's power button; power-on is Wake-on-LAN from the Pi (MIA site specifics). Runs **dropbear**: the authorized key is in `/root/.ssh/authorized_keys`; `/etc/dropbear/authorized_keys` is empty on bnu and mia (2026-12-19). SFTP may fail → devtool falls back to base64 |
+| Claude's Linux VM (bnu only, VM 107) | `bnu-proxmox-linux` | Claude Remote Control (cloud session, `_host`) → SSH → Proxmox noVNC console | `claude` | Remote Control: account-bound; SSH: **key only** — Eduardo's Mac key and this machine's (`netoverview-deploy`, via cloud-init) | Ubuntu 24.04 desktop VM; `~/repos` clones, `~/GoogleDrive` mount, `~/OneDrive` download-only copy. Since 2026-12-17 — see §4 *bnu-proxmox-linux* |
+| Synology NAS | `mia-nas-ds918plus` (alias `mia-nas`) | SSH → DSM web `:5000` | `MIA_NAS_SSH_LOGIN` | `MIA_NAS_SSH_PW` (key only from cenci-surface9) | Only at mia. Power off/on remotely: `synopoweroff` (stop VMM guests first — it refuses silently while one runs) + WoL `python3 ~/wol.py nas` on mia-raspberrypi (not after the NAS lost power while off — press its button); see `scripts/synology/mia-synology/README.md`. Docker still needs root: `echo $PW \| sudo -S docker …`; compose is v1 at `/usr/local/bin/docker-compose` |
 
 **Rule:** use the highest-priority interface that works, and fall back down the
 list. Never open a browser unless every CLI/API option is exhausted.
@@ -1200,13 +1386,11 @@ list. Never open a browser unless every CLI/API option is exhausted.
 - `plink` and `sshpass` are **not installed** — do not use them.
 - OpenSSH (`ssh`, via Git Bash) works for key auth; **paramiko** (installed) is
   the only way to do non-interactive password auth. `devtool.py` handles both.
-- **Key auth to `bnu-proxmox`, `bnu-raspberrypi`, `bg-raspberrypi` AND
-  `mia-proxmox` FAILS from mia-desktop** (2026-08-26 for bnu, 2026-08-31 for
-  mia-proxmox and bg-raspberrypi: plain `ssh` →
-  "Permission denied (publickey,password)" — the pubkey is not in their
-  authorized_keys; `ara-raspberrypi` accepts it). The NAS also rejects this
-  machine's key via raw paramiko (2026-08-31) — devtool's password fallback
-  covers all of them silently.
+- **Key auth to the Proxmox hosts, Pis, KVMs and NAS FAILS from mia-desktop and
+  from `bnu-proxmox-linux`** (bnu and mia checked 2026-12-19; bg-raspberrypi
+  refused mia-desktop on 2026-08-31): plain `ssh` →
+  "Permission denied (publickey,password)" — neither key is in their
+  authorized_keys (table *Which key opens what* above).
   `devtool.py` still reports OK because paramiko silently falls back to
   `PROXMOX_PW`/`RASPBERRYPI_PW`. Re-authorize the key or keep using the
   password path; `ssh -L` tunnels need the paramiko forwarder (§2).
@@ -1418,7 +1602,7 @@ normalising clocks + auto-update across the fleet:
 | Site | Address | Model | Core | Zigbee radio | `zbSelfOta` | Clock |
 |---|---|---|---|---|---|---|
 | bnu | `10.1.1.132` | SLZB-06 | v3.3.1 | 20240710 | on 03:00 / 5 d | `<-03>3` |
-| bg | `192.168.0.116` | SLZB-06 | v3.3.1 | 20240710 | on 03:00 / 5 d | `<-03>3` |
+| bg | **`10.1.3.12`** (reserved; Wi-Fi since 2026-12-22, was `192.168.0.116`) | SLZB-06 | v3.3.1 | 20240710 | on 03:00 / 5 d | `<-03>3` |
 | fln | `192.168.0.188` | SLZB-06U | v3.3.1 (was v3.3.3.dev4) | 20260311 | on 03:00 / 5 d | `<-03>3` |
 | mia | **`192.168.2.12`** (reserved) | **SLZB-06U** (replaced 2026-09-06; old SLZB-06 radio dead) | `v3.2.6.dev3` (dev; flashed to v3.3.1 on 2026-09-06, **reverted 2026-09-09** while chasing the join failure — the revert was not the fix, re-flash to v3.3.1 at leisure) | **20240710** (flashed 2026-09-09; shipped 20221226) | on 03:00 / 5 d (set 2026-09-06) | `EST5EDT,…` (set 2026-09-06) |
 
@@ -1579,8 +1763,8 @@ Guests other than the Win11 VMs (and `bnu-frigate` and the three `<site>-proxmox
 `/etc/resolv.conf`, which on every Proxmox host is Tailscale-managed (`100.100.100.100` only) — the
 container cannot reach that resolver, so `apt-get update` silently fails and the guest rots (bg LXC 102
 Plex: lists stale since 2026-08-18). Fix: `pct set <id> --nameserver '1.1.1.1 8.8.8.8'` (persists, applied
-on next start) + write the same into the guest's `/etc/resolv.conf` for immediate effect. **The bg router
-(`192.168.0.1`) does not answer DNS** — use public resolvers there. bnu LXC 101/105 resolve fine.
+on next start) + write the same into the guest's `/etc/resolv.conf` for immediate effect. **The old bg router
+(HUMAX `192.168.0.1`, until 2026-12-22) did not answer DNS**; the UDR (`10.1.3.1`) does. bnu LXC 101/105 resolve fine.
 **The same trap applies to mia-proxmox itself** (see *MIA site specifics*): its apt lists are stale since
 2026-09-03 — fix before its next host upgrade.
 their own** — reach them through their Proxmox host.
@@ -1588,11 +1772,12 @@ their own** — reach them through their Proxmox host.
 ```bash
 python scripts/devtool.py list bnu              # VMs + LXCs + docker in each LXC
 python scripts/devtool.py guest bnu 101 "docker ps"      # LXC  -> pct exec
-python scripts/devtool.py guest bnu 103 "Get-Process"    # VM   -> QEMU guest agent
+python scripts/devtool.py guest bnu 107 "uptime"         # VM   -> QEMU guest agent (VM must be running)
 ```
 
 - **LXC** → `pct exec <vmid> -- …` from the host.
-- **VM** → **QEMU guest agent**, enabled fleet-wide on 2026-07-30. `devtool.py
+- **VM** → **QEMU guest agent**, enabled fleet-wide on 2026-07-30; it answers only
+  while the VM is running (all four Win11 VMs are off or offline, §3). `devtool.py
   guest` picks PowerShell for Windows guests and `/bin/sh` for Linux ones, and
   polls `qm guest exec-status` for commands that outlive `qm`'s wait window.
 - LXCs do **not** use the QEMU agent — Proxmox talks to containers directly.
@@ -1612,10 +1797,92 @@ Current guest inventory (2026-07-30; mia 102 added 2026-10-29, bg 104 added 2026
 
 | Rack | VMs | LXCs |
 |---|---|---|
-| bnu | 100 homeassistant, 102 ubuntu (stopped), 103 Win11 | 101 bnu-proxmox-docker (hostname `docker` until 2026-12-05), 104 watchyourlan (stopped), 105 frigate, 106 ollama (stopped) |
+| bnu | 100 homeassistant, 102 ubuntu (stopped), 103 Win11 (**stopped since 2026-12-19, onboot off** — disks kept, deletion not decided; the "Casa, financeiro" trigger it ran is down), 107 bnu-proxmox-linux (Claude's Ubuntu desktop VM, since 2026-12-17) | 101 bnu-proxmox-docker (hostname `docker` until 2026-12-05), 104 watchyourlan (stopped), 105 frigate, 106 ollama (stopped) |
 | mia | 100 mia-homeassistant, 101 Win11 (**stopped since 2026-12-05, onboot off** — Eduardo freed its 4 GB for LXC 102; `mia-win11` is offline on the tailnet until someone starts the VM) | 102 mia-proxmox-docker (added 2026-10-29; hostname `mia-docker` until 2026-12-05; 8 GB + 2 GB swap since 2026-12-05; also runs the private image `registry`), 103 mia-proxmox-runner (added 2026-12-05; GitHub Actions runner / image builder) |
 | bg | 100 haos, 101 ubuntu, 103 Win11 | 102 plex, 104 bg-proxmox-docker (added 2026-12-05; Docker host on the tailnet, no containers yet — `scripts/proxmox/docker/bg-docker/`) |
 | fln | 100 haos, 103 Win11 | — |
+
+### bnu-proxmox-linux — Claude's Linux VM, Remote Control + rclone drives (added 2026-12-17)
+
+Ubuntu 24.04 desktop VM (XFCE on `:0`, Firefox) on bnu-proxmox: 2 vCPU, 4 GB, user `claude` with
+passwordless `sudo`; **8 GB + 2 GB swap since 2026-12-19** (was 4 GB, no swap), 48 GB disk. LAN `10.1.1.23` (EdgeRouter reservation since 2026-12-17, MAC `bc:24:11:6e:ae:1d`; gateway `10.1.1.2` — ping
+0.5 ms avg, 0 % loss, 2026-12-17), tailnet node `bnu-proxmox-linux` (`100.120.152.88`). **VM 107** —
+read from globalnet's live `/api/node-stats` (the one running QEMU guest of 2 vCPU / 4 GB with a `/`
+filesystem; VM 102 "ubuntu" is a different, stopped VM). Registered in `devtool.py` as
+`bnu-proxmox-linux`, in `globalnet/architecture.yaml` as `bnu_linux`, and nicknamed
+`bnu-proxmox-linux (VM 107)` on the bnu netoverview (by MAC).
+
+**1. Claude Remote Control (how a cloud Claude Code session works on it — verified 2026-12-17).**
+The VM's Claude app serves two folders, `claude-workspace` (`~/claude-workspace`) and `repos` (`~/repos`).
+From a claude.ai/code session: `list_computer_folders` → `request_computer_folder` (bnu-proxmox-linux,
+`claude-workspace`) → Bash/Read/Write/Edit with `_host: bnu-proxmox-linux`. What it took:
+- **Update the Claude app on the VM first** — before the update both folders were listed as
+  `not_available` ("that computer does not offer it to cloud sessions").
+- The session owner must confirm, once per session, that they trust what is attached to it (an
+  in-app card), or `list_computer_folders` refuses with `repository_trust_required`. Attaching a computer
+  limits that session to trusted devices for good.
+- The VM refuses cloud sessions any read or write of `~/.ssh/**` and `~/.claude.json`. A cloud session
+  cannot add an SSH key — the person does it on the console (below).
+- A background command started with `_host` never notifies the session — read its output file with
+  `Read` + `_host`, stop it with `TaskStop` + `_host` (not `ps`/`pkill`: sandboxed, they see nothing).
+
+**2. SSH — key only.** `ssh claude@bnu-proxmox-linux` works from `cenci-macbook`
+(`SHA256:3YtLzijV394q7iTnkp3P5jZfQfu8uOkbPMUO4WupMD4`) and from mia-desktop (`~/.ssh/id_ed25519`, comment
+`netoverview-deploy`, `SHA256:6XWdkUVxjTE0NDIY56ZJFuC/ehIPYd6VaMRaYgvByU8`, put there by cloud-init), so
+`devtool.py run bnu-proxmox-linux …` works. Password auth is refused (`Permission denied (publickey)`). **To add a key** — the Proxmox noVNC console has no clipboard
+paste, so carry the key through OneDrive: drop the `.pub` in the OneDrive root, run
+`rclone copyto onedrive:id_ed25519.pub ~/mac_id_ed25519.pub` on the VM, and on the console type
+`cat ~/mac_id_ed25519.pub >> ~/.ssh/authorized_keys`.
+
+**3. Proxmox web console** (`https://bnu-proxmox:8006` → the VM → Console): the desktop, for OAuth
+sign-ins that need the VM's own browser. No paste.
+
+**Cloud drives — rclone v1.76.1** (official `.deb` from downloads.rclone.org; Ubuntu's apt package is 1.60).
+Config `~/.config/rclone/rclone.conf` (OAuth tokens — never copy it into the repo). Both remotes passed
+`about` / `lsd` / `rcat` / `cat` / `moveto` / `deletefile` on 2026-12-17:
+
+| Remote | What | OAuth client | Notes |
+|---|---|---|---|
+| `gdrive:` | Eduardo's Google Drive, `scope=drive`, **whole Drive** (no `root_folder_id` — unlike the Pis' `ceuazul:`, rooted at `CeuAzul`) | **own client**: Google Cloud project *PersonalAssistant*, type *Desktop app*, app published *In production* (in *Testing* the token dies after 7 days) | **rclone's built-in client is unusable** — Google answered `Error 403: rate_limit_exceeded` ("This app has reached its sign-in rate limit") on 2026-12-17 |
+| `onedrive:` | Eduardo's personal OneDrive (`drive_type personal`, 1 TiB) | rclone's built-in client | After the sign-in, `rclone config create onedrive onedrive` looped on `Failed to query root for drive "b!…": ObjectHandle is Invalid` — but it had already saved the right personal drive. Stop it and check with `rclone config dump` (redact `token`) |
+
+OAuth redirects to `http://127.0.0.1:53682/` **on the VM**, so sign in either on the VM desktop
+(`DISPLAY=:0 rclone config create …` opens Firefox there) or from the Mac through a tunnel:
+`ssh -t -L 53682:127.0.0.1:53682 claude@bnu-proxmox-linux 'rclone config create gdrive drive scope=drive client_id=… client_secret=…'`,
+then open the printed link in the Mac's browser.
+
+**Not the same as the claude.ai connectors.** The *Google Drive* connector (connected 2026-12-17) reads the
+whole Drive but can change only files it created itself (`canEdit: false` on everything else). The
+*Microsoft 365* connector (OneDrive) was still `connect_incomplete` that day. For full read/write, use
+rclone on this VM.
+
+**Repos, drives and credentials on the VM (since 2026-12-19).** Config files in
+`scripts/proxmox/linux/bnu-proxmox-linux/`.
+- `~/repos/MiniStackableRack` (with its submodules) and `~/repos/Senior`, cloned over SSH with the VM's
+  own GitHub key (`bnu-proxmox-linux`, on Eduardo's account). Same Git identity as mia-desktop. Remote
+  Control serves `~/repos/MiniStackableRack` and `~/repos/Senior` as separate folders with **Worktree on**
+  (each session gets its own worktree; the main clones stay on `main`) — since 2026-12-19.
+- `~/OneDrive/Documents/Scripts`: **download only** — rclone `sync` every 15 min (user timer
+  `onedrive-scripts.timer`) of only what Git does not hold: the `.env` files, `gitignore/`, home-ara `inbox/`,
+  Senior `inbox/ originais/ site/` (~660 MB). Nothing is uploaded; edits there are overwritten.
+  `~/repos/MiniStackableRack/.env` and `globalnet/.env` are symlinks into it.
+- `~/GoogleDrive`: `gdrive:` mounted **read-write** (user service `rclone-gdrive.service`, VFS cache 10 GB).
+- **Google Sheets — the ARA Financeiro sheet (planilha Financeiro), since 2026-12-21.** The rclone mount
+  is NOT a way to edit a sheet: a native Google Sheet shows up there only as an exported file, and writing
+  it would replace the live sheet. The home-ara sheet scripts (`scripts/pendencias.py`,
+  `finance.sheets_client` — `set_pagar`, `write_nf`…) go through the Sheets API with the service-account
+  key. The parent `.env` gives `ARA_FIN_GSA_KEYFILE` as a path on mia-desktop (`C:/Users/eduar/…`), so on
+  this VM they said "planilha Financeiro inacessível" until two things were added:
+  - `gspread` 6.2.1 in the user site: `pip install --user --break-system-packages gspread` (Ubuntu 24.04
+    has no `python3-gspread`; the scripts run with the system `python`, so a venv would not be picked up).
+  - at the TOP of `~/.bashrc`, above the "not running interactively" guard so scripts and
+    non-interactive shells get them too: `export ARA_FIN_GSA_KEYFILE=$HOME/OneDrive/Documents/Scripts/20260329_MiniStackableRack/gitignore/finance/gsa-key.json`
+    (the same key, in the download-only copy) and `export MSR_PARENT_REPO=$HOME/repos/MiniStackableRack`
+    (finds the parent `.env` from a home-ara worktree outside `homes/ara`). Backup `~/.bashrc.bak-20261221`.
+  Check: `cd ~/repos/MiniStackableRack/homes/ara && python scripts/pendencias.py` — no "inacessível" line.
+  First write from here: `set_pagar` of CON-092 (Tupi Guarani), 21/12/2026. A write to the sheet changes
+  what Jorge pays from: Claude asks Eduardo first.
+- Snapshots on VM 107: `base-desktop`, `claude-ready`, `repos-ready` (2026-12-19).
 
 ## 5. Credentials
 
@@ -1635,6 +1902,7 @@ these hold live copies): `bnu-raspberrypi:~/globalnet/.env` (since 2026-12-05 al
 the NAS compose `.env` + `copyparty.local.conf`, on LXC 101
 `/opt/waha/docker-compose.yml` (hardcoded), `/opt/waha-listener/.env`,
 `/opt/condfy-bridge/.env`, `/opt/psvis-tracker/.env`, `/opt/weather-fusion/.env`,
+on bg LXC 104 `/opt/influxdb/.env` (`BG_INFLUXDB_*`) and `/opt/tv-painel/.env` (`INFLUX_TOKEN` = `BG_INFLUXDB_TOKEN`, `BOILER_HA_TOKEN` = `BNU_HA_TOKEN`, `VALVE_HA_TOKEN` = `BG_HA_TOKEN`),
 on mia LXC 102 `/opt/senior/.env` (the same `MIA_SENIOR_*` names as the
 root `.env`; the WAHA and Postgres values were generated on the LXC, so on
 drift the LXC wins — `scripts/proxmox/docker/mia-docker/senior/README.md`),
@@ -1696,11 +1964,52 @@ tailscale status --json | python -c "import json,sys; d=json.load(sys.stdin); [p
 (`tailscale up --auth-key …`) and disable key expiry on the machine immediately,
 before it is relied upon.
 
+### Exit nodes (sair para a internet por outro site)
+
+| Exit node | Public IP seen from outside | State (2026-12-22) |
+|---|---|---|
+| `bnu-raspberrypi` | bnu's | on |
+| `mia-raspberrypi` | mia's (IPv4 only: the mia uplink has no IPv6) | on since 2026-12-22 (Eduardo); tested from `bg-proxmox-docker` |
+
+A node is an exit node only when **both** hold: it advertises
+(`sudo tailscale set --advertise-exit-node`, and IP forwarding is on) and it is
+approved in the admin console (Machines → ⋯ → *Edit route settings* → *Use as exit
+node*). `mia-raspberrypi` was missing from the list because it did not advertise.
+
+- Who offers one: `tailscale status | grep "exit node"`. On the node itself,
+  `tailscale debug prefs` → `AdvertiseRoutes` must hold `0.0.0.0/0` and `::/0`.
+- Testing from a client whose DNS servers are its own ISP's: names can stop
+  resolving while the exit node is fine, because those servers may not answer from
+  another network (seen on `bg-proxmox-docker` through bnu and mia alike).
+  Test by IP: `curl --resolve <name>:443:<ip> …`.
+
 ## 7. Known gaps
 
 - **fln has been offline since 2026-09-28** (still dark 2026-12-04: all five fln tailnet nodes "last seen
   67d ago"; `devtool.py test all` aborts on the first unreachable fln host — test sites one at a time with
   `test <region>`). Needs a Claro-app modem reboot or an on-site power-cycle; excluded from fleet waves.
+- **bg was offline from 18/12/2026 10:20 to 21/12/2026 ~14:38 (BRT), about 3 days 4 h.** Nothing at
+  bg rebooted (Pi and bg-proxmox up 16 days). bg-proxmox (static `.120`) kept its link and kept
+  seeing the router's UPnP the whole time. Its traffic first timed out, then the router answered
+  "network is unreachable", so **the Claro WAN (cable) side died while the router stayed up on the
+  LAN**. The Pi (DHCP) also lost its IPv4 lease for part of the outage (`Rebind; defIf=""`), so the
+  router's DHCP was not answering either. Recovery: the router's UPnP uuid changed at 14:27 and again
+  at 14:37 (two router boots). The Pi got 60 s leases at 14:27–14:30 and then a normal one, and
+  `GetStatusInfo` reported WAN uptime from ~14:38. **Both boots were Jorge power-cycling the modem by
+  hand** because the house had no internet (Eduardo, 21/12). The modem did not recover on its own in
+  3 days. This is why a locally controlled plug on the modem is planned, see `scripts/unifi/bg-udr/`. The router's own RF log was not read (behind its login, see the bg router row in §2).
+  The Pi's journal then held only ~14 h, because it lived in RAM and tailscaled filled 75 % of it. **Fixed
+  on bg-raspberrypi 2026-12-21** (`scripts/raspberry-pi/journald/`): tailscaled has its own journal
+  (`journalctl --namespace=tailscale`) and the system journal is persistent (200 MB). bg-proxmox's
+  journal also goes back days, but its clock is **US Eastern**, so use
+  `TZ=America/Sao_Paulo journalctl -o short-iso`.
+  Separately, **bg-raspberrypi reports under-voltage ~1,000–1,500 times a day** (`/var/lib/rpi-health/events`,
+  since at least 13/12; `get_throttled=0x50000`). That rate did not change during the outage, so it is
+  not the cause. **Fixed 23/12/2026:** the Pi got a dedicated power supply on site; after the
+  restart `get_throttled=0x0` and no new `under_voltage` line (last one 22/12 21:10 BRT).
+- **`tailscale ping` exits non-zero when the path is DERP-only** ("direct connection not
+  established") even though every pong arrived — do not use its exit code as an up/down test
+  (a wait loop on it missed bg coming back on 23/12/2026). Grep its output for `pong from`.
 - **JuicePassProxy (bnu HA add-on) crash-loops**: it resolves `juicenet-udp-prod3-usa.enelx.com`, which is
   NXDOMAIN since the EnelX JuiceNet cloud shut down → add-on state `error` (seen 2026-12-04 on 0.5.1.13 and
   0.5.1.17). Needs local-only config or retirement.
@@ -1719,18 +2028,20 @@ before it is relied upon.
   host `journalctl -u ssh` →
   `drop connection #0 from [100.119.15.101]… penalty: failed authentication`.
   mia-desktop's key (`SHA256:6XWdkUVx…`, comment `netoverview-deploy`) is not
-  in those hosts' authorized_keys (§3 Tooling constraints — bnu-proxmox holds
-  only `root@proxmox` and `eduar@cenci-surface9`), and devtool used to make a
+  in those hosts' authorized_keys (§3 *Which key opens what* — bnu-proxmox holds
+  three: `root@proxmox`, `eduar@cenci-surface9` and, for the safe rack shutdown,
+  `rack-power@bnu-raspberrypi`, which is limited to `from="10.1.1.123"` and the
+  command `rack-power-minipc`: it opens no shell), and devtool used to make a
   key-only connect and then a second connect with the password: one failure
   per SSH session (`guest` = 2 sessions), so three calls in a few seconds
   locked this machine out. That is what the "parallel"/"burst" banner errors
   in §3 were. **devtool.py fixed 2026-10-03:** key and password ride ONE
   connection (paramiko falls back on the same transport) — six back-to-back
-  sessions, zero drops. Still penalised: plain `ssh` from this machine
-  (refused key) and `scripts/bnu_lan_forward.py` (key-first connect, one
+  sessions, zero drops. Still penalised: plain `ssh` from mia-desktop
+  or `bnu-proxmox-linux` (refused key) and `scripts/bnu_lan_forward.py` (key-first connect, one
   failure per run — harmless alone). Locked out anyway? Wait ~1 min. The
-  durable fix is authorizing this key on bnu-proxmox, bnu/bg-raspberrypi and
-  mia-proxmox — **Eduardo's decision, not done.**
+  durable fix is authorizing the mia-desktop and `bnu-proxmox-linux` keys on the
+  Proxmox hosts, Pis, KVMs and NAS — **Eduardo's decision, not done (2026-12-19).**
 
 Closed on 2026-07-30: `FLN_HA_URL`/`FLN_HA_TOKEN` added (fleet test is now
 25/25), and `FINANCE_NOTIFY_URL` on LXC 101 repointed from the dead

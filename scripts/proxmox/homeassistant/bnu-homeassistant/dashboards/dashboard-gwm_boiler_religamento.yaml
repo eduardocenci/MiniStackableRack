@@ -1,0 +1,45 @@
+# Seção "Boiler · religamento automático" do painel "Painel" (dashboard-gwm, view Blumenau) de
+# bnu-homeassistant. O painel é do tipo storage: esta é a cópia da seção, que foi inserida pela
+# API (websocket lovelace/config/save). Editou na UI? Copie de volta para cá.
+# Lógica: packages/boiler_religamento.yaml. A tomada é comandada pela rede local (Tuya Local, desde
+# 21/12/2026, ver ../../TUYA_LOCAL.md): "Tomada na rede" é o que libera o religamento, não a internet.
+type: grid
+cards:
+  - type: heading
+    heading: "Boiler · religamento automático"
+    icon: mdi:restart
+  - type: tile
+    entity: sensor.boiler_religamento
+    name: Situação
+    grid_options: {columns: 6, rows: 1}
+  - type: tile
+    entity: input_boolean.boiler_religamento_ativo
+    name: Religar sozinho
+    tap_action: {action: toggle}
+    grid_options: {columns: 6, rows: 1}
+  - type: markdown
+    content: "{{ states('sensor.boiler_religamento_motivo') }}"
+  - type: entities
+    entities:
+      - entity: sensor.boiler_temperatura_boiler
+        name: Temperatura (some se o controlador cair)
+      - entity: binary_sensor.boiler_controlador_na_rede
+        name: Controlador na rede
+      - entity: binary_sensor.tomada_boiler_na_rede
+        name: Tomada na rede
+      - entity: sensor.tomada_boiler_potencia
+        name: Consumo na tomada
+      - type: section
+        label: Último religamento
+      - entity: input_datetime.boiler_ultimo_religamento
+        name: Quando
+      - entity: input_text.boiler_ultimo_resultado
+        name: Resultado
+      - entity: input_number.boiler_religamentos_na_queda
+        name: Tentativas nesta queda (máx. 3)
+      - entity: input_number.boiler_religamentos_total
+        name: Total de religamentos
+      - type: section
+        label: Teste
+      - entity: input_boolean.boiler_avisos_em_teste
+        name: Avisos só no grupo de teste

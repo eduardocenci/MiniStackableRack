@@ -99,6 +99,13 @@ snapshots:
 
 cameras:
   frente_principal:
+    # House cameras (2026-12-23, Eduardo): besides the 10-day person/car events, keep every
+    # segment WITH motion for 1 day. With the family away since 22/12 there were no events and
+    # so no video at all; this records whatever moves even when no object is confirmed.
+    # ~2.4 GB/h for the 8 if continuous (doorbell ~1 GB/h); motion-only is a fraction of that.
+    record: &house_motion_record
+      motion:
+        days: 1
     ffmpeg:
       hwaccel_args: []
       inputs:
@@ -160,6 +167,7 @@ cameras:
         objects: car
         friendly_name: Estacionamento Portao
   frente_pedestres:
+    record: *house_motion_record
     lpr:
       enabled: false
     enabled: true
@@ -211,6 +219,7 @@ cameras:
         loitering_time: 0
         friendly_name: Rua em Frente a Residência (baixa prioridade)
   frente_overview:
+    record: *house_motion_record
     lpr:
       enabled: false
     enabled: true
@@ -267,6 +276,7 @@ cameras:
         loitering_time: 0
         friendly_name: Rua Pública
   frente_garagem:
+    record: *house_motion_record
     enabled: true
     friendly_name: Frente Garagem
     ffmpeg:
@@ -332,6 +342,7 @@ cameras:
       contour_area: 5
       improve_contrast: true
   lateral_direita:
+    record: *house_motion_record
     lpr:
       enabled: false
     review:
@@ -363,6 +374,7 @@ cameras:
       streams:
         Stream 1: lateral_direita
   lateral_esquerda:
+    record: *house_motion_record
     enabled: true
     friendly_name: Lateral Esquerda
     review:
@@ -392,6 +404,7 @@ cameras:
       streams:
         Stream 1: lateral_esquerda
   fundos_overview:
+    record: *house_motion_record
     lpr:
       enabled: false
     enabled: true
@@ -436,6 +449,7 @@ cameras:
           é a porta da garagem. Descreva o que uma pessoa ou animal está fazendo
           nas imagens.
   frente_campainha:
+    record: *house_motion_record
     lpr:
       enabled: false
     enabled: true
@@ -677,6 +691,21 @@ cameras:
         - car
         - bus
         - motorcycle
+      filters:
+        person:
+          # 2026-12-19: the last 300 person events here ALL had top_score 0.75-0.77 - right on the global
+          # threshold 0.75 - so people far from this wide lens (box ~6-20 % of frame height) scoring a bit
+          # lower were being dropped, and with no confirmed object nothing is recorded. Lowered for this
+          # lens only; raise back toward 0.7 if timber stacks / posts start showing up as people.
+          min_score: 0.5
+          threshold: 0.65
+          # 2026-12-23 (Eduardo: "sensitivity a bit too high, recorded moments today where nothing
+          # happened"): with 0.65 a small pile of dark plywood forms behind the big lumber stack (box
+          # ~30x26 px at x 0.49-0.54, bottom y ~0.63) is a "person" scoring 0.61-0.75 - 135 events
+          # 21-23/12, ALL 30 of 23/12 (no workers on site). Real workers here also score 0.65-0.77, so
+          # the threshold stays; instead a person whose box BOTTOM-CENTER falls on that spot is dropped.
+          # If the forms are moved and something else starts showing up, re-check this mask.
+          mask: 0.48,0.6,0.55,0.6,0.55,0.66,0.48,0.66
     record:
       alerts:
         retain:
@@ -695,6 +724,92 @@ cameras:
         enabled: false
     motion:
       improve_contrast: true
+      # 2026-12-19: more sensitive than the defaults (threshold 30, contour_area 10) - motion is computed
+      # on a 100 px-tall copy of the frame, where a distant person is only a few pixels, so small
+      # movers were not producing motion boxes for the detector to look at.
+      threshold: 20
+      contour_area: 5
+  # --- Backup record of the 4 canteiro lenses from their 640x480 H264 SUBSTREAMS (2026-12-01, Eduardo:
+  # "de todas lentes intelbras da obra (as 4)"). The iM9 sometimes stops sending VIDEO on a main
+  # stream for 30 s to 6 min while the sub keeps going (audio too): detection (on the sub) still opens
+  # the alert, but the record process (on the main) only writes segments "without video stream" that
+  # Frigate discards - 2026-12-01 16:27:35-16:33:30 canteiro_fixa: alert + "car" at 16:30:25 (a mixer
+  # truck), no recording 16:27:13-16:31:34. canteiro-quadros saw the same hole at the canteiro relay
+  # itself (before the Starlink), so it is the camera. In 111 min that afternoon: fixa 8 stalls >= 20 s,
+  # fixa2 4, PT and PT2 none - but all four get a backup. Detect off (no events, no detector load; the
+  # detect role is just the decoder Frigate requires), continuous 1 day: ~40-50 kB/s per sub = ~4 GB/day
+  # each, ~16 GB for the four. Pulls the same restream as the main cameras' detect = no extra upload.
+  canteiro_reserva:
+    enabled: true
+    friendly_name: Canteiro ARA — reserva PT (sub)
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect: &reserva_detect
+      enabled: false
+      width: 640
+      height: 480
+      fps: 1
+    record: &reserva_record
+      enabled: true
+      continuous:
+        days: 1
+      motion:
+        days: 0
+    birdseye:
+      enabled: false
+    review: &reserva_review
+      genai:
+        enabled: false
+  canteiro_fixa_reserva:
+    enabled: true
+    friendly_name: Canteiro ARA — reserva lente fixa (sub)
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro_fixa_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect: *reserva_detect
+    record: *reserva_record
+    birdseye:
+      enabled: false
+    review: *reserva_review
+  canteiro2_pt_reserva:
+    enabled: true
+    friendly_name: Canteiro ARA 2 — reserva PT (sub)
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro2_pt_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect: *reserva_detect
+    record: *reserva_record
+    birdseye:
+      enabled: false
+    review: *reserva_review
+  canteiro2_fixa_reserva:
+    enabled: true
+    friendly_name: Canteiro ARA 2 — reserva lente fixa (sub)
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/canteiro2_fixa_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect: *reserva_detect
+    record: *reserva_record
+    birdseye:
+      enabled: false
+    review: *reserva_review
 objects:
   track:
     - person

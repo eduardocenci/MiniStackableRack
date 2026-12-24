@@ -10,7 +10,7 @@ removed on 2026-08-29 (decisão Eduardo: camera on the Pi screen not needed).
 | Hardware | Raspberry Pi 4 Model B Rev 1.5, 4 GB RAM, 29 GB SD (`/dev/mmcblk0p2`) |
 | OS | Raspberry Pi OS (Debian 13 trixie), aarch64, desktop image (labwc/LightDM) |
 | Tailnet | `bnu-raspberrypi` (100.91.64.62) |
-| SSH | `ssh eduardocenci@bnu-raspberrypi` — key auth (see `REMOTE_ACCESS.md`) |
+| SSH | `python scripts/devtool.py run bnu-raspberrypi "<cmd>"` — password from `.env`; the key works only from cenci-surface9 (`REMOTE_ACCESS.md` §3) |
 | USB | rack **nobreak/UPS SMS Premium 1500 VA** (`PRM1500BiBiW`) over a Prolific PL2303 USB-serial adapter → `/dev/ttyUSB0` (since 2026-10-28), owned by the [`ups-monitor`](docker/ups-monitor/) container; also a USB mini keyboard/touchpad (Riitek) |
 
 ## Services
@@ -21,6 +21,7 @@ removed on 2026-08-29 (decisão Eduardo: camera on the Pi screen not needed).
 | netoverview | LAN discovery container (`tailnet/netoverview:current` — pulled from the private tailnet registries, host networking; compose lives on the Pi at `~/netoverview/`, sourced from the netoverview repo) |
 | [`docker/go2rtc/`](docker/go2rtc/) | Restream hub of the ARA canteiro camera — one Starlink copy of each stream fanned out to the bnu Frigate NVR (LXC 105); also serves the live **mosaic** `[fixed lens | PT lens]` (`canteiro_mosaico`, composed by `canteiro-mosaico` in the Frigate LXC — [`../../proxmox/frigate/bnu-frigate/`](../../proxmox/frigate/bnu-frigate/)) to the TV cast, and hosts the `/live` page |
 | [`docker/canteiro-hls/`](docker/canteiro-hls/) | mediamtx container: the single puller of both HEVC mains from the ara relay (paths `canteiro`, `canteiro-fixa`, `alwaysAvailable`), receiver of the published mosaic (path `mosaico`, RTSP `:8555`), and the HLS packager (4 s segments, ~35 s window) of the browser `/live` page — which plays `/hls/mosaico` since 2026-11-14. go2rtc's own HLS window (~1 s) kept collapsing (2026-08-29) |
+| [`docker/canteiro-forwarder/`](docker/canteiro-forwarder/) | haproxy container (since 2026-12-20): one address on this Pi for the canteiro Pi's streams, Wi-Fi list, nobreak and antenna; uses `ara-raspberrypi2` or, when it is down, the spare `ara-raspberrypi` |
 | [`canteiro-watchdog/`](canteiro-watchdog/) | container, 60 s loop ([`docker/canteiro-jobs/`](docker/canteiro-jobs/)): WhatsApp alert with the last frame when the ARA canteiro relay drops, recovery message when it returns |
 | [`canteiro-presenca/`](canteiro-presenca/) | container, daily 20:00 America/Sao_Paulo ([`docker/canteiro-jobs/`](docker/canteiro-jobs/)): WhatsApp report of how many people were at the ARA obra today, from the ara netoverview `/api/presence` |
 | [`canteiro-sunset-compare/`](canteiro-sunset-compare/) | container, Mon–Fri 20:10 America/Sao_Paulo ([`docker/canteiro-jobs/`](docker/canteiro-jobs/)): fetches the baseline's + today's sunset frames of both lenses (`lentefixa` + `posicao1`, `Luminancia125`) from Drive `CeuAzul/Timelapse/` (rclone), builds the 2×2 before/after mosaic grid (row 1 baseline, row 2 today) and sends "Dia de Trabalho" (Mon–Fri), "Semana de Trabalho" (Fridays) and "Mês de Trabalho" (day 25) to WhatsApp via WAHA `sendImage` |
