@@ -1,5 +1,5 @@
-# TV na chegada (bg, since 24/12/2026, pedido Eduardo) — when someone of the family arrives at an empty
-# house, the living-room TV turns on at volume 8 and plays tv-painel V2 (the camera wall).
+# TV na chegada e na saída (bg, since 24/12/2026, pedido Eduardo) — when someone of the family arrives at an empty
+# house, the living-room TV turns on at volume 6 and plays tv-painel V2 (the camera wall).
 #
 # Rule (Eduardo 24/12/2026), all of it:
 #   1. the iPhones of Eduardo, Jorge and Silvana are all AUSENTE — the Wi-Fi trackers
@@ -8,7 +8,7 @@
 #      media_player.50_qled reads "off" whenever nothing is cast, even with the TV on, so it is no use here),
 #   3. the Porta Sala opens (binary_sensor.third_reality_inc_3rds17bz → on),
 #   4. and within 2 min one of those three iPhones joins the Wi-Fi (tracker → home).
-#   Then: TV on, volume 8 (SmartThings volume_level 0.08), script.ac_na_tv_v2.
+#   Then: TV on, script.ac_na_tv_v2 (which sets volume 6, Eduardo 24/12/2026 — was 8 at first).
 #
 # The Wi-Fi trackers, not the "X em casa (bg)" sensors of presenca.yaml: those turn OFF the moment the
 # door opens, and keep a sleeper "em casa" with the phone off the Wi-Fi. Known limit: a person asleep in a
@@ -18,8 +18,8 @@
 # Turning the TV ON from standby: the samsungtv integration has no power-on of its own; HA's "turn on"
 # of media_player/remote.sala_de_estar_tv_sala_qn50q7faagxzd runs the samsungtv.turn_on automation below,
 # which sends Wake-on-LAN to the TV (MAC 28:07:08:02:db:c1, 10.1.3.80, fixed-ips.tsv). The TV only wakes
-# if "Ligar com dispositivo móvel" (Power On with Mobile) is ON in its network settings — off on
-# 24/12/2026 (WoL test did not wake it).
+# if "Ligar com dispositivo móvel" (Power On with Mobile) is ON in its network settings — turned ON by
+# Eduardo 24/12/2026; test 01:34Z: off → V2 playing at volume 6-8 in ~1 min.
 wake_on_lan:
 
 automation:
@@ -39,7 +39,7 @@ automation:
     alias: "TV na chegada (V2 câmeras)"
     description: >-
       Casa vazia (iPhones de Eduardo, Jorge e Silvana fora do Wi-Fi) + TV desligada + Porta Sala abre +
-      um desses iPhones entra no Wi-Fi em até 2 min → liga a TV, volume 8, tv-painel V2.
+      um desses iPhones entra no Wi-Fi em até 2 min → liga a TV, volume 6, tv-painel V2.
     mode: single
     max_exceeded: silent
     triggers:
@@ -72,13 +72,35 @@ automation:
         timeout:
           seconds: 40
         continue_on_timeout: true
-      - action: script.ac_na_tv_v2   # waits for the Cast receiver, then casts V2
+      - action: script.ac_na_tv_v2   # waits for the Cast receiver, casts V2, sets volume 6
         continue_on_error: true
-      - delay:
-          seconds: 3
-      - action: media_player.volume_set
+
+  # TV na saída (Eduardo 24/12/2026): the TV is still casting our tv-painel stream (V1 or V2, URL on
+  # 10.1.3.25:1984) and binary_sensor.familia_em_casa_bg (presenca.yaml: anyone of the three "em casa")
+  # goes on → off → stop the cast and switch the TV off. Only on → off: unavailable/unknown after an HA
+  # restart does not count. Anything else on the TV (Netflix, broadcast) is never switched off.
+  - id: bg_tv_saida_desliga
+    alias: "TV na saída (desliga o tv-painel)"
+    description: >-
+      A TV está mostrando o tv-painel (V1 ou V2) e a Família em casa (bg) vira "fora" → para o cast e
+      desliga a TV.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.familia_em_casa_bg
+        from: "on"
+        to: "off"
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ states('media_player.50_qled') in ['playing', 'buffering', 'paused', 'idle']
+             and '10.1.3.25:1984' in (state_attr('media_player.50_qled', 'media_content_id') or '') }}
+    actions:
+      - action: media_player.media_stop
+        target:
+          entity_id: media_player.50_qled
+        continue_on_error: true
+      - action: media_player.turn_off
         target:
           entity_id: media_player.sala_de_estar_tv_sala_qn50q7faagxzd
-        data:
-          volume_level: 0.08
         continue_on_error: true

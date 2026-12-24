@@ -36,7 +36,7 @@ closed), boiler BNU chip, clock, ♪ Antena 1.
 - **Cost** (measured 24/12/2026 while casting): ~1.4 core of the LXC's 4, ~800 MB RAM (12 decoders
   + up to 12 decoded replay clips held in memory, ~44 MB each). The 8 BNU streams are 960×480 HEVC
   from the NVR; decoding all 12 cameras alone is ~0.6 core.
-- **Starts by itself on arrival**: bg HA `tv_chegada.yaml` casts V2 at volume 8 when the house was empty (the three iPhones off the Wi-Fi), the TV is off, the Porta Sala opens and one of those iPhones joins the Wi-Fi within 2 min.
+- **Starts by itself on arrival**: bg HA `tv_chegada.yaml` casts V2 (both scripts set the TV to volume 6) when the house was empty (the three iPhones off the Wi-Fi), the TV is off, the Porta Sala opens and one of those iPhones joins the Wi-Fi within 2 min. **And off on leaving**: if the TV is still casting tv-painel when `binary_sensor.familia_em_casa_bg` goes off (nobody home), the cast stops and the TV switches off.
 - Same container, encoder, radio and header data as V1 (`compositor.start_encoder`,
   `painel.collect`). `script.ac_na_tv_parar` stops either version.
 

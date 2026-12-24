@@ -8,7 +8,7 @@
 #
 # V2 = script.ac_na_tv_v2 (since 24/12/2026): the camera wall, go2rtc stream tv_parede —
 # all 12 cameras, 20 s ao vivo / 10 s replay of each camera's last detection (≤ 24 h), same header.
-# script.ac_na_tv_parar stops either.
+# script.ac_na_tv_parar stops either. Both casts set the TV to volume 6 (Eduardo 24/12/2026).
 #
 # Progressive MP4 (H.264 1920x1080 10 fps) like canteiro_na_tv; the URL is an IP because
 # Cast receivers cannot resolve names. Container: scripts/proxmox/docker/bg-docker/tv-painel/,
@@ -33,6 +33,14 @@ script:
         data:
           media_content_id: "http://10.1.3.25:1984/api/stream.mp4?src=tv_painel"
           media_content_type: "video/mp4"
+      - delay:
+          seconds: 3
+      - action: media_player.volume_set   # always volume 6 (Eduardo 24/12/2026)
+        target:
+          entity_id: media_player.50_qled
+        data:
+          volume_level: 0.06
+        continue_on_error: true
 
   ac_na_tv_v2:
     alias: "Câmeras na TV (V2)"
@@ -53,6 +61,14 @@ script:
         data:
           media_content_id: "http://10.1.3.25:1984/api/stream.mp4?src=tv_parede"
           media_content_type: "video/mp4"
+      - delay:
+          seconds: 3
+      - action: media_player.volume_set   # always volume 6 (Eduardo 24/12/2026)
+        target:
+          entity_id: media_player.50_qled
+        data:
+          volume_level: 0.06
+        continue_on_error: true
 
   ac_na_tv_parar:
     alias: "AC na TV — parar"
