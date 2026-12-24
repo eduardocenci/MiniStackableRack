@@ -1882,7 +1882,8 @@ rclone on this VM.
   Check: `cd ~/repos/MiniStackableRack/homes/ara && python scripts/pendencias.py` — no "inacessível" line.
   First write from here: `set_pagar` of CON-092 (Tupi Guarani), 21/12/2026. A write to the sheet changes
   what Jorge pays from: Claude asks Eduardo first.
-- Snapshots on VM 107: `base-desktop`, `claude-ready`, `repos-ready` (2026-12-19).
+- Snapshot on VM 107: `repos-ready` (2026-12-19) only — `base-desktop` and `claude-ready` deleted
+  2026-12-23 on Eduardo's ok (bnu pool at 82 %; a snapshot keeps every block the VM overwrites).
 
 ## 5. Credentials
 
