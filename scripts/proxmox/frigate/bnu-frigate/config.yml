@@ -99,13 +99,6 @@ snapshots:
 
 cameras:
   frente_principal:
-    # House cameras (2026-12-23, Eduardo): besides the 10-day person/car events, keep every
-    # segment WITH motion for 1 day. With the family away since 22/12 there were no events and
-    # so no video at all; this records whatever moves even when no object is confirmed.
-    # ~2.4 GB/h for the 8 if continuous (doorbell ~1 GB/h); motion-only is a fraction of that.
-    record: &house_motion_record
-      motion:
-        days: 1
     ffmpeg:
       hwaccel_args: []
       inputs:
@@ -167,7 +160,6 @@ cameras:
         objects: car
         friendly_name: Estacionamento Portao
   frente_pedestres:
-    record: *house_motion_record
     lpr:
       enabled: false
     enabled: true
@@ -219,7 +211,6 @@ cameras:
         loitering_time: 0
         friendly_name: Rua em Frente a Residência (baixa prioridade)
   frente_overview:
-    record: *house_motion_record
     lpr:
       enabled: false
     enabled: true
@@ -276,7 +267,6 @@ cameras:
         loitering_time: 0
         friendly_name: Rua Pública
   frente_garagem:
-    record: *house_motion_record
     enabled: true
     friendly_name: Frente Garagem
     ffmpeg:
@@ -342,7 +332,6 @@ cameras:
       contour_area: 5
       improve_contrast: true
   lateral_direita:
-    record: *house_motion_record
     lpr:
       enabled: false
     review:
@@ -374,7 +363,6 @@ cameras:
       streams:
         Stream 1: lateral_direita
   lateral_esquerda:
-    record: *house_motion_record
     enabled: true
     friendly_name: Lateral Esquerda
     review:
@@ -404,7 +392,6 @@ cameras:
       streams:
         Stream 1: lateral_esquerda
   fundos_overview:
-    record: *house_motion_record
     lpr:
       enabled: false
     enabled: true
@@ -449,7 +436,6 @@ cameras:
           é a porta da garagem. Descreva o que uma pessoa ou animal está fazendo
           nas imagens.
   frente_campainha:
-    record: *house_motion_record
     lpr:
       enabled: false
     enabled: true
