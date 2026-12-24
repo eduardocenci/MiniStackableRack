@@ -31,4 +31,4 @@ User `claude` has passwordless sudo. Claude Desktop must stay open in the XFCE s
 
 ## This machine
 - Not a production host: it runs no service other machines depend on. Do not move fleet duties here without Eduardo's say-so.
-- Snapshots (Proxmox): base-desktop, claude-ready, then later ones. Host: bnu-proxmox.
+- Snapshots (Proxmox): repos-ready only (base-desktop and claude-ready deleted 2026-12-23). Host: bnu-proxmox. The host's disk pool is tight (82 % on 2026-12-23): ask Eduardo before taking a new snapshot, and name the one it replaces.

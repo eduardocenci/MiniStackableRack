@@ -11,7 +11,7 @@ computer", auto mode). bnu-win11 (VM 103) was shut down on 2026-12-19.
 | Network | LAN `10.1.1.23` (EdgeRouter reservation) · tailnet `bnu-proxmox-linux` |
 | User | `claude`, passwordless sudo, autologin to XFCE, no lock / blanking / sleep |
 | Access | see `REMOTE_ACCESS.md` §4 *bnu-proxmox-linux* |
-| Snapshots | `base-desktop`, `claude-ready`, `repos-ready` |
+| Snapshots | `repos-ready` (2026-12-19) — `base-desktop` and `claude-ready` deleted 2026-12-23 (bnu disk pool at 82 %). Each snapshot grows with every block the VM rewrites: check `lvs pve/data` before taking one and delete it once it is no longer needed (globalnet `docs/runbooks/disk-pool.md`) |
 
 ## Folders on the VM
 | Path | What | Direction |
