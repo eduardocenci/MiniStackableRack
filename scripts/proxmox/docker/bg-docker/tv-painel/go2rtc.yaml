@@ -1,0 +1,17 @@
+# go2rtc of tv-painel (bg-proxmox-docker, LXC 104). Authoritative copy:
+# scripts/proxmox/docker/bg-docker/tv-painel/go2rtc.yaml (baked into the image).
+#
+# One stream, ON DEMAND: go2rtc runs the compositor only while someone reads
+# `tv_painel` and stops it (SIGTERM, then kill after 5 s) when the last reader leaves.
+#   TV (bg HA script.ac_na_tv): http://10.1.3.25:1984/api/stream.mp4?src=tv_painel
+#   one still frame (checks):   http://bg-proxmox-docker:1984/api/frame.jpeg?src=tv_painel
+api:
+  listen: ":1984"
+rtsp:
+  listen: ":8554"        # internal: the compositor's ffmpeg publishes here ({output})
+webrtc:
+  listen: ""
+log:
+  exec: info
+streams:
+  tv_painel: "exec:python3 /app/compositor.py --out {output}#killsignal=15#killtimeout=5"

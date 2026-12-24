@@ -1,0 +1,49 @@
+# tv-painel — the bg living-room TV page: AC panel (hall temperature, 2 h graph,
+# on/off bar) + rotating live cameras of bnu and ARA + "Últimos Eventos" (Frigate
+# preview GIFs), as ONE 1920x1080 H.264 stream cast by bg HA (script.ac_na_tv).
+#
+# Deployed to /opt/tv-painel/ on LXC 104 bg-proxmox-docker (`docker compose up -d --build`).
+# `.env` beside this file (not committed, chmod 600): INFLUX_TOKEN = the repo-root
+# BG_INFLUXDB_TOKEN (live copy, REMOTE_ACCESS.md §5).
+#
+# Inputs: InfluxDB on this LXC (host.docker.internal:8086) and the bnu Frigate over the
+# tailnet (go2rtc RTSP :8554, API :5000). Output: :1984 on every interface of the LXC —
+# the TV reaches it on the bg LAN (10.1.3.25), with no relay through bg-proxmox.
+services:
+  tv-painel:
+    build: .
+    image: tv-painel:local
+    container_name: tv-painel
+    restart: unless-stopped
+    ports:
+      - "1984:1984"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      # The bnu Frigate by its tailnet IP (stable per node; `tailscale status` on the LXC).
+      # No `dns: 100.100.100.100` pin here: on this LXC (CorpDNS off) MagicDNS answers only
+      # tailnet names — public names (the radio) got SERVFAIL, and the radio input then held
+      # the encoder until go2rtc's 30 s exec timeout (23/12/2026). The LXC's own resolver
+      # (the UDR, 10.1.3.1) does the public names.
+      - "bnu-frigate:100.116.190.49"
+    environment:
+      TZ: America/Sao_Paulo
+      INFLUX_URL: http://host.docker.internal:8086
+      INFLUX_ORG: casa-bg
+      INFLUX_BUCKET: house
+      INFLUX_TOKEN: ${INFLUX_TOKEN:?set in .env}
+      FRIGATE_URL: http://bnu-frigate:5000
+      FRIGATE_RTSP: rtsp://bnu-frigate:8554
+      FPS: "10"
+      ROTATE_S: "15"
+      BITRATE: 3M
+      # Music track (AAC 128 kb/s) — Antena 1 Blumenau, FM 88,1 (decisão Eduardo 23/12/2026).
+      # Empty AUDIO_URL = silent stream; the footer then says "Ar-condicionado · Casa BG".
+      AUDIO_URL: https://antenaone.crossradio.com.br/stream/1
+      AUDIO_NAME: Antena 1 Blumenau (FM 88.1)
+    tmpfs:
+      - /tmp:size=256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:1984/api"]
+      interval: 1m
+      timeout: 5s
+      retries: 3

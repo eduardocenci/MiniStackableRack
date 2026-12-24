@@ -3,7 +3,10 @@
 Docker host of the bg rack, created **2026-12-05** so bg has the same
 building block as the other racks (bnu LXC 101 `../bnu-docker/`, mia LXC 102
 `../mia-docker/`). Containers: **`influxdb/`** (since 2026-12-23: InfluxDB 2, registro térmico do
-ar-condicionado — thermal log of the Daikin AC, written by bg HA). Every container deployed here gets
+ar-condicionado — thermal log of the Daikin AC, written by bg HA) and **`tv-painel/`** (since
+2026-12-23: the living-room TV page — AC panel from InfluxDB + rotating bnu/ARA live cameras +
+Últimos Eventos from the bnu Frigate, one H.264 stream on `:1984`, built only while the TV watches;
+bg HA `script.ac_na_tv`). Every container deployed here gets
 its own subfolder (`bg-docker/<container>/`, deployed to `/opt/<container>/`
 on the LXC) and goes through the registration checklist in the root
 `CLAUDE.md`.
