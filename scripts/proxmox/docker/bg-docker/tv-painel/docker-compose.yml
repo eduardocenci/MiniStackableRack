@@ -53,6 +53,10 @@ services:
       AUDIO_NAME: Antena 1 Blumenau (FM 88.1)
       # Radio gain at the source: 0.5 = half (Eduardo 24/12/2026, after the first cast).
       AUDIO_VOLUME: "0.5"
+    # The go2rtc image declares VOLUME /config: a config baked into the image is shadowed by the
+    # old anonymous volume on rebuild (V2's tv_parede stream stayed unknown, 24/12/2026) — mount it.
+    volumes:
+      - ./go2rtc.yaml:/config/go2rtc.yaml:ro
     tmpfs:
       - /tmp:size=256m
     healthcheck:

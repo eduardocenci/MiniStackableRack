@@ -63,5 +63,16 @@ class Ago(unittest.TestCase):
         self.assertEqual(ago(30 * 3600, dt.datetime(2026, 12, 22, 10, 27)), "22/12")
 
 
+
+class Phase(unittest.TestCase):
+    def test_cycle(self):
+        from logic import phase
+        self.assertEqual(phase(0), ("live", 0))
+        self.assertEqual(phase(19.5), ("live", 19.5))
+        self.assertEqual(phase(21), ("replay", 1))
+        self.assertEqual(phase(25), ("live", 0))
+        self.assertEqual(phase(49), ("replay", 4))
+
+
 if __name__ == "__main__":
     unittest.main()
