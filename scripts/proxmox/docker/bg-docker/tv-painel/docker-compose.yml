@@ -51,6 +51,8 @@ services:
       # Empty AUDIO_URL = silent stream; the footer then says "Ar-condicionado · Casa BG".
       AUDIO_URL: https://antenaone.crossradio.com.br/stream/1
       AUDIO_NAME: Antena 1 Blumenau (FM 88.1)
+      # Radio gain at the source: 0.5 = half (Eduardo 24/12/2026, after the first cast).
+      AUDIO_VOLUME: "0.5"
     tmpfs:
       - /tmp:size=256m
     healthcheck:
