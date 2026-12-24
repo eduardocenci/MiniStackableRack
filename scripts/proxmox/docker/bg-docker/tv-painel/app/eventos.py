@@ -1,5 +1,6 @@
 """'Últimos Eventos' feed: the latest Frigate events of the bnu house (left column) and
-of the ARA canteiro (right column), with Frigate's own preview GIFs.
+of the ARA canteiro (right column), each as a short animated GIF made from the event's clip
+(Frigate's own preview.gif samples too sparsely: a 4 s event came out as ONE frame, 23/12/2026).
 
 Every --loop seconds it asks the bnu Frigate API (tailnet, no auth) for the last events
 of each camera group, downloads the preview GIF of any new one and writes
@@ -11,6 +12,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import subprocess
 import sys
 import time
 from zoneinfo import ZoneInfo
@@ -25,6 +27,33 @@ GROUPS = {
     "ara": os.environ.get("EVENT_CAMERAS_ARA", "canteiro,canteiro_fixa,canteiro2_pt,canteiro2_fixa"),
 }
 PER_SIDE = 2
+CLIP_SS, CLIP_T, CLIP_FPS = 2, 10, 5     # skip 2 s of pre-capture, keep 10 s at 5 fps
+
+
+def clip_gif(event_id: str, out: str) -> bool:
+    """Event clip.mp4 → animated GIF 320 px wide (ffmpeg with its own palette). False on any failure."""
+    tmp = out + ".mp4"
+    try:
+        r = requests.get(f"{FRIGATE}/api/events/{event_id}/clip.mp4", timeout=60)
+        if not r.ok or len(r.content) < 10_000:
+            return False
+        with open(tmp, "wb") as f:
+            f.write(r.content)
+        vf = (f"fps={CLIP_FPS},scale=320:-2:flags=lanczos,split[a][b];"
+              "[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4")
+        p = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", str(CLIP_SS), "-t", str(CLIP_T), "-i", tmp,
+                            "-vf", vf, "-loop", "0", "-f", "gif", out + ".tmp"], capture_output=True, timeout=90)
+        if p.returncode != 0 or not os.path.exists(out + ".tmp"):
+            return False
+        os.replace(out + ".tmp", out)
+        return True
+    except Exception as ex:
+        print(f"eventos: clip {event_id}: {type(ex).__name__}: {ex}", file=sys.stderr, flush=True)
+        return False
+    finally:
+        for f_ in (tmp, out + ".tmp"):
+            if os.path.exists(f_):
+                os.remove(f_)
 
 
 def pick(events: list[dict], n: int) -> list[dict]:
@@ -48,7 +77,7 @@ def once(d: str) -> None:
         items = []
         for e in pick(r.json(), PER_SIDE):
             gif = os.path.join(d, f"{e['id']}.gif")
-            if not os.path.exists(gif):
+            if not os.path.exists(gif) and not clip_gif(e["id"], gif):
                 g = requests.get(f"{FRIGATE}/api/events/{e['id']}/preview.gif", timeout=30)
                 if g.ok and g.content[:3] == b"GIF":
                     with open(gif + ".tmp", "wb") as f:
@@ -63,6 +92,8 @@ def once(d: str) -> None:
             keep.add(os.path.basename(gif))
             items.append({"id": e["id"], "label": e["label"], "camera": e["camera"],
                           "t": dt.datetime.fromtimestamp(e["start_time"], TZ).strftime("%H:%M"),
+                          "d": dt.datetime.fromtimestamp(e["start_time"], TZ).strftime("%d/%m"),
+                          "ts": e["start_time"],
                           "gif": gif if os.path.exists(gif) else None})
         feed[side] = items
     tmp = os.path.join(d, "eventos.json.tmp")
