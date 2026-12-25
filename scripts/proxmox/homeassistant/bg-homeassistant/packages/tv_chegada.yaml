@@ -6,9 +6,14 @@
 #      device_tracker.duda / jorge / silvana (iphonedetect) are not_home,
 #   2. the TV is OFF — media_player.sala_de_estar_tv_sala_qn50q7faagxzd (SmartThings; the Cast entity
 #      media_player.50_qled reads "off" whenever nothing is cast, even with the TV on, so it is no use here),
-#   3. the Porta Sala opens (binary_sensor.third_reality_inc_3rds17bz → on),
-#   4. and within 2 min one of those three iPhones joins the Wi-Fi (tracker → home).
+#   3. one of those three iPhones joins the Wi-Fi (tracker not_home → home).
 #   Then: TV on, script.ac_na_tv_v2 (which sets volume 6, Eduardo 24/12/2026 — was 8 at first).
+# Until 25/12/2026 the Porta Sala opening (binary_sensor.third_reality_inc_3rds17bz) was also required, with the
+# Wi-Fi arrival within 2 min. That afternoon the door sensor fell off Zigbee (silent from 14:07, still shown
+# "closed"/available) and the TV did not start when the family came home at 17:13 → Eduardo: start on the Wi-Fi
+# arrival alone, irrespective of the door sensor.
+# "Empty house" is checked as: every tracker is not_home, or turned home less than 60 s ago — two phones often
+# join in the same second (Jorge and Silvana, 25/12 17:13:15), and both arriving must still count.
 #
 # The Wi-Fi trackers, not the "X em casa (bg)" sensors of presenca.yaml: those turn OFF the moment the
 # door opens, and keep a sleeper "em casa" with the phone off the Wi-Fi. Known limit: a person asleep in a
@@ -38,32 +43,26 @@ automation:
   - id: bg_tv_chegada_v2
     alias: "TV na chegada (V2 câmeras)"
     description: >-
-      Casa vazia (iPhones de Eduardo, Jorge e Silvana fora do Wi-Fi) + TV desligada + Porta Sala abre +
-      um desses iPhones entra no Wi-Fi em até 2 min → liga a TV, volume 6, tv-painel V2.
+      Casa vazia (iPhones de Eduardo, Jorge e Silvana fora do Wi-Fi) + TV desligada + um desses iPhones entra
+      no Wi-Fi → liga a TV, volume 6, tv-painel V2. Não depende do sensor da porta.
     mode: single
     max_exceeded: silent
     triggers:
       - trigger: state
-        entity_id: binary_sensor.third_reality_inc_3rds17bz
-        to: "on"
-    conditions:
-      - condition: state
         entity_id: [device_tracker.duda, device_tracker.jorge, device_tracker.silvana]
-        state: not_home
+        from: not_home
+        to: home
+    conditions:
+      - condition: template     # the house was empty: nobody else has been home for more than 60 s
+        value_template: >-
+          {{ expand('device_tracker.duda', 'device_tracker.jorge', 'device_tracker.silvana')
+             | selectattr('state', 'eq', 'home')
+             | selectattr('last_changed', 'lt', now() - timedelta(seconds=60))
+             | list | count == 0 }}
       - condition: state
         entity_id: media_player.sala_de_estar_tv_sala_qn50q7faagxzd
         state: "off"
     actions:
-      - wait_for_trigger:
-          - trigger: state
-            entity_id: [device_tracker.duda, device_tracker.jorge, device_tracker.silvana]
-            to: home
-        timeout:
-          minutes: 2
-        continue_on_timeout: false
-      - condition: state            # someone may have switched it on by hand meanwhile
-        entity_id: media_player.sala_de_estar_tv_sala_qn50q7faagxzd
-        state: "off"
       - action: media_player.turn_on   # → Wake-on-LAN (automation bg_tv_sala_wol)
         target:
           entity_id: media_player.sala_de_estar_tv_sala_qn50q7faagxzd
@@ -81,7 +80,7 @@ automation:
           emoji: "📺"
           titulo: "TV ligada"
           texto: >-
-            {{ wait.trigger.to_state.name if wait.trigger else 'Alguém' }} chegou com a casa vazia: a TV da sala
+            {{ trigger.to_state.name }} chegou com a casa vazia: a TV da sala
             ligou sozinha com as câmeras, no volume 6.
 
   # TV na saída (Eduardo 24/12/2026): the TV is still casting our tv-painel stream (V1 or V2, URL on
