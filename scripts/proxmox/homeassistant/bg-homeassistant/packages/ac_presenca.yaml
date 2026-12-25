@@ -21,6 +21,22 @@
 # Arrival never overrides a mode someone already chose, through any interface (only acts when both the
 # thermostat and the unit are off); leaving switches off
 # whatever mode is on. Thermostat + programs: custom_components/reiri, runbook globalnet `ar-condicionado-bg`.
+# The mode rule lives in sensor.ac_modo_sugerido, shared with ac_eta.yaml (pre-start by GPS ETA).
+template:
+  - sensor:
+      - name: "Ar: modo sugerido"
+        unique_id: bg_ac_modo_sugerido
+        default_entity_id: sensor.ac_modo_sugerido
+        icon: mdi:sun-snowflake-variant
+        state: >-
+          {% set hall = states('sensor.ar_condicionado_temperatura_ambiente') | float(none) %}
+          {% set fora = states('sensor.bg_temperatura_externa') | float(none) %}
+          {% if hall is none %}{{ 'cool' if fora is not none and fora > 21.1 else 'heat' }}
+          {% elif hall > 21.2 %}cool
+          {% elif hall < 21.0 %}heat
+          {% else %}{{ 'cool' if fora is not none and fora > hall else 'heat' }}
+          {% endif %}
+
 automation:
   - id: bg_ac_presenca_liga
     alias: "Ar-condicionado: liga na chegada"
@@ -45,14 +61,7 @@ automation:
         state: "off"
     actions:
       - variables:
-          modo: >-
-              {% set hall = states('sensor.ar_condicionado_temperatura_ambiente') | float(none) %}
-              {% set fora = states('sensor.bg_temperatura_externa') | float(none) %}
-              {% if hall is none %}{{ 'cool' if fora is not none and fora > 21.1 else 'heat' }}
-              {% elif hall > 21.2 %}cool
-              {% elif hall < 21.0 %}heat
-              {% else %}{{ 'cool' if fora is not none and fora > hall else 'heat' }}
-              {% endif %}
+          modo: "{{ states('sensor.ac_modo_sugerido') if states('sensor.ac_modo_sugerido') in ['cool', 'heat'] else 'heat' }}"
       - action: climate.set_hvac_mode
         target:
           entity_id: climate.ar_condicionado_1_00_termostato

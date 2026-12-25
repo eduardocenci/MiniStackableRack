@@ -7,7 +7,8 @@
 #                                    automation that sends it
 # Sent by script.aviso_whatsapp_bg → script.notify_whatsapp_bg (WAHA on bnu → group !secret whatsapp_group_jid).
 # Format = the valve warnings: "*<emoji> Casa Bento - <título>*\n\n<texto>".
-# Senders: tv_chegada.yaml (TV ligada / desligada), ac_presenca.yaml (ar ligado / desligado).
+# Senders: tv_chegada.yaml (TV ligada / desligada), ac_presenca.yaml (ar ligado / desligado),
+# ac_eta.yaml (ar ligado pela chegada prevista / desligado quando ela não acontece).
 input_boolean:
   aviso_tv_ligada:
     name: "Aviso WhatsApp: TV ligada na chegada"
@@ -20,6 +21,9 @@ input_boolean:
     icon: mdi:whatsapp
   aviso_ar_desligado:
     name: "Aviso WhatsApp: ar desligado sem ninguém"
+    icon: mdi:whatsapp
+  aviso_ar_eta:
+    name: "Aviso WhatsApp: ar ligado/desligado pela chegada prevista (GPS)"
     icon: mdi:whatsapp
 
 script:
