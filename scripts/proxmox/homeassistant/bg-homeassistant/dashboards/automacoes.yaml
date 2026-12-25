@@ -2,7 +2,8 @@
 # automation of the bg HA with its on/off switch, grouped by what it acts on, and when it last ran.
 # Applied with apply_dashboard.py. A NEW automation must be added to a group here; until then the
 # "Fora desta lista" card at the end names it (template over states.automation), so none goes unseen.
-# Switching one off persists across HA restarts.
+# Switching one off persists across HA restarts. Under the AC and TV automations, "↳ aviso no WhatsApp" =
+# input_boolean.aviso_* of packages/avisos.yaml (one per notice); input_boolean.notify_whatsapp is the master.
 dashboard:
   url_path: dashboard-automacoes
   title: Automações
@@ -29,9 +30,28 @@ config:
                 - entity: automation.ar_condicionado_liga_na_chegada
                   name: Liga na chegada
                   secondary_info: last-triggered
+                - entity: input_boolean.aviso_ar_ligado
+                  name: "  ↳ aviso no WhatsApp"
                 - entity: automation.ar_condicionado_desliga_sem_ninguem_em_casa
                   name: Desliga sem ninguém (10 min)
                   secondary_info: last-triggered
+                - entity: input_boolean.aviso_ar_desligado
+                  name: "  ↳ aviso no WhatsApp"
+                - entity: automation.ar_condicionado_liga_pela_chegada_prevista_gps
+                  name: Liga pela chegada prevista (GPS + Waze)
+                  secondary_info: last-triggered
+                - entity: input_number.ac_eta_antecedencia
+                  name: "  ↳ antecedência"
+                - entity: sensor.chegada_prevista_bg
+                  name: "  ↳ chegada prevista agora"
+                - entity: automation.ar_condicionado_desliga_se_a_chegada_prevista_nao_acontece
+                  name: "  ↳ desliga se ninguém chega (+30 min)"
+                  secondary_info: last-triggered
+                - entity: automation.ar_condicionado_chegada_prevista_cumprida_limpa_o_aviso
+                  name: "  ↳ limpa quando alguém chega"
+                  secondary_info: last-triggered
+                - entity: input_boolean.aviso_ar_eta
+                  name: "  ↳ aviso no WhatsApp"
         - type: grid
           cards:
             - type: heading
@@ -44,9 +64,13 @@ config:
                 - entity: automation.tv_na_chegada_v2_cameras
                   name: Liga na chegada (V2 câmeras)
                   secondary_info: last-triggered
+                - entity: input_boolean.aviso_tv_ligada
+                  name: "  ↳ aviso no WhatsApp"
                 - entity: automation.tv_na_saida_desliga_o_tv_painel
                   name: Desliga na saída (2 min)
                   secondary_info: last-triggered
+                - entity: input_boolean.aviso_tv_desligada
+                  name: "  ↳ aviso no WhatsApp"
                 - entity: automation.tv_sala_ligar_por_wake_on_lan
                   name: Ligar por Wake-on-LAN
                   secondary_info: last-triggered
@@ -101,6 +125,9 @@ config:
               state_color: true
               show_header_toggle: false
               entities:
+                - entity: input_boolean.notify_whatsapp
+                  name: WhatsApp Casa Bento (todos os avisos)
+                  icon: mdi:whatsapp
                 - entity: automation.security_door_opened_while_trackers_away
                   name: Porta aberta com todos fora
                   secondary_info: last-triggered
@@ -114,7 +141,7 @@ config:
               icon: mdi:help-circle-outline
             - type: markdown
               content: >-
-                {% set known = ['automation.ar_condicionado_liga_na_chegada', 'automation.ar_condicionado_desliga_sem_ninguem_em_casa', 'automation.tv_na_chegada_v2_cameras', 'automation.tv_na_saida_desliga_o_tv_painel', 'automation.tv_sala_ligar_por_wake_on_lan', 'automation.webhook_canteiro_na_tv_ligar', 'automation.webhook_canteiro_na_tv_parar', 'automation.automation_auto_shutoff_water_valve', 'automation.automation_auto_open_water_valve_instant_or_retry', 'automation.modem_religar_quando_a_decisao_mandar', 'automation.modem_garantir_tomada_ligada_depois_de_ciclo_interrompido', 'automation.modem_avisar_quando_a_internet_voltar_depois_de_religar', 'automation.modem_zerar_religamentos_do_dia', 'automation.security_door_opened_while_trackers_away', 'automation.pilhas_fracas_zigbee_whatsapp_casa_bg'] %}
+                {% set known = ['automation.ar_condicionado_liga_na_chegada', 'automation.ar_condicionado_desliga_sem_ninguem_em_casa', 'automation.ar_condicionado_liga_pela_chegada_prevista_gps', 'automation.ar_condicionado_desliga_se_a_chegada_prevista_nao_acontece', 'automation.ar_condicionado_chegada_prevista_cumprida_limpa_o_aviso', 'automation.tv_na_chegada_v2_cameras', 'automation.tv_na_saida_desliga_o_tv_painel', 'automation.tv_sala_ligar_por_wake_on_lan', 'automation.webhook_canteiro_na_tv_ligar', 'automation.webhook_canteiro_na_tv_parar', 'automation.automation_auto_shutoff_water_valve', 'automation.automation_auto_open_water_valve_instant_or_retry', 'automation.modem_religar_quando_a_decisao_mandar', 'automation.modem_garantir_tomada_ligada_depois_de_ciclo_interrompido', 'automation.modem_avisar_quando_a_internet_voltar_depois_de_religar', 'automation.modem_zerar_religamentos_do_dia', 'automation.security_door_opened_while_trackers_away', 'automation.pilhas_fracas_zigbee_whatsapp_casa_bg'] %}
                 {% set extra = states.automation | rejectattr('entity_id', 'in', known) | list %}
                 {% if extra %}{% for a in extra %}- **{{ a.name }}** — {{ 'ligada' if a.state == 'on' else 'desligada' }} (`{{ a.entity_id }}`)
                 {% endfor %}Adicione em `dashboards/automacoes.yaml`.{% else %}Todas as automações estão nos grupos acima.{% endif %}

@@ -1,0 +1,205 @@
+# Ar-condicionado pela chegada prevista (bg, since 25/12/2026, pedido Eduardo): the Daikin (Reiri) turns ON
+# before the family arrives, when a phone's GPS says someone is driving home and will be there within
+# `input_number.ac_eta_antecedencia` minutes (default 20). Complements ac_presenca.yaml, which acts only once
+# a phone is on the Wi-Fi.
+#
+# ETA source = Waze Travel Time (integration, UI-made config entries, region "eu" = Waze's world server; "us"
+# and "na" answer cannot_connect from Brazil), one entry per GPS phone, origin the Companion-app tracker,
+# destination zone.home, polled every 5 min by the integration:
+#   sensor.waze_bento_eta_eduardo  ← device_tracker.cencis_iphone_17_pro
+#   sensor.waze_bento_eta_jorge    ← device_tracker.iphone_de_jorge
+# Silvana has no Companion app on bg → no GPS → only ac_presenca.yaml turns the AC on for her.
+#
+# sensor.chegada_prevista_bg = the smallest Waze ETA (min) of the phones that are, all at once:
+#   not_home · heading home (Proximity "Bento" direction = towards) · with a GPS fix from the last 15 min
+#   (a phone that stopped reporting keeps its last origin, and Waze would keep answering for it).
+# Unavailable when no phone qualifies. Attribute quem (whose ETA it is); the km come from that Waze sensor.
+#
+#   chegada prevista ≤ antecedência, nobody home, thermostat AND unit off → AC on (mode = sensor.ac_modo_sugerido,
+#       the same rule as the arrival; ac_presenca.yaml) and input_boolean.ac_ligado_por_eta on
+#   nobody arrives within antecedência + 30 min of that → AC off (whoever was "coming" passed by, turned back)
+#   family arrives, or the thermostat goes off by any means → the flag clears; from then on ac_presenca.yaml
+#       rules (leaving: off after 10 min with nobody home)
+#
+# Only the MODE changes; the band 21.0/21.2 and setpoints 18/24 are config v1, frozen (decisão Eduardo
+# 23/12/2026). Never overrides a mode someone chose (thermostat and unit must both be off). WhatsApp notice:
+# input_boolean.aviso_ar_eta (avisos.yaml), on the "Automações" dashboard under these automations.
+input_number:
+  ac_eta_antecedencia:
+    name: "Ar: ligar quantos min antes da chegada"
+    icon: mdi:car-clock
+    min: 5
+    max: 60
+    step: 5
+    initial: 20
+    unit_of_measurement: min
+    mode: slider
+
+input_boolean:
+  ac_ligado_por_eta:
+    name: "Ar ligado pela chegada prevista (aguardando chegada)"
+    icon: mdi:car-arrow-right
+
+template:
+  - sensor:
+      - name: "Chegada prevista (bg)"
+        unique_id: bg_chegada_prevista
+        default_entity_id: sensor.chegada_prevista_bg
+        unit_of_measurement: min
+        icon: mdi:car-clock
+        state: >-
+          {% set pessoas = [
+               ['Eduardo', 'device_tracker.cencis_iphone_17_pro', 'sensor.waze_bento_eta_eduardo'],
+               ['Jorge', 'device_tracker.iphone_de_jorge', 'sensor.waze_bento_eta_jorge'] ] %}
+          {% set ns = namespace(eta=none) %}
+          {% for nome, gps, waze in pessoas %}
+            {% set t = states[gps] %}
+            {% set eta = states(waze) | float(none) %}
+            {% if t and t.state == 'not_home' and eta is not none
+                  and (now() - t.last_updated).total_seconds() < 900
+                  and states('sensor.bento_direcao_de_deslocamento_de_' ~ gps.split('.')[1]) == 'towards'
+                  and (ns.eta is none or eta < ns.eta) %}
+              {% set ns.eta = eta %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.eta | round(0) | int if ns.eta is not none else none }}
+        availability: >-
+          {% set ok = namespace(n=0) %}
+          {% for gps in ['device_tracker.cencis_iphone_17_pro', 'device_tracker.iphone_de_jorge'] %}
+            {% set t = states[gps] %}
+            {% if t and t.state == 'not_home' and (now() - t.last_updated).total_seconds() < 900
+                  and states('sensor.bento_direcao_de_deslocamento_de_' ~ gps.split('.')[1]) == 'towards'
+                  and states('sensor.waze_bento_eta_' ~ ('eduardo' if 'cenci' in gps else 'jorge')) | is_number %}
+              {% set ok.n = ok.n + 1 %}
+            {% endif %}
+          {% endfor %}
+          {{ ok.n > 0 }}
+        attributes:
+          quem: >-
+            {% set pessoas = [
+                 ['Eduardo', 'device_tracker.cencis_iphone_17_pro', 'sensor.waze_bento_eta_eduardo'],
+                 ['Jorge', 'device_tracker.iphone_de_jorge', 'sensor.waze_bento_eta_jorge'] ] %}
+            {% set ns = namespace(eta=none, quem='', km=none) %}
+            {% for nome, gps, waze in pessoas %}
+              {% set t = states[gps] %}
+              {% set eta = states(waze) | float(none) %}
+              {% if t and t.state == 'not_home' and eta is not none
+                    and (now() - t.last_updated).total_seconds() < 900
+                    and states('sensor.bento_direcao_de_deslocamento_de_' ~ gps.split('.')[1]) == 'towards'
+                    and (ns.eta is none or eta < ns.eta) %}
+                {% set ns.eta = eta %}{% set ns.quem = nome %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.quem }}
+
+automation:
+  - id: bg_ac_eta_liga
+    alias: "Ar-condicionado: liga pela chegada prevista (GPS)"
+    description: >-
+      Alguém volta para casa de carro (GPS + Waze) e chega dentro da antecedência escolhida, a casa está vazia e o
+      ar desligado → liga em refrigeração ou aquecimento (mesma regra da chegada).
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ states('sensor.chegada_prevista_bg') | float(999)
+             <= states('input_number.ac_eta_antecedencia') | float(20) }}
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.familia_em_casa_bg
+        state: "off"
+      - condition: state
+        entity_id: climate.ar_condicionado_1_00_termostato
+        state: "off"
+      - condition: state
+        entity_id: climate.ar_condicionado_1_00
+        state: "off"
+    actions:
+      - variables:
+          modo: "{{ states('sensor.ac_modo_sugerido') if states('sensor.ac_modo_sugerido') in ['cool', 'heat'] else 'heat' }}"
+          quem: "{{ state_attr('sensor.chegada_prevista_bg', 'quem') or 'Alguém' }}"
+          eta: "{{ states('sensor.chegada_prevista_bg') }}"
+          km: >-
+            {{ state_attr('sensor.waze_bento_eta_' ~ ('eduardo' if quem == 'Eduardo' else 'jorge'), 'distance')
+               | float(0) | round(0) | int }}
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: climate.ar_condicionado_1_00_termostato
+        data:
+          hvac_mode: "{{ modo }}"
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.ac_ligado_por_eta
+      - action: script.aviso_whatsapp_bg   # avisos.yaml; switch input_boolean.aviso_ar_eta
+        continue_on_error: true
+        data:
+          chave: input_boolean.aviso_ar_eta
+          emoji: "{{ '❄️' if modo == 'cool' else '🔥' }}"
+          titulo: "Ar-condicionado ligado"
+          texto: >-
+            {% set h = states('sensor.ar_condicionado_temperatura_ambiente') | replace('.', ',') %}
+            {% set f = states('sensor.bg_temperatura_externa') | replace('.', ',') %}
+            {{ quem }} chega em ~{{ eta }} min ({{ km }} km de casa, pelo Waze): o ar-condicionado ligou antes, em
+            {{ 'refrigeração' if modo == 'cool' else 'aquecimento' }} (hall {{ h }} °C, lá fora {{ f }} °C).
+
+  - id: bg_ac_eta_desiste
+    alias: "Ar-condicionado: desliga se a chegada prevista não acontece"
+    description: >-
+      O ar ligou pela chegada prevista e ninguém chegou em antecedência + 30 min → desliga.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.ac_ligado_por_eta
+        to: "on"
+        for:
+          minutes: "{{ states('input_number.ac_eta_antecedencia') | int(20) + 30 }}"
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.familia_em_casa_bg
+        state: "off"
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.ac_ligado_por_eta
+      - if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: climate.ar_condicionado_1_00_termostato
+                state: "off"
+        then:
+          - action: climate.set_hvac_mode
+            target:
+              entity_id: climate.ar_condicionado_1_00_termostato
+            data:
+              hvac_mode: "off"
+          - action: script.aviso_whatsapp_bg
+            continue_on_error: true
+            data:
+              chave: input_boolean.aviso_ar_eta
+              emoji: "🌡️"
+              titulo: "Ar-condicionado desligado"
+              texto: >-
+                Ninguém chegou {{ states('input_number.ac_eta_antecedencia') | int(20) + 30 }} min depois de o ar
+                ligar pela chegada prevista: o ar-condicionado foi desligado sozinho.
+
+  - id: bg_ac_eta_limpa
+    alias: "Ar-condicionado: chegada prevista cumprida (limpa o aviso)"
+    description: >-
+      Alguém chegou, ou o ar foi desligado por qualquer meio → a chegada prevista deixa de valer.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.familia_em_casa_bg
+        to: "on"
+      - trigger: state
+        entity_id: climate.ar_condicionado_1_00_termostato
+        to: "off"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.ac_ligado_por_eta
+        state: "on"
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.ac_ligado_por_eta

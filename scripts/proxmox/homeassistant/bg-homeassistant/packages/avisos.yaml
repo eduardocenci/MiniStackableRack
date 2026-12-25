@@ -1,0 +1,47 @@
+# Avisos no WhatsApp das automações (bg, since 25/12/2026, pedido Eduardo): when the AC or the TV is switched
+# on/off by an automation, the Casa Bento group is told — like the water-valve warnings.
+#
+# Two switches decide each message, both must be ON:
+#   input_boolean.notify_whatsapp  — the master switch every bg WhatsApp warning already uses (whatsapp.yaml)
+#   input_boolean.aviso_<x>        — one per notice, below; all in the dashboard "Automações", next to the
+#                                    automation that sends it
+# Sent by script.aviso_whatsapp_bg → script.notify_whatsapp_bg (WAHA on bnu → group !secret whatsapp_group_jid).
+# Format = the valve warnings: "*<emoji> Casa Bento - <título>*\n\n<texto>".
+# Senders: tv_chegada.yaml (TV ligada / desligada), ac_presenca.yaml (ar ligado / desligado),
+# ac_eta.yaml (ar ligado pela chegada prevista / desligado quando ela não acontece).
+input_boolean:
+  aviso_tv_ligada:
+    name: "Aviso WhatsApp: TV ligada na chegada"
+    icon: mdi:whatsapp
+  aviso_tv_desligada:
+    name: "Aviso WhatsApp: TV desligada na saída"
+    icon: mdi:whatsapp
+  aviso_ar_ligado:
+    name: "Aviso WhatsApp: ar ligado na chegada"
+    icon: mdi:whatsapp
+  aviso_ar_desligado:
+    name: "Aviso WhatsApp: ar desligado sem ninguém"
+    icon: mdi:whatsapp
+  aviso_ar_eta:
+    name: "Aviso WhatsApp: ar ligado/desligado pela chegada prevista (GPS)"
+    icon: mdi:whatsapp
+
+script:
+  aviso_whatsapp_bg:
+    alias: "Aviso WhatsApp de automação (BG)"
+    mode: queued
+    max: 10
+    fields:
+      chave: {description: "input_boolean of this notice, e.g. input_boolean.aviso_tv_ligada"}
+      emoji: {description: "emoji before the title"}
+      titulo: {description: "title after 'Casa Bento - '"}
+      texto: {description: "message body"}
+    sequence:
+      - condition: state
+        entity_id: input_boolean.notify_whatsapp
+        state: "on"
+      - condition: template
+        value_template: "{{ is_state(chave, 'on') }}"
+      - action: script.notify_whatsapp_bg
+        data:
+          message: "*{{ emoji }} Casa Bento - {{ titulo }}*\n\n{{ texto }}\nHorário: {{ now().strftime('%d/%m/%Y %H:%M') }}"

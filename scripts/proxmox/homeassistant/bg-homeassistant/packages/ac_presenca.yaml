@@ -1,5 +1,6 @@
-# STATUS: both automations switched OFF on 24/12/2026 (Eduardo: problema no equipamento) — switch them back
-# on in the dashboard "Automações" when the AC is fixed.
+# History: off 24/12 → 25/12/2026 (equipment problem), back on 25/12/2026. Gotcha: an automation reload or HA
+# restart switches a YAML automation back ON (seen 25/12/2026) — to keep one off for a while, add
+# `initial_state: false` to it.
 #
 # Ar-condicionado por presença (bg, since 24/12/2026, pedido Eduardo): the Daikin (Reiri) turns ON when
 # the family arrives and OFF when nobody is home — choosing cool or heat by itself.
@@ -20,6 +21,22 @@
 # Arrival never overrides a mode someone already chose, through any interface (only acts when both the
 # thermostat and the unit are off); leaving switches off
 # whatever mode is on. Thermostat + programs: custom_components/reiri, runbook globalnet `ar-condicionado-bg`.
+# The mode rule lives in sensor.ac_modo_sugerido, shared with ac_eta.yaml (pre-start by GPS ETA).
+template:
+  - sensor:
+      - name: "Ar: modo sugerido"
+        unique_id: bg_ac_modo_sugerido
+        default_entity_id: sensor.ac_modo_sugerido
+        icon: mdi:sun-snowflake-variant
+        state: >-
+          {% set hall = states('sensor.ar_condicionado_temperatura_ambiente') | float(none) %}
+          {% set fora = states('sensor.bg_temperatura_externa') | float(none) %}
+          {% if hall is none %}{{ 'cool' if fora is not none and fora > 21.1 else 'heat' }}
+          {% elif hall > 21.2 %}cool
+          {% elif hall < 21.0 %}heat
+          {% else %}{{ 'cool' if fora is not none and fora > hall else 'heat' }}
+          {% endif %}
+
 automation:
   - id: bg_ac_presenca_liga
     alias: "Ar-condicionado: liga na chegada"
@@ -43,18 +60,26 @@ automation:
         entity_id: climate.ar_condicionado_1_00
         state: "off"
     actions:
+      - variables:
+          modo: "{{ states('sensor.ac_modo_sugerido') if states('sensor.ac_modo_sugerido') in ['cool', 'heat'] else 'heat' }}"
       - action: climate.set_hvac_mode
         target:
           entity_id: climate.ar_condicionado_1_00_termostato
         data:
-          hvac_mode: >-
-            {% set hall = states('sensor.ar_condicionado_temperatura_ambiente') | float(none) %}
-            {% set fora = states('sensor.bg_temperatura_externa') | float(none) %}
-            {% if hall is none %}{{ 'cool' if fora is not none and fora > 21.1 else 'heat' }}
-            {% elif hall > 21.2 %}cool
-            {% elif hall < 21.0 %}heat
-            {% else %}{{ 'cool' if fora is not none and fora > hall else 'heat' }}
-            {% endif %}
+          hvac_mode: "{{ modo }}"
+      - action: script.aviso_whatsapp_bg   # avisos.yaml; switch input_boolean.aviso_ar_ligado
+        continue_on_error: true
+        data:
+          chave: input_boolean.aviso_ar_ligado
+          emoji: "{{ '❄️' if modo == 'cool' else '🔥' }}"
+          titulo: "Ar-condicionado ligado"
+          texto: >-
+            {% set quem = (state_attr('binary_sensor.familia_em_casa_bg', 'em_casa') or '').split(', ') | reject('eq', '') | list %}
+            {% set h = states('sensor.ar_condicionado_temperatura_ambiente') | replace('.', ',') %}
+            {% set f = states('sensor.bg_temperatura_externa') | replace('.', ',') %}
+            {{ (quem[:-1] | join(', ') ~ ' e ' ~ quem[-1]) if quem | count > 1 else (quem[0] if quem else 'Alguém') }}
+            {{ 'chegaram' if quem | count > 1 else 'chegou' }}: o ar-condicionado ligou sozinho em
+            {{ 'refrigeração' if modo == 'cool' else 'aquecimento' }} (hall {{ h }} °C, lá fora {{ f }} °C).
 
   - id: bg_ac_presenca_desliga
     alias: "Ar-condicionado: desliga sem ninguém em casa"
@@ -80,3 +105,10 @@ automation:
           entity_id: climate.ar_condicionado_1_00_termostato
         data:
           hvac_mode: "off"
+      - action: script.aviso_whatsapp_bg   # avisos.yaml; switch input_boolean.aviso_ar_desligado
+        continue_on_error: true
+        data:
+          chave: input_boolean.aviso_ar_desligado
+          emoji: "🌡️"
+          titulo: "Ar-condicionado desligado"
+          texto: "Ninguém em casa há 10 minutos: o ar-condicionado foi desligado sozinho."
