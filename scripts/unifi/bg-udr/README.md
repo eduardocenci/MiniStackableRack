@@ -45,13 +45,31 @@ modem by hand brought it back (REMOTE_ACCESS.md §7).
   `systemd-run`), GL KVM (`connmanctl disconnect/connect` of its ethernet
   service), SLZB-06 (HA button *Reiniciar core*).
 - **SLZB-06 is on Wi-Fi**, not on a PoE port as planned: −70 dBm on 2.4 GHz
-  channel 1, pings up to 1.1 s. ZHA works over it but slowly; a cable is still the plan.
+  channel 1 at the cutover (−73…−76 dBm on 25/12/2026), pings up to 1.1 s. ZHA works over it but slowly; a cable is still the plan.
   On Ethernet it shows another MAC, so its reservation must move with it.
 - **Wi-Fi:** SSID `netvirtuaapt302` (the HUMAX's), WPA2 only, PMF off, Fast Roaming
-  off, Proxy ARP off, BSS Transition on; 2.4 GHz **channel 1**, 20 MHz, power High.
-  Channel 11 is empty around the house (1 has 12 neighbours), but **channel 1 stays
-  (Eduardo, 22/12)**: bg's Zigbee is on channel 20 (2450 MHz), right below Wi-Fi 11
-  (from 2452 MHz). Pairing Zigbee 20 with Wi-Fi 1 is the usual pairing.
+  off, Proxy ARP off, BSS Transition on; 2.4 GHz **channel 11** (since 25/12/2026, was 1), 20 MHz,
+  power High; 5 GHz auto (153), 40 MHz.
+  **Why 11 (Eduardo, 25/12/2026):** that afternoon HA's ZHA connection to the SLZB-06 (a TCP socket
+  over the SLZB's Wi-Fi) kept dropping and the Porta Sala sensor fell off Zigbee. Measured
+  minute by minute (ping ×20 from bg-proxmox, the SLZB's `socket_uptime`, UDR client stats):
+
+  | | channel 1 (21 min) | channel 11 (20 + 60 min) |
+  |---|---|---|
+  | minutes with packet loss | 10 of 21 | 1 of 20 · 13 of 60 |
+  | average loss · average ping | 3.3 % · 93 ms | 0.2 % · 67 ms · 1.2 % · 71 ms |
+  | minutes with a ping > 500 ms (worst) | 4 (1.1 s) | 1 (571 ms, the switch) · 1 (583 ms) |
+  | SLZB → UDR rate · retransmissions | 5.9 Mbps · 44 % | 16.1 / 14.1 Mbps · 40 / 37 % |
+  | SLZB signal · ZHA reconnects | −73 dBm · 0 | −73.5 dBm · 0 |
+
+  Channel 1 airtime was 34 % busy, only 5 % of it the UDR's own (12 neighbours); 11 is empty.
+  Zigbee 20 (2450 MHz) sits right below Wi-Fi 11 (from 2452 MHz) — the reason 1 was kept on 22/12 —
+  but the water valve kept reporting on 11, so no harm seen on the Zigbee side. Back to 1 if Zigbee
+  devices start dropping. The floor left is the SLZB's weak signal (−73…−76 dBm, ~40 % retries, pings
+  60–70 ms): no channel fixes that; the PoE cable below does.
+  How to change it: `PUT /proxy/network/api/s/default/rest/device/<UDR _id>` with its `radio_table`
+  (`ng` → `channel`), through `scripts/unifi/unifi_api.py`'s `UniFi('bg').call`; 2.4 GHz clients drop
+  for ~3 s.
 - **LG TV** (old webOS 4, Wi-Fi 2.4 GHz): **no internet**. The TV's test passes the
   gateway and fails at DNS, also with DNS `8.8.8.8`, IPv6 off, and the same SSID
   where a phone works. The UDR counters show why: −76 dBm, 6 Mbps down / 1 Mbps up,
