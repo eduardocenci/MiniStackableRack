@@ -1501,7 +1501,7 @@ UI is **unauthenticated fleet-wide** (`auth.enabled: false`, login/pass still
 | Need | Endpoint |
 |---|---|
 | Device identity, versions, **channel** | `GET /ha_info` |
-| Live sensors (temps, uptime, `auto_zigbee`) | `GET /ha_sensors` |
+| Live sensors (temps, uptime, `auto_zigbee`) | `GET /ha_sensors` — `socket_uptime` (s) resets every time ZHA's TCP connection drops: the cheapest drop counter (bg, 25/12/2026). The settings pages' `uptime` reads `[U_time]^ D^HH^MM` (days, hours, **minutes**), not seconds |
 | Settings page HTML | `GET /api2?action=0&page=<n>` |
 | **Current values of that page** | the `respValuesArr` **response header** of the same call (`curl -D -`) |
 | Single param | `GET /api2?action=1&param=<espRev\|zbRev\|coordMode\|locale\|crash_info\|inetState>` |
