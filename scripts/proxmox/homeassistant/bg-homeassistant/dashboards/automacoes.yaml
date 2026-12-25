@@ -2,7 +2,8 @@
 # automation of the bg HA with its on/off switch, grouped by what it acts on, and when it last ran.
 # Applied with apply_dashboard.py. A NEW automation must be added to a group here; until then the
 # "Fora desta lista" card at the end names it (template over states.automation), so none goes unseen.
-# Switching one off persists across HA restarts.
+# Switching one off persists across HA restarts. Under the AC and TV automations, "↳ aviso no WhatsApp" =
+# input_boolean.aviso_* of packages/avisos.yaml (one per notice); input_boolean.notify_whatsapp is the master.
 dashboard:
   url_path: dashboard-automacoes
   title: Automações
@@ -29,9 +30,13 @@ config:
                 - entity: automation.ar_condicionado_liga_na_chegada
                   name: Liga na chegada
                   secondary_info: last-triggered
+                - entity: input_boolean.aviso_ar_ligado
+                  name: "  ↳ aviso no WhatsApp"
                 - entity: automation.ar_condicionado_desliga_sem_ninguem_em_casa
                   name: Desliga sem ninguém (10 min)
                   secondary_info: last-triggered
+                - entity: input_boolean.aviso_ar_desligado
+                  name: "  ↳ aviso no WhatsApp"
         - type: grid
           cards:
             - type: heading
@@ -44,9 +49,13 @@ config:
                 - entity: automation.tv_na_chegada_v2_cameras
                   name: Liga na chegada (V2 câmeras)
                   secondary_info: last-triggered
+                - entity: input_boolean.aviso_tv_ligada
+                  name: "  ↳ aviso no WhatsApp"
                 - entity: automation.tv_na_saida_desliga_o_tv_painel
                   name: Desliga na saída (2 min)
                   secondary_info: last-triggered
+                - entity: input_boolean.aviso_tv_desligada
+                  name: "  ↳ aviso no WhatsApp"
                 - entity: automation.tv_sala_ligar_por_wake_on_lan
                   name: Ligar por Wake-on-LAN
                   secondary_info: last-triggered
@@ -101,6 +110,9 @@ config:
               state_color: true
               show_header_toggle: false
               entities:
+                - entity: input_boolean.notify_whatsapp
+                  name: WhatsApp Casa Bento (todos os avisos)
+                  icon: mdi:whatsapp
                 - entity: automation.security_door_opened_while_trackers_away
                   name: Porta aberta com todos fora
                   secondary_info: last-triggered

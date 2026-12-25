@@ -74,6 +74,15 @@ automation:
         continue_on_timeout: true
       - action: script.ac_na_tv_v2   # waits for the Cast receiver, casts V2, sets volume 6
         continue_on_error: true
+      - action: script.aviso_whatsapp_bg   # avisos.yaml; switch input_boolean.aviso_tv_ligada
+        continue_on_error: true
+        data:
+          chave: input_boolean.aviso_tv_ligada
+          emoji: "📺"
+          titulo: "TV ligada"
+          texto: >-
+            {{ wait.trigger.to_state.name if wait.trigger else 'Alguém' }} chegou com a casa vazia: a TV da sala
+            ligou sozinha com as câmeras, no volume 6.
 
   # TV na saída (Eduardo 24/12/2026): the TV is still casting our tv-painel stream (V1 or V2, URL on
   # 10.1.3.25:1984) and binary_sensor.familia_em_casa_bg (presenca.yaml: anyone of the three "em casa")
@@ -106,3 +115,10 @@ automation:
         target:
           entity_id: media_player.sala_de_estar_tv_sala_qn50q7faagxzd
         continue_on_error: true
+      - action: script.aviso_whatsapp_bg   # avisos.yaml; switch input_boolean.aviso_tv_desligada
+        continue_on_error: true
+        data:
+          chave: input_boolean.aviso_tv_desligada
+          emoji: "📺"
+          titulo: "TV desligada"
+          texto: "Ninguém em casa há 2 minutos: a TV da sala, que mostrava as câmeras, foi desligada sozinha."
