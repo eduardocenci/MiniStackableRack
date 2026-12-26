@@ -574,6 +574,13 @@ cameras:
           min_score: 0.5
           threshold: 0.7
           min_area: 800      # far-road traffic is tiny at 640x480; a truck on the path is > 20k px
+          # 2026-12-25 (Eduardo: "too many false positives now from the fixed lens of the 1st camera"):
+          # at night, under IR, the orange scaffolding frames + boards leaning on the shed post in the
+          # foreground score "car" 0.70-0.76 and rain/insects in the IR light keep re-triggering it -
+          # 37 events 24-25/12 from 19:39 to 04:11, nobody on site. Over the 10 days kept, ALL night car
+          # events had their box bottom-centre on the shed floor (x 0.2-0.6, y >= 0.72) and NONE of the
+          # 48 daytime ones (real vehicles on the path/street) did: no vehicle can stand on that floor.
+          mask: 0.2,0.72,0.6,0.72,0.6,1,0.2,1
     live:
       streams:
         # Main first (2026-12-03, Eduardo: fixa1 looked lower-res than pt1 in the live view): the live

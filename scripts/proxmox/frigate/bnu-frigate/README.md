@@ -229,7 +229,9 @@ Starlink uplink, re-tried with measurements after the 2026-08-26 stall (numbers,
 rollback: `scripts/raspberry-pi/bnu-raspberrypi/docker/go2rtc/README.md`, "Two main streams").
 On 2026-11-04 both roles were on the substream and recording frames were 640×480. Detect runs at 5 fps
 (`min_initialized: 2`, car `threshold: 0.7`, `min_area: 800`) so a 2–3 s crossing still becomes an
-event; GenAI review is off for it (same scene as the PT lens). `canteiro-alertas` reads both lenses
+event; since 2026-12-25 a car **mask** over the shed floor in the foreground (x 0.2–0.6, y ≥ 0.72):
+at night, in IR, the scaffolding frames and boards leaning on the shed post were a "car" all
+night (falso positivo, carro/caminhão inexistente, gravação à noite sem nada acontecendo); GenAI review is off for it (same scene as the PT lens). `canteiro-alertas` reads both lenses
 and keeps ONE episode per truck across them (home-ara decision 0010, adendo 04/11/2026); the HA
 scripts treat it as an obra camera (`CEUAZUL_CAMERAS`, digest exclusion). If the uplink stalls
 (relay "reader is too slow" in series, `camera_fps` dropping on either canteiro camera), point the
